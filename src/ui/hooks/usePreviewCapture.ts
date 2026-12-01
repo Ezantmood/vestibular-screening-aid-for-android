@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
+import { deleteTemporaryFile } from '../../camera/temporaryRecording';
 import type { FixedMode } from '../../camera/fixedModes';
 import type { PreviewRecordingReport } from '../../camera/livePreview';
 import { CaptureCancelled, prepareRecording } from '../../camera/recordingPreparation';
@@ -113,13 +114,18 @@ export function usePreviewCapture() {
       setStage('recording');
       const result = await startPreviewRecording(duration);
       recording.current = false;
-      if (cancelled.current || !mounted.current) throw new CaptureCancelled('Đã đóng camera.');
+      if (cancelled.current || !mounted.current) {
+        deleteTemporaryFile(result.filePath);
+        throw new CaptureCancelled('Đã đóng camera.');
+      }
       setStage('finishing');
       if (!result.previewActive) activeMode.current = null;
       if (result.recordingStatus !== 'SUCCESS' || !result.filePath) {
+        deleteTemporaryFile(result.filePath);
         throw new Error(result.error ?? 'Không lưu được video. Mở lại camera và thử lại.');
       }
       if (!Array.isArray(result.sensorTimestampsNs)) {
+        deleteTemporaryFile(result.filePath);
         throw new Error('Cần cài bản Android mới để dùng luồng ghi hình này.');
       }
       return { ...result, sessionState: result.sessionState };
@@ -143,6 +149,11 @@ export function usePreviewCapture() {
     }
   }
 
-  return { stage, error, countdown, elapsed, open, close, capture, stop };
+  async function pause() {
+    cancelled.current = true;
+    await stop();
+  }
+
+  return { stage, error, countdown, elapsed, open, close, capture, stop, pause };
 }
 export type PreviewCaptureController = ReturnType<typeof usePreviewCapture>;

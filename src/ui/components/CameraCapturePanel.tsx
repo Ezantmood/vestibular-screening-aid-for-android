@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { FixedMode } from '../../camera/fixedModes';
+import { t } from '../../clinic/copy';
+import type { Lang } from '../../clinic/types';
 import type { NativeFramingSample } from '../../camera/livePreview';
 import {
   FRAMING_GATES,
@@ -39,6 +41,10 @@ export default function CameraCapturePanel({
   framingGates = FRAMING_GATES,
   framingHints,
   previewAspect,
+  lang,
+  onTracking,
+  onPause,
+  paused = false,
 }: {
   camera: PreviewCaptureController;
   modes: FixedMode[];
@@ -56,10 +62,16 @@ export default function CameraCapturePanel({
   framingHints?: Partial<Record<FramingState, string>>;
   /** Width/height of the preview. Calibration uses the recorded frame so the lamp is not a cover crop. */
   previewAspect?: number;
+  lang?: Lang;
+  onTracking?: (label: string, sample: NativeFramingSample) => void;
+  onPause?: () => void;
+  paused?: boolean;
 }) {
   const mode = modes[selectedIndex];
   const readiness = useRef(new FramingReadiness(3));
   const [framing, setFraming] = useState(initialFramingReadiness);
+  const lastSample = useRef<NativeFramingSample | null>(null);
+  const [tracking, setTracking] = useState({ label: '', color: '#E6F4FE' });
   const [sample, setSample] = useState<NativeFramingSample | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const visible = !['closed', 'closing'].includes(camera.stage);
@@ -67,6 +79,34 @@ export default function CameraCapturePanel({
   const processing = busy && camera.stage === 'closed';
   const front = mode?.lensFacing === 'FRONT';
   const ready = !requireFace || !front || framing.ready;
+  function receiveSample(next: NativeFramingSample) {
+    const previous = lastSample.current;
+    lastSample.current = next;
+    setSample(next);
+    setFraming(readiness.current.push(next, framingGates));
+    if (!lang) return;
+    const moved =
+      previous?.faceFound &&
+      next.faceFound &&
+      Math.hypot(
+        (next.faceLeft ?? 0) - (previous.faceLeft ?? 0),
+        (next.faceTop ?? 0) - (previous.faceTop ?? 0),
+      ) > 0.065;
+    const eyes =
+      Number(next.leftPupilX != null && next.leftPupilY != null) +
+      Number(next.rightPupilX != null && next.rightPupilY != null);
+    const warning = next.dark ? 'weakLight' : moved ? 'headMoved' : null;
+    const label = t(
+      lang,
+      warning ?? (eyes === 2 ? 'trackingGood' : eyes === 1 ? 'trackingPartial' : 'trackingLost'),
+    );
+    setTracking({
+      label,
+      color: warning || eyes === 1 ? '#FDE68A' : eyes === 2 ? '#A7F3D0' : '#FECACA',
+    });
+    onTracking?.(label, next);
+  }
+
   const hint = front
     ? framing.settling
       ? 'Giữ nguyên vị trí, đầu và điện thoại yên. Đang xác nhận căn khung; không cần đưa lại gần thêm.'
@@ -74,12 +114,14 @@ export default function CameraCapturePanel({
     : 'Hướng camera sau vào đối tượng cần quay.';
   return (
     <View testID="camera-capture-panel">
-      <CameraModePicker
-        modes={modes}
-        selectedIndex={selectedIndex}
-        onSelect={onSelect}
-        disabled={busy || camera.stage !== 'closed'}
-      />
+      {(!lang || modes.length > 1) && (
+        <CameraModePicker
+          modes={modes}
+          selectedIndex={selectedIndex}
+          onSelect={onSelect}
+          disabled={busy || camera.stage !== 'closed'}
+        />
+      )}
       <View
         style={[styles.preview, previewAspect != null ? { aspectRatio: previewAspect } : null]}
         testID="capture-preview-box"
@@ -94,24 +136,30 @@ export default function CameraCapturePanel({
               if (event.nativeEvent.status === 'surfaceReady') {
                 setFraming(readiness.current.reset());
                 setSample(null);
+                lastSample.current = null;
+                setTracking({ label: '', color: '#E6F4FE' });
               }
             }}
             onFramingSample={(event) => {
-              setSample(event.nativeEvent);
-              setFraming(readiness.current.push(event.nativeEvent, framingGates));
+              receiveSample(event.nativeEvent);
             }}
           />
         ) : (
           <View style={styles.placeholder}>
-            <Text style={styles.placeholderIcon}>◎</Text>
             <Text style={styles.placeholderTitle}>
-              {processing ? 'Video đã quay xong' : 'Sẵn sàng căn khung'}
+              {lang
+                ? t(lang, processing ? 'processingVideo' : 'openCamera')
+                : processing
+                  ? 'Video đã quay xong'
+                  : 'Sẵn sàng căn khung'}
             </Text>
-            <Text style={styles.placeholderNote}>
-              {processing
-                ? 'Đang xử lý video đã lưu trên điện thoại.'
-                : 'Mở camera để xem trước và chỉnh vị trí khuôn mặt.'}
-            </Text>
+            {!lang && (
+              <Text style={styles.placeholderNote}>
+                {processing
+                  ? 'Đang xử lý video đã lưu trên điện thoại.'
+                  : 'Mở camera để xem trước và chỉnh vị trí khuôn mặt.'}
+              </Text>
+            )}
           </View>
         )}
         {visible && (
@@ -137,10 +185,25 @@ export default function CameraCapturePanel({
                   ]}
                 />
               )}
+            {lang &&
+              sample &&
+              [
+                [sample.leftPupilX, sample.leftPupilY],
+                [sample.rightPupilX, sample.rightPupilY],
+              ].map(([x, y], eye) =>
+                x != null && y != null ? (
+                  <View
+                    key={eye}
+                    pointerEvents="none"
+                    style={[styles.pupil, { left: size.width * x - 4, top: size.height * y - 4 }]}
+                  />
+                ) : null,
+              )}
             <View style={styles.badge}>
               <Text style={styles.badgeText}>
                 {camera.stage === 'recording'
-                  ? '● ĐANG QUAY  ' +
+                  ? (lang ? t(lang, 'testInProgress') : 'Đang quay') +
+                    ' ' +
                     Math.min(camera.elapsed, duration).toFixed(1) +
                     ' / ' +
                     duration +
@@ -157,6 +220,14 @@ export default function CameraCapturePanel({
                             ? 'GIỮ NGUYÊN VỊ TRÍ'
                             : 'CĂN KHUÔN MẶT'}
               </Text>
+              {lang && tracking.label !== '' && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[styles.badgeText, { color: tracking.color }]}
+                >
+                  {tracking.label}
+                </Text>
+              )}
             </View>
             {camera.stage === 'countdown' && (
               <View style={styles.countdown} pointerEvents="none">
@@ -167,7 +238,7 @@ export default function CameraCapturePanel({
         )}
       </View>
       {instruction && <Text style={styles.instruction}>{instruction}</Text>}
-      {camera.stage === 'preview' && (
+      {camera.stage === 'preview' && (!lang || !tracking.label) && (
         <Text style={styles.hint} accessibilityLiveRegion="polite">
           {hint}
         </Text>
@@ -175,29 +246,37 @@ export default function CameraCapturePanel({
       {camera.error && (
         <View>
           <Text style={styles.error} accessibilityLiveRegion="assertive">
-            Không mở được camera. Hãy đóng camera và thử lại.
+            {lang
+              ? t(lang, 'cameraUnavailable')
+              : 'Không mở được camera. Hãy đóng camera và thử lại.'}
           </Text>
-          <CameraDetails title="Chi tiết lỗi camera">
-            <Text selectable style={styles.error}>
-              {camera.error}
-            </Text>
-          </CameraDetails>
+          {!lang && (
+            <CameraDetails title="Chi tiết lỗi camera">
+              <Text selectable style={styles.error}>
+                {camera.error}
+              </Text>
+            </CameraDetails>
+          )}
         </View>
       )}
       {processing ? (
         <CameraProgress
           title={
-            phase === 'analyzing'
-              ? 'Đang phân tích video'
-              : phase === 'detecting'
-                ? 'Đang phân tích vùng mắt'
-                : 'Đang xử lý kết quả'
+            lang
+              ? t(lang, 'processingVideo')
+              : phase === 'analyzing'
+                ? 'Đang phân tích video'
+                : phase === 'detecting'
+                  ? 'Đang phân tích vùng mắt'
+                  : 'Đang xử lý kết quả'
           }
-          description="Video đã lưu. Bước này có thể mất vài phút; hãy giữ app mở."
+          description={
+            lang ? undefined : 'Video đã lưu. Bước này có thể mất vài phút; hãy giữ app mở.'
+          }
         />
       ) : camera.stage === 'closed' ? (
         <CameraButton
-          title="Mở camera và căn khung"
+          title={lang ? t(lang, 'openCamera') : 'Mở camera và căn khung'}
           testID="capture-open"
           onPress={() => mode && void camera.open(mode)}
           disabled={!mode || busy}
@@ -216,6 +295,9 @@ export default function CameraCapturePanel({
               ]}
             />
           </View>
+          {onPause && lang && camera.stage !== 'finishing' && (
+            <CameraButton title={t(lang, 'pauseTest')} tone="secondary" onPress={onPause} />
+          )}
           <CameraButton
             title={
               stopTitle ??
@@ -234,18 +316,21 @@ export default function CameraCapturePanel({
       ) : (
         <>
           <CameraButton
-            title={startTitle ?? 'Bắt đầu quay ' + duration + ' giây'}
+            title={
+              (paused && lang ? t(lang, 'resumeTest') : startTitle) ??
+              'Bắt đầu quay ' + duration + ' giây'
+            }
             onPress={onCapture}
             disabled={busy || !ready}
             testID="capture-start"
           />
           <CameraButton
-            title="Đóng camera / đổi chế độ"
+            title={lang ? t(lang, 'closeCamera') : 'Đóng camera / đổi chế độ'}
             tone="secondary"
             onPress={() => void camera.close()}
             disabled={busy}
           />
-          {requireFace && front && !ready && (
+          {!lang && requireFace && front && !ready && (
             <CameraDetails title="Tùy chọn kiểm tra">
               {sample?.faceFound &&
                 sample.faceLeft !== null &&
@@ -291,7 +376,14 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   placeholder: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28 },
-  placeholderIcon: { color: '#73D0CC', fontSize: 56, marginBottom: 12 },
+  pupil: {
+    position: 'absolute',
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    borderWidth: 2,
+    borderColor: '#FDE68A',
+  },
   placeholderTitle: { color: '#FFF', fontSize: 19, fontWeight: '700', textAlign: 'center' },
   placeholderNote: {
     color: '#B3CDD5',

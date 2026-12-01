@@ -1,3 +1,6 @@
+import { t } from '../../clinic/copy';
+import type { Lang, CalibrationObservation } from '../../clinic/types';
+import { deleteRecordingFile } from '../../clinic/vault';
 import { shareCalibrationEvidence } from '../../storage/calibrationEvidence';
 import {
   savedCalibrationReplay,
@@ -72,11 +75,21 @@ async function loadSavedCalibration(): Promise<SavedCalibrationView | null> {
 export default function CalibrationScreen({
   onComplete,
   onFailure,
+  onClinicalComplete,
+  fullClinical = false,
+  lang,
 }: {
   onComplete?: (result: CalibrationResult, evidence: unknown) => void;
   onFailure?: (code: ValidationFailureCode, decode?: ValidationFailure['decode']) => void;
+  onClinicalComplete?: (
+    observation: CalibrationObservation,
+    result?: CalibrationResult,
+  ) => Promise<void>;
+  fullClinical?: boolean;
+  lang?: Lang;
 } = {}) {
   const camera = usePreviewCapture();
+  const clinical = onClinicalComplete !== undefined;
   const [modes, setModes] = useState<FixedMode[]>([]);
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -112,55 +125,56 @@ export default function CalibrationScreen({
   useEffect(() => {
     mounted.current = true;
     const token = runToken.current;
-    void (async () => {
-      try {
-        const reads = await Promise.allSettled([
-          readCalibrationJson(),
-          readCalibrationCaptureJson(),
-        ]);
-        const [savedJson, captureJson] = reads.map((read) =>
-          read.status === 'fulfilled' ? read.value : null,
-        );
-        const saved = savedJson ? describeSavedCalibration(savedJson) : null;
-        let captureAvailable = false;
-        for (const json of [captureJson, savedJson]) {
-          if (!json) continue;
-          try {
-            savedCalibrationReplay(JSON.parse(json));
-            captureAvailable = true;
-          } catch {
-            /* try the independent source */
-          }
-        }
-        if (!mounted.current || token !== runToken.current) return;
-        replayAvailable.current = captureAvailable;
-        if (!saved && !captureAvailable) return;
-        if (!saved) {
-          setPhase('result');
-          setMessage(
-            'Video hiệu chỉnh đã được giữ trên máy. Có thể phân tích lại, không cần ghi mới.',
+    if (!clinical)
+      void (async () => {
+        try {
+          const reads = await Promise.allSettled([
+            readCalibrationJson(),
+            readCalibrationCaptureJson(),
+          ]);
+          const [savedJson, captureJson] = reads.map((read) =>
+            read.status === 'fulfilled' ? read.value : null,
           );
-          return;
+          const saved = savedJson ? describeSavedCalibration(savedJson) : null;
+          let captureAvailable = false;
+          for (const json of [captureJson, savedJson]) {
+            if (!json) continue;
+            try {
+              savedCalibrationReplay(JSON.parse(json));
+              captureAvailable = true;
+            } catch {
+              /* try the independent source */
+            }
+          }
+          if (!mounted.current || token !== runToken.current) return;
+          replayAvailable.current = captureAvailable;
+          if (!saved && !captureAvailable) return;
+          if (!saved) {
+            setPhase('result');
+            setMessage(
+              'Video hiệu chỉnh đã được giữ trên máy. Có thể phân tích lại, không cần ghi mới.',
+            );
+            return;
+          }
+          previousSaved.current = saved;
+          if (savedJson) {
+            setAuditImages(saved.auditImages);
+            setReport(JSON.stringify({ saved: true, verdict: saved.verdict }));
+          }
+          setPhase('result');
+          setFeedback(saved.lines);
+          setMessage(
+            saved.verdict === 'VALID'
+              ? 'Lần hiệu chỉnh đã lưu từng đạt kiểm tra chất lượng; xem điều kiện sử dụng bên dưới.'
+              : 'Lần hiệu chỉnh đã lưu chưa đạt. Ánh xạ không được dùng để chấm vị trí trên màn hình.',
+          );
+          requestAnimationFrame(() => {
+            scroll.current?.scrollTo({ y: 0, animated: false });
+          });
+        } catch {
+          // A missing native reader leaves the screen ready for a new take.
         }
-        previousSaved.current = saved;
-        if (savedJson) {
-          setAuditImages(saved.auditImages);
-          setReport(JSON.stringify({ saved: true, verdict: saved.verdict }));
-        }
-        setPhase('result');
-        setFeedback(saved.lines);
-        setMessage(
-          saved.verdict === 'VALID'
-            ? 'Lần hiệu chỉnh đã lưu từng đạt kiểm tra chất lượng; xem điều kiện sử dụng bên dưới.'
-            : 'Lần hiệu chỉnh đã lưu chưa đạt. Ánh xạ không được dùng để chấm vị trí trên màn hình.',
-        );
-        requestAnimationFrame(() => {
-          scroll.current?.scrollTo({ y: 0, animated: false });
-        });
-      } catch {
-        // A missing native reader leaves the screen ready for a new take.
-      }
-    })();
+      })();
     const subscription = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
         cancelled.current = true;
@@ -172,7 +186,7 @@ export default function CalibrationScreen({
       cancelled.current = true;
       subscription.remove();
     };
-  }, []);
+  }, [clinical]);
   async function prepare() {
     setError(null);
     try {
@@ -184,7 +198,7 @@ export default function CalibrationScreen({
         setModes(collectFixedModes(probe).filter((m) => m.lensFacing === 'FRONT'));
     } catch (e) {
       if (mounted.current) {
-        setError(String(e));
+        setError(clinical ? t(lang ?? 'vi', 'cameraUnavailable') : String(e));
         onFailure?.('CAMERA_PREPARATION_FAILED');
       }
     }
@@ -227,12 +241,17 @@ export default function CalibrationScreen({
     setAuditImages([]);
     setMessage('');
     const takes: CapturedCalibrationTake[] = [];
+    const targets =
+      clinical && !fullClinical ? CALIBRATION_TARGETS.slice(0, 9) : CALIBRATION_TARGETS;
+    let frames = 0;
     const createdAtMs = Date.now();
     try {
       // Preserve the previous evidence for display, but revoke its active pointer
       // before a retry. Cancellation/failure cannot silently reactivate it.
-      previousSaved.current = await loadSavedCalibration();
-      await invalidateCalibration();
+      if (!clinical) {
+        previousSaved.current = await loadSavedCalibration();
+        await invalidateCalibration();
+      }
       lockLayout.current = false;
       const viewportOptions = {
         cancelled: () => cancelled.current || !mounted.current,
@@ -253,11 +272,15 @@ export default function CalibrationScreen({
         detectorId: 'percentile-dark',
         coordinateVersion: CALIBRATION_COORDINATE_VERSION,
       };
-      for (let i = 0; i < CALIBRATION_TARGETS.length; i++) {
+      for (let i = 0; i < targets.length; i++) {
         if (cancelled.current || !mounted.current) break;
-        const next = CALIBRATION_TARGETS[i];
+        const next = targets[i];
         setTarget(next);
-        setMessage(`Nhìn vào chấm: ${i + 1}/${CALIBRATION_TARGETS.length}. Giữ đầu yên.`);
+        setMessage(
+          lang === 'en'
+            ? `Look at the dot. ${i + 1}/${targets.length}`
+            : `Nhìn vào chấm. ${i + 1}/${targets.length}`,
+        );
         // Wait for the actual React commit, then allow fixation to settle.
         while (committed.current?.id !== next.id) {
           if (cancelled.current || !mounted.current) throw new CaptureCancelled();
@@ -294,6 +317,7 @@ export default function CalibrationScreen({
             countdownSeconds: i === 0 ? 3 : 0,
           },
         );
+        frames += capture.extractorSampleCount ?? 0;
         const releasedJsUs = nowUs();
         takes.push({
           target: { ...next },
@@ -309,25 +333,56 @@ export default function CalibrationScreen({
           cancelled.current = true;
           break;
         }
-        console.log(
-          'CALIBRATION_TAKE ' +
-            JSON.stringify({
-              target: next.id,
-              frames: capture.extractorSampleCount,
-              completed: !capture.manualStop,
-            }),
-        );
+        if (!clinical)
+          console.log(
+            'CALIBRATION_TAKE ' +
+              JSON.stringify({
+                target: next.id,
+                frames: capture.extractorSampleCount,
+                completed: !capture.manualStop,
+              }),
+          );
       }
       if (mounted.current) setTarget(null);
       await camera.close();
       lockLayout.current = false;
       if (!mounted.current || cancelled.current) {
-        await showInterrupted('stopped');
+        if (!clinical) await showInterrupted('stopped');
+        else if (mounted.current) setPhase('ready');
         return;
       }
       if (mounted.current) {
         setPhase('analysis');
         revealResult();
+      }
+      if (onClinicalComplete) {
+        const result = fullClinical
+          ? (
+              await analyzeCalibrationTakes({
+                id: `clinic-${createdAtMs}`,
+                createdAtMs,
+                context,
+                takes,
+                keepArtifact: false,
+                cancelled: () => cancelled.current || !mounted.current,
+              })
+            ).result
+          : undefined;
+        if (cancelled.current || !mounted.current) throw new CaptureCancelled();
+        await Promise.all(takes.map((take) => deleteRecordingFile(take.filePath)));
+        await onClinicalComplete(
+          {
+            recordedAt: new Date(createdAtMs).toISOString(),
+            points: takes.filter((take) => take.completed).length,
+            frames,
+          },
+          result,
+        );
+        if (mounted.current) {
+          setPhase('result');
+          setMessage(t(lang ?? 'vi', 'calibrationRecorded'));
+        }
+        return;
       }
       setMessage('Đang giữ 14 video hiệu chỉnh trong bộ nhớ ứng dụng…');
       const retained = await retainReplayCapture(
@@ -372,12 +427,19 @@ export default function CalibrationScreen({
         );
       await camera.close();
       const stopped = e instanceof CaptureCancelled || cancelled.current;
-      await showInterrupted(stopped ? 'stopped' : 'failed');
+      if (!clinical) await showInterrupted(stopped ? 'stopped' : 'failed');
+      else if (mounted.current) {
+        setPhase('ready');
+        setMessage('');
+      }
       if (mounted.current && !stopped)
         setError(
-          `${e instanceof PipelineDecodeError ? e.describe() : String(e)} — ${calibrationCaptureFailureHint(validationFailureCode(e))}`,
+          clinical
+            ? t(lang ?? 'vi', 'failed')
+            : `${e instanceof PipelineDecodeError ? e.describe() : String(e)}. ${calibrationCaptureFailureHint(validationFailureCode(e))}`,
         );
     } finally {
+      if (clinical) await Promise.all(takes.map((take) => deleteRecordingFile(take.filePath)));
       lockLayout.current = false;
       lock.current = false;
       if (mounted.current) setBusy(false);
@@ -457,10 +519,9 @@ export default function CalibrationScreen({
         boundsRef={bounds}
         target={target}
         size={size}
-        message={
-          camera.stage === 'countdown' ? `Bắt đầu sau ${camera.countdown}… Giữ đầu yên.` : message
-        }
+        message={camera.stage === 'countdown' ? String(camera.countdown) : message}
         onCancel={cancel}
+        lang={lang}
         onLayout={(layout) => {
           if (
             lockLayout.current &&
@@ -478,14 +539,15 @@ export default function CalibrationScreen({
         contentContainerStyle={styles.content}
         testID="calibration-screen"
       >
-        <Text style={styles.title}>Hiệu chỉnh mắt</Text>
+        <Text style={styles.title}>{lang === 'en' ? 'Eye calibration' : 'Hiệu chỉnh mắt'}</Text>
         <Text>
-          Nhìn vào từng chấm vàng, chỉ xoay mắt. Khi bắt đầu, bảng chấm mở riêng và mọi điểm đều nằm
-          trong màn hình; không cần cuộn. Giữ nguyên điện thoại, đầu và ánh sáng.
+          {lang === 'en'
+            ? 'Look at each dot. Keep your head and phone still.'
+            : 'Nhìn lần lượt vào từng chấm. Giữ đầu và điện thoại yên.'}
         </Text>
         {message !== '' && <Text accessibilityLiveRegion="polite">{message}</Text>}
         {error && <Text selectable>{error}</Text>}
-        {phase === 'result' && !busy && (
+        {!clinical && phase === 'result' && !busy && (
           <CameraButton
             title="Phân tích lại video đã lưu"
             tone="secondary"
@@ -541,10 +603,16 @@ export default function CalibrationScreen({
             <Text selectable>{report}</Text>
           </CameraDetails>
         )}
-        {busy && <CameraButton title="Hủy calibration" tone="danger" onPress={cancel} />}
+        {busy && (
+          <CameraButton
+            title={lang ? t(lang, 'cancelTest') : 'Hủy hiệu chỉnh'}
+            tone="danger"
+            onPress={cancel}
+          />
+        )}
         {modes.length === 0 ? (
           <CameraButton
-            title="Chuẩn bị camera trước"
+            title={lang ? t(lang, 'openCamera') : 'Chuẩn bị camera trước'}
             disabled={busy}
             onPress={() => void prepare()}
           />
@@ -557,7 +625,16 @@ export default function CalibrationScreen({
             busy={busy}
             phase="analyzing"
             duration={CALIBRATION_TAKE_SECONDS}
-            instruction="Căn đủ mặt và hai mắt trong khung, chừa khoảng trống ở mép. Khi thấy “Giữ nguyên vị trí”, dừng di chuyển để đèn xác nhận rồi bắt đầu."
+            lang={lang}
+            startTitle={
+              clinical ? (lang === 'en' ? 'Start calibration' : 'Bắt đầu hiệu chỉnh') : undefined
+            }
+            stopTitle={lang ? t(lang, 'cancelTest') : undefined}
+            instruction={
+              clinical
+                ? undefined
+                : 'Căn đủ mặt và hai mắt trong khung. Giữ nguyên vị trí rồi bắt đầu.'
+            }
             framingGates={CALIBRATION_FRAMING_GATES}
             framingHints={{
               TOO_FAR: calibrationFramingHint('TOO_FAR'),

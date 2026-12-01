@@ -36,8 +36,11 @@ import type { ClockBridge } from '../../tests/stimulus/synchronization';
 import {
   CALIBRATION_COORDINATE_VERSION,
   type CalibrationContext,
+  type CalibrationResult,
 } from '../../eyetracking/calibration/types';
-import type { EyeTrace } from '../../clinic/types';
+import type { EyeTrace, Lang } from '../../clinic/types';
+import { t, testInfo } from '../../clinic/copy';
+import { recordingStats, reviewClip, type ReviewClip } from '../../camera/temporaryRecording';
 import { deleteRecordingFile } from '../../clinic/vault';
 import type { EyeTestResult } from '../../tests/metrics/types';
 import { validationFailureCode, type ValidationFailureCode } from '../../tests/validation/failures';
@@ -61,16 +64,22 @@ export default function StimulusScreen({
   onFailure,
   clinicMode = false,
   discardRecording = false,
+  testCalibration,
+  keepReview = false,
+  lang = 'vi',
 }: {
   fixedTestId?: MvpTestId;
   onComplete?: (
     result: EyeTestResult,
     trace: EyeTrace[],
-    capture: { fps: number | null; durationMs: number | null },
+    capture: { fps: number | null; durationMs: number | null; clip?: ReviewClip },
   ) => void;
   onFailure?: (code: ValidationFailureCode) => void;
   clinicMode?: boolean;
   discardRecording?: boolean;
+  testCalibration?: CalibrationResult | null;
+  keepReview?: boolean;
+  lang?: Lang;
 } = {}) {
   const camera = usePreviewCapture();
   const [testId, setTestId] = useState<MvpTestId>(fixedTestId ?? 'smooth-pursuit');
@@ -80,6 +89,8 @@ export default function StimulusScreen({
   const [scrollLocked, setScrollLocked] = useState(false);
   useEyeAnalysisAwake(busy);
   const [running, setRunning] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [trackingStatus, setTrackingStatus] = useState('');
   const [target, setTarget] = useState<(TargetPosition & { requestedElapsedUs: number }) | null>(
     null,
   );
@@ -164,7 +175,7 @@ export default function StimulusScreen({
       setModes(collectFixedModes(probe).filter((m) => m.lensFacing === 'FRONT'));
     } catch (e) {
       if (mounted.current) {
-        setError(String(e));
+        setError(clinicMode ? t(lang, 'cameraUnavailable') : String(e));
         onFailure?.('CAMERA_PREPARATION_FAILED');
       }
     }
@@ -179,7 +190,8 @@ export default function StimulusScreen({
     setError(null);
     setReport('');
     setResult(null);
-    setMessage('Kiểm tra calibration và chuẩn bị ghi hình…');
+    setPaused(false);
+    setMessage(clinicMode ? '' : 'Kiểm tra hiệu chỉnh và chuẩn bị ghi hình.');
     let recordedPath: string | null = null;
     try {
       const mode = modes[index];
@@ -205,7 +217,7 @@ export default function StimulusScreen({
         detectorId: 'percentile-dark',
         coordinateVersion: CALIBRATION_COORDINATE_VERSION,
       };
-      const calibration = await loadCalibration();
+      const calibration = clinicMode ? (testCalibration ?? null) : await loadCalibration();
       if (
         !diagnostic &&
         !clinicMode &&
@@ -259,6 +271,7 @@ export default function StimulusScreen({
       if (
         cancelled.current ||
         !mounted.current ||
+        (clinicMode && captureReport.manualStop) ||
         session === null ||
         !captureReport.filePath ||
         bridge === null
@@ -266,7 +279,7 @@ export default function StimulusScreen({
         if (discardRecording) await deleteRecordingFile(captureReport.filePath);
         return;
       }
-      setMessage('Đang tracking → calibration → xử lý tín hiệu → metric. Có thể mất vài phút.');
+      setMessage(clinicMode ? '' : 'Đang xử lý tín hiệu và tính chỉ số.');
       const analysis = await completeEyeTestRecording({
         session,
         capture: captureReport,
@@ -275,20 +288,22 @@ export default function StimulusScreen({
         calibration,
         context,
         recordedAtMs,
+        keepArtifacts: !clinicMode,
       });
-      if (discardRecording) {
-        await deleteRecordingFile(captureReport.filePath);
-        await deleteRecordingFile(analysis.signal.path);
-      }
-      if (mounted.current) {
-        setResult(analysis.result);
-        setReport(JSON.stringify(analysis, null, 2));
-        setMessage(
-          clinicMode ? 'Đã xử lý. Video gốc đã xóa.' : 'Đã phân tích và lưu dữ liệu debug.',
-        );
+      const clip =
+        keepReview && mounted.current && !cancelled.current
+          ? reviewClip(captureReport.filePath, mode.width, mode.height, analysis.tracked)
+          : undefined;
+      if (discardRecording && !clip) await deleteRecordingFile(captureReport.filePath);
+      if (mounted.current && !cancelled.current) {
+        if (!clinicMode) {
+          setResult(analysis.result);
+          setReport(JSON.stringify(analysis, null, 2));
+          setMessage('Đã phân tích và lưu dữ liệu kỹ thuật.');
+        }
         onComplete?.(analysis.result, analysis.trace, {
-          fps: mode.fpsMax,
-          durationMs: captureReport.manualStop ? null : 10_000,
+          ...recordingStats(captureReport),
+          clip,
         });
       }
     } catch (e) {
@@ -299,7 +314,7 @@ export default function StimulusScreen({
         setMessage(
           e instanceof CaptureCancelled ? 'Đã hủy test.' : 'Test chưa hoàn thành / không hợp lệ.',
         );
-        if (!(e instanceof CaptureCancelled)) setError(String(e));
+        if (!(e instanceof CaptureCancelled)) setError(clinicMode ? t(lang, 'failed') : String(e));
       }
     } finally {
       layoutLocked.current = false;
@@ -330,11 +345,12 @@ export default function StimulusScreen({
       setScrollLocked(false);
     }
   }
-  function cancel() {
+  function cancel(pause = false) {
+    setPaused(pause);
     cancelled.current = true;
     stop(true);
     setScrollLocked(false);
-    void camera.stop();
+    void camera.pause();
   }
   return (
     <>
@@ -346,10 +362,14 @@ export default function StimulusScreen({
         size={size}
         message={
           camera.stage === 'countdown'
-            ? `Bắt đầu sau ${camera.countdown}… Giữ đầu yên.`
-            : 'Giữ đầu yên, nhìn theo chấm vàng.'
+            ? String(camera.countdown)
+            : clinicMode
+              ? [trackingStatus, Math.floor(camera.elapsed) + ' s'].filter(Boolean).join(', ')
+              : 'Giữ đầu yên, nhìn theo chấm vàng.'
         }
-        onCancel={cancel}
+        onCancel={() => cancel()}
+        onPause={clinicMode ? () => cancel(true) : undefined}
+        lang={clinicMode ? lang : undefined}
         onLayout={(layout) => {
           if (
             layoutLocked.current &&
@@ -366,7 +386,7 @@ export default function StimulusScreen({
         contentContainerStyle={styles.content}
         testID="stimulus-screen"
       >
-        {busy && ['countdown', 'recording'].includes(camera.stage) && (
+        {!clinicMode && busy && ['countdown', 'recording'].includes(camera.stage) && (
           <CameraButton
             title={
               camera.stage === 'countdown' ? 'Hủy đếm ngược' : 'Dừng và lưu test (không hợp lệ)'
@@ -378,12 +398,15 @@ export default function StimulusScreen({
             }}
           />
         )}
-        <Text style={styles.title}>Smooth Pursuit & Horizontal Saccade</Text>
-        <Text>Giữ đầu ổn định và nhìn theo chấm vàng trong 10 giây.</Text>
-        <Text>
-          Ghi bài mắt yêu cầu calibration đạt chất lượng, còn hạn và cùng camera/vùng target. Hiệu
-          chỉnh trước tại Home.
+        <Text style={styles.title}>
+          {clinicMode ? testInfo(lang, testId).title : 'Smooth Pursuit & Horizontal Saccade'}
         </Text>
+        {clinicMode ? (
+          <Text>{testInfo(lang, testId).look}</Text>
+        ) : (
+          <Text>Giữ đầu ổn định và nhìn theo chấm vàng trong 10 giây.</Text>
+        )}
+        {paused && <Text accessibilityLiveRegion="polite">{t(lang, 'pausedTest')}</Text>}
         {!fixedTestId && (
           <>
             <CameraButton
@@ -398,8 +421,8 @@ export default function StimulusScreen({
             />
           </>
         )}
-        <Text>Bài đã chọn: {testId}</Text>
-        {message !== '' && <Text accessibilityLiveRegion="polite">{message}</Text>}
+        {!clinicMode && <Text>Bài đã chọn: {testId}</Text>}
+        {message !== '' && !clinicMode && <Text accessibilityLiveRegion="polite">{message}</Text>}
         {!clinicMode && (
           <CameraButton
             title={running ? 'Dừng mục tiêu' : 'Thử mục tiêu (không ghi video)'}
@@ -408,7 +431,10 @@ export default function StimulusScreen({
           />
         )}
         {modes.length === 0 && (
-          <CameraButton title="Chuẩn bị camera trước" onPress={() => void loadCamera()} />
+          <CameraButton
+            title={clinicMode ? t(lang, 'openCamera') : 'Chuẩn bị camera trước'}
+            onPress={() => void loadCamera()}
+          />
         )}
         {modes.length > 0 && (
           <CameraCapturePanel
@@ -427,6 +453,12 @@ export default function StimulusScreen({
               READY: calibrationFramingHint('READY'),
             }}
             previewAspect={CALIBRATION_PREVIEW_ASPECT}
+            lang={clinicMode ? lang : undefined}
+            startTitle={clinicMode ? t(lang, 'startRecording') : undefined}
+            stopTitle={clinicMode ? t(lang, 'cancelTest') : undefined}
+            paused={paused}
+            onTracking={clinicMode ? setTrackingStatus : undefined}
+            onPause={clinicMode ? () => cancel(true) : undefined}
           />
         )}
         {!fixedTestId && modes.length > 0 && (
@@ -440,7 +472,7 @@ export default function StimulusScreen({
           <>
             <Text selectable>{error}</Text>
             <CameraButton
-              title="Mở cài đặt quyền camera"
+              title={lang === 'en' ? 'Camera permissions' : 'Mở cài đặt quyền camera'}
               onPress={() => void Linking.openSettings()}
             />
           </>

@@ -31,15 +31,21 @@ import {
   saveLocalSession,
   type LocalSession,
 } from './localSession';
+import { loadLanguage, saveLanguage } from './language';
+import type { Lang } from '../clinic/types';
+import { audit, updateVault } from '../clinic/vault';
 import { firebaseConfigFromBundle } from './runtimeConfig';
 
-const IDLE_CHECK_MS = 15_000;
+const IDLE_CHECK_MS = 1_000;
 
 type AuthContextValue = {
   gate: AuthGate;
   booting: boolean;
   email: string | null;
   uid: string | null;
+  startedAtMs: number | null;
+  language: Lang;
+  changeLanguage: (language: Lang) => void;
   busy: boolean;
   error: string | null;
   info: string | null;
@@ -63,10 +69,11 @@ function formError(message: string): Error {
   return Object.assign(new Error(message), { code: 'form' });
 }
 
-function freshSession(uid: string, previous: LocalSession | null): LocalSession {
+function freshSession(uid: string, previous: LocalSession | null, newLogin = false): LocalSession {
   const sameUser = previous?.uid === uid;
   return {
     uid,
+    startedAtMs: sameUser && !newLogin ? previous.startedAtMs : Date.now(),
     lastActivityMs: Date.now(),
     biometricEnabled: sameUser ? previous.biometricEnabled : false,
     biometricPromptDismissed: sameUser ? previous.biometricPromptDismissed : false,
@@ -89,7 +96,22 @@ function bootFirebase(): {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [boot] = useState(bootFirebase);
+  const [language, setLanguage] = useState<Lang>('vi');
+  const [languageLoaded, setLanguageLoaded] = useState(false);
+  useEffect(() => {
+    void loadLanguage()
+      .then(setLanguage)
+      .catch(() => undefined)
+      .finally(() => setLanguageLoaded(true));
+  }, []);
+  const changeLanguage = useCallback((next: Lang) => {
+    setLanguage(next);
+    void saveLanguage(next).catch(() => undefined);
+  }, []);
   const clientRef = useRef(boot.client);
+  useEffect(() => {
+    clientRef.current?.setLanguage(language);
+  }, [language]);
   const signingOut = useRef(false);
   const lastSavedActivity = useRef(0);
   const [authReady, setAuthReady] = useState(!boot.configured);
@@ -155,20 +177,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await saveLocalSession(session);
   }, []);
 
-  const logout = useCallback(async (nextNotice?: string) => {
-    setNotice(nextNotice ?? null);
-    setError(null);
-    setInfo(null);
-    setBiometricUnlocked(false);
-    setAccount(null);
-    setLocal(null);
-    await clearLocalSession().catch(() => undefined);
-    await clientRef.current?.logout().catch(() => undefined);
-  }, []);
+  const logout = useCallback(
+    async (nextNotice?: string) => {
+      const exiting =
+        clientRef.current && account?.emailVerified && local?.uid === account.uid
+          ? account.uid
+          : null;
+      setNotice(nextNotice ?? null);
+      setError(null);
+      setInfo(null);
+      setBiometricUnlocked(false);
+      setAccount(null);
+      setLocal(null);
+      await clearLocalSession().catch(() => undefined);
+      await clientRef.current?.logout().catch(() => undefined);
+      if (exiting) {
+        await updateVault((data) =>
+          audit(data, {
+            at: new Date().toISOString(),
+            uid: exiting,
+            action: 'logout',
+            detail: nextNotice ? 'idle' : 'manual',
+          }),
+        ).catch(() => undefined);
+      }
+    },
+    [account, local],
+  );
 
   const rememberLogin = useCallback(
     async (next: ClinicianAccount) => {
-      const session = freshSession(next.uid, local);
+      const session = freshSession(next.uid, local, true);
       setBiometricUnlocked(true);
       setNotice(null);
       await persist(session);
@@ -267,8 +306,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () =>
       run(async () => {
         const result = await LocalAuthentication.authenticateAsync({
-          promptMessage: 'Đăng nhập nhanh',
-          cancelLabel: 'Dùng mật khẩu',
+          promptMessage: language === 'en' ? 'Quick sign-in' : 'Đăng nhập nhanh',
+          cancelLabel: language === 'en' ? 'Use password' : 'Dùng mật khẩu',
           disableDeviceFallback: true,
         });
         if (!result.success) {
@@ -282,15 +321,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           await persist({ ...local, lastActivityMs: at });
         }
       }),
-    [account, local, persist, run],
+    [account, language, local, persist, run],
   );
 
   const enableBiometric = useCallback(
     () =>
       run(async () => {
         const result = await LocalAuthentication.authenticateAsync({
-          promptMessage: 'Bật đăng nhập nhanh',
-          cancelLabel: 'Huỷ',
+          promptMessage: language === 'en' ? 'Enable quick sign-in' : 'Bật đăng nhập nhanh',
+          cancelLabel: language === 'en' ? 'Cancel' : 'Hủy',
           disableDeviceFallback: true,
         });
         if (!result.success || !account) return;
@@ -300,7 +339,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         session.lastActivityMs = Date.now();
         await persist(session);
       }),
-    [account, local, persist, run],
+    [account, language, local, persist, run],
   );
 
   const dismissBiometricPrompt = useCallback(async () => {
@@ -313,13 +352,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [account, local, persist]);
 
   const markActivity = useCallback(() => {
-    if (!account) return;
+    if (!account || signingOut.current) return;
     const at = Date.now();
     if (!local || local.uid !== account.uid || at - lastSavedActivity.current < 5_000) return;
     lastSavedActivity.current = at;
     const session = { ...local, lastActivityMs: at };
     setLocal(session);
-    void saveLocalSession(session);
+    void saveLocalSession(session).catch(() => undefined);
   }, [account, local]);
 
   useEffect(() => {
@@ -357,7 +396,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const gate = decideAuthGate({
     configured: boot.configured,
-    account: account ? { emailVerified: account.emailVerified } : null,
+    account: account && sameSession ? { emailVerified: account.emailVerified } : null,
     idleExpired,
     biometric,
     notice,
@@ -366,7 +405,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthContextValue>(
     () => ({
       gate,
-      booting: !authReady || !sessionLoaded || !biometricReady,
+      booting: !authReady || !sessionLoaded || !biometricReady || !languageLoaded,
+      language,
+      changeLanguage,
+      startedAtMs: sameSession ? (local.startedAtMs ?? local.lastActivityMs) : null,
       email: account?.email ?? null,
       uid: account?.uid ?? null,
       busy,
@@ -396,6 +438,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       account?.email,
       account?.uid,
       authReady,
+      language,
+      languageLoaded,
+      changeLanguage,
+      local?.startedAtMs,
+      local?.lastActivityMs,
+      sameSession,
       biometricHardware,
       biometricReady,
       busy,

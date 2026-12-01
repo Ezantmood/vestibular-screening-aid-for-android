@@ -34,6 +34,7 @@ export type FirebaseAuthClient = {
   sendVerification: () => Promise<void>;
   reloadAccount: () => Promise<ClinicianAccount | null>;
   sendPasswordReset: (email: string) => Promise<void>;
+  setLanguage: (lang: 'vi' | 'en') => void;
 };
 
 function accountFrom(user: User): ClinicianAccount {
@@ -88,6 +89,9 @@ export function authErrorCode(error: unknown): string {
 export function createFirebaseAuthClient(config: FirebasePublicConfig): FirebaseAuthClient {
   const auth = openAuth(config);
   return {
+    setLanguage(lang) {
+      auth.languageCode = lang;
+    },
     watch(listener) {
       return onAuthStateChanged(auth, (user) => listener(user ? accountFrom(user) : null));
     },
@@ -116,6 +120,7 @@ export function createFirebaseAuthClient(config: FirebasePublicConfig): Firebase
     async reloadAccount() {
       if (!auth.currentUser) return null;
       await reload(auth.currentUser);
+      if (auth.currentUser.emailVerified) await auth.currentUser.getIdToken(true);
       return accountFrom(auth.currentUser);
     },
     sendPasswordReset(email) {

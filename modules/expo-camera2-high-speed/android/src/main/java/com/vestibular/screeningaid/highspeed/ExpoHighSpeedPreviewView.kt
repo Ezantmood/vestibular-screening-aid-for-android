@@ -10,10 +10,12 @@ import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
 import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.face.FaceLandmark
+import com.vestibular.screeningaid.pupildetector.PupilImageDetector
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
@@ -21,6 +23,8 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -40,8 +44,8 @@ import kotlin.math.sin
  * `previewTransform.ts` and NEVER changes recorded pixels.
  *
  * Framing sampler: lightweight ML Kit face pass (FAST + landmarks +
- * classification) on a downscaled `getBitmap()` snapshot at ~2 Hz. Never the
- * P3 pupil detector, never 120 fps. Results go out as `onFramingSample` view
+ * classification) and a pupil measurement in each available eye contour on a
+ * downscaled `getBitmap()` snapshot. This is independent of recording FPS. Results go out as `onFramingSample` view
  * events with face boxes in DISPLAY view fractions. `getBitmap(width, height)`
  * captures the transformed view content; no second rotation or mirror applies.
  */
@@ -93,6 +97,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
   private val framingInFlight = AtomicBoolean(false)
   private var framingIntervalMs: Int = 0
   private var faceDetector: FaceDetector? = null
+  private val pupilDetector = PupilImageDetector()
   private val destroyed = AtomicBoolean(false)
 
   private val framingRunnable = object : Runnable {
@@ -229,6 +234,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
       val options = FaceDetectorOptions.Builder()
         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
         .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
         .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
         .setMinFaceSize(0.15f)
         .build()
@@ -250,7 +256,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
       framingInFlight.set(false)
       return
     }
-    val bitmapW = vw.coerceAtMost(480)
+    val bitmapW = 480
     val bitmapH = (vh.toDouble() * bitmapW / vw).toInt().coerceAtLeast(1)
     val snapshot: Bitmap = try {
       textureView.getBitmap(bitmapW, bitmapH) ?: run {
@@ -286,11 +292,11 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     }
     val image = InputImage.fromBitmap(bitmap, 0)
     detector.process(image)
-      .addOnSuccessListener { faces ->
+      .addOnSuccessListener(detectorExecutor) { faces ->
         try {
           val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
           if (face == null) {
-            emitFramingSample(null, bitmap.width, bitmap.height)
+            emitFramingSample(null, bitmap.width, bitmap.height, darkFrame(bitmap))
           } else {
             emitFramingSample(
               FramingFace(
@@ -299,18 +305,23 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
                 rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE) != null,
                 leftOpen = face.leftEyeOpenProbability,
                 rightOpen = face.rightEyeOpenProbability,
+                leftPupil = if ((face.leftEyeOpenProbability ?: 1f) < 0.25f) null
+                  else previewPupil(bitmap, face.getContour(FaceContour.LEFT_EYE)),
+                rightPupil = if ((face.rightEyeOpenProbability ?: 1f) < 0.25f) null
+                  else previewPupil(bitmap, face.getContour(FaceContour.RIGHT_EYE)),
               ),
               bitmap.width,
               bitmap.height,
+              darkFrame(bitmap, face.boundingBox),
             )
           }
         } finally {
           finishFramingSample(bitmap)
         }
       }
-      .addOnFailureListener {
+      .addOnFailureListener(detectorExecutor) {
         try {
-          emitFramingSample(null, bitmap.width, bitmap.height)
+          emitFramingSample(null, bitmap.width, bitmap.height, darkFrame(bitmap))
         } finally {
           finishFramingSample(bitmap)
         }
@@ -367,17 +378,56 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     val rightEye: Boolean,
     val leftOpen: Float?,
     val rightOpen: Float?,
+    val leftPupil: Pair<Double, Double>?,
+    val rightPupil: Pair<Double, Double>?,
   )
 
+  private fun luminance(pixel: Int): Double =
+    ((pixel shr 16 and 255) * 0.2126 + (pixel shr 8 and 255) * 0.7152 + (pixel and 255) * 0.0722)
+
+  private fun darkFrame(bitmap: Bitmap, rect: Rect = Rect(0, 0, bitmap.width, bitmap.height)): Boolean {
+    var sum = 0.0
+    var count = 0
+    for (y in rect.top.coerceAtLeast(0) until rect.bottom.coerceAtMost(bitmap.height) step 12) {
+      for (x in rect.left.coerceAtLeast(0) until rect.right.coerceAtMost(bitmap.width) step 12) {
+        sum += luminance(bitmap.getPixel(x, y))
+        count++
+      }
+    }
+    return count > 0 && sum / count < 50
+  }
+
+  private fun previewPupil(bitmap: Bitmap, contour: FaceContour?): Pair<Double, Double>? {
+    val points = contour?.points ?: return null
+    if (points.size != 16) return null
+    val left = (floor(points.minOf { it.x }).toInt() - 6).coerceAtLeast(0)
+    val top = (floor(points.minOf { it.y }).toInt() - 10).coerceAtLeast(0)
+    val right = (ceil(points.maxOf { it.x }).toInt() + 7).coerceAtMost(bitmap.width)
+    val bottom = (ceil(points.maxOf { it.y }).toInt() + 11).coerceAtMost(bitmap.height)
+    val width = right - left
+    val height = bottom - top
+    if (width < 24 || height < 24) return null
+    val colors = IntArray(width * height)
+    bitmap.getPixels(colors, 0, width, left, top, width, height)
+    val eye = pupilDetector.detectPreview(
+      DoubleArray(colors.size) { luminance(colors[it]) }, width, height,
+      points.map { (it.x - left).toDouble() to (it.y - top).toDouble() },
+    )
+    val x = eye.cxRoi ?: return null
+    val y = eye.cyRoi ?: return null
+    if (!eye.success || eye.confidence < PupilImageDetector.MIN_PUPIL_CONFIDENCE) return null
+    return (x + left) / bitmap.width to (y + top) / bitmap.height
+  }
+
   /** Convert the ML Kit box to DISPLAY view fractions [0,1]. */
-  private fun emitFramingSample(face: FramingFace?, bitmapW: Int, bitmapH: Int) {
-    if (destroyed.get()) {
+  private fun emitFramingSample(face: FramingFace?, bitmapW: Int, bitmapH: Int, dark: Boolean) {
+    if (destroyed.get() || !framingActive.get()) {
       return
     }
     val vw = textureView.width.takeIf { it > 0 } ?: width
     val vh = textureView.height.takeIf { it > 0 } ?: height
     if (face == null || vw <= 0 || vh <= 0) {
-      emitNoFace(bitmapW, bitmapH)
+      emitNoFace(bitmapW, bitmapH, dark)
       return
     }
     val l = face.box.left.toFloat() / bitmapW.toFloat()
@@ -387,6 +437,11 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     onFramingSample(
       mapOf(
         "faceFound" to true,
+        "dark" to dark,
+        "leftPupilX" to face.leftPupil?.first,
+        "leftPupilY" to face.leftPupil?.second,
+        "rightPupilX" to face.rightPupil?.first,
+        "rightPupilY" to face.rightPupil?.second,
         "faceLeft" to l.toDouble(),
         "faceTop" to t.toDouble(),
         "faceRight" to r.toDouble(),
@@ -401,11 +456,12 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     )
   }
 
-  private fun emitNoFace(bitmapW: Int, bitmapH: Int) {
+  private fun emitNoFace(bitmapW: Int, bitmapH: Int, dark: Boolean) {
     try {
       onFramingSample(
         mapOf(
           "faceFound" to false,
+          "dark" to dark,
           "faceLeft" to null,
           "faceTop" to null,
           "faceRight" to null,

@@ -147,6 +147,18 @@ class ExpoCamera2HighSpeedModule : Module() {
       true
     }.runOnQueue(Queues.MAIN)
 
+    AsyncFunction("writeClinicVault") { ciphertext: String ->
+      val file = android.util.AtomicFile(File(appContext.persistentFilesDirectory, "clinic-vault-v1.bin"))
+      val stream = file.startWrite()
+      try {
+        stream.write(ciphertext.toByteArray(Charsets.UTF_8))
+        file.finishWrite(stream)
+      } catch (error: Exception) {
+        file.failWrite(stream)
+        throw error
+      }
+    }
+
     AsyncFunction("saveStimulusTimeline") { json: String ->
       if (json.length > 16_000_000) throw CodedException("ERR_TIMELINE_SIZE", "Timeline too large", null)
       org.json.JSONObject(json) // reject malformed metadata before writing

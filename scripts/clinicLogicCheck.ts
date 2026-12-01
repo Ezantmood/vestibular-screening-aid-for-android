@@ -6,8 +6,19 @@ import {
   extendedRows,
   parseNpcCm,
   positionAt,
+  screenScoredTest,
+  dotOffset,
+  stimulusMoved,
   verticalJumpSteps,
 } from '../src/clinic/protocols';
+import {
+  LOGO_MAX_BYTES,
+  bytesToBase64,
+  logoBytesMatch,
+  logoMarkup,
+  logoMime,
+  logoRejection,
+} from '../src/clinic/logo';
 import { reportHtml } from '../src/clinic/reportHtml';
 import {
   daysLeft,
@@ -104,7 +115,8 @@ function checks() {
     { tMs: 0, x: null, y: null },
     { tMs: 10, x: 0.2, y: 0.4 },
   ]);
-  assert.equal(down.points.length, 1);
+  assert.equal(down.points.length, 2);
+  assert.equal(down.points[0]?.x, null);
   assert.equal(down.eyeSide, 'right');
 
   const processed = tracesFromProcessed([
@@ -148,6 +160,16 @@ function checks() {
     false,
   );
   assert.equal(hidden[0]?.flag, 'unscored');
+  assert.equal(screenScoredTest('vertical-saccades'), true);
+  assert.equal(screenScoredTest('anti-saccade'), true);
+  assert.equal(screenScoredTest('gaze-nystagmus'), false);
+  assert.equal(screenScoredTest('okn'), false);
+  assert.equal(screenScoredTest('npc'), false);
+  const antiStart = positionAt('anti-saccade', 0);
+  assert.equal(stimulusMoved(antiStart, positionAt('anti-saccade', 500)), false);
+  assert.equal(stimulusMoved(antiStart, positionAt('anti-saccade', 1000)), true);
+  assert.equal(dotOffset(0.5, 200, 36), 82);
+  assert.equal(dotOffset(Number.NaN, 200, 36), 0);
   assert.equal(hidden[0]?.value, '—');
   const hiddenAnti = extendedRows(
     'anti-saccade',
@@ -177,16 +199,67 @@ function checks() {
   );
   assert.equal(gaze[0]?.unit, 'eye-region/s');
   assert.equal(gaze[0]?.flag, 'unscored');
+  assert.equal(gaze.find((row) => row.id === 'beat')?.value, '—');
+  const repeatedFastPhase = trace(
+    Array.from({ length: 200 }, (_, index) => ({
+      tMs: index * 10,
+      x: 0.35 + (index % 40) * 0.002,
+      y: 0.5,
+    })),
+  );
+  const gazeWithBeats = extendedRows(
+    'gaze-nystagmus',
+    [repeatedFastPhase],
+    'adult',
+    { cm: null, breakMs: null, recoveryMs: null },
+    false,
+    [
+      { tMs: 0, x: 0.5, y: 0.5, stripe: null },
+      { tMs: 2000, x: 0.22, y: 0.5, stripe: null },
+    ],
+  );
+  assert.equal(gazeWithBeats.find((row) => row.id === 'direction')?.value, 'left');
+  assert.ok(Number(gazeWithBeats.find((row) => row.id === 'beat')?.value) > 0);
 
   assert.equal(oknAsymmetry(0.2, 0.1)?.toFixed(2), '0.33');
   assert.equal(oknAsymmetry(0.001, 0.001), null);
+  assert.equal(oknAsymmetry(-0.2, 0.2), 0);
+  assert.equal(oknAsymmetry(-0.2, 0.1)?.toFixed(2), '0.33');
+  const npcSeries = Array.from({ length: 20 }, (_, index) => ({
+    tMs: index * 20,
+    gap: index >= 6 && index < 13 ? 0.3 : 0.2,
+  }));
+  assert.equal(npcBreak(npcSeries).breakMs, 120);
+  assert.equal(npcBreak(npcSeries).recoveryMs, 260);
+  const timedVertical = trace(
+    Array.from({ length: 100 }, (_, index) => ({
+      tMs: 850 + index * 10,
+      x: 0.5,
+      y: index < 35 ? 0.5 : 0.42,
+    })),
+  );
+  const timedRows = extendedRows(
+    'vertical-saccades',
+    [timedVertical],
+    'adult',
+    { cm: null, breakMs: null, recoveryMs: null },
+    false,
+    [
+      { tMs: 0, x: 0.5, y: 0.5, stripe: null },
+      { tMs: 1000, x: 0.5, y: 0.22, stripe: null },
+    ],
+  );
+  assert.equal(timedRows.find((row) => row.id === 'lat-v')?.value, '200');
+  assert.equal(timedRows.find((row) => row.id === 'vel-v')?.unit, 'eye-region/s');
+  assert.equal(timedRows.find((row) => row.id === 'acc-v')?.value, '—');
+
   const broke = npcBreak([
     { tMs: 0, gap: 0.2 },
     { tMs: 100, gap: 0.2 },
     { tMs: 200, gap: 0.21 },
     { tMs: 400, gap: 0.3 },
   ]);
-  assert.equal(broke.breakMs, 400);
+  assert.equal(broke.breakMs, null);
   assert.equal(broke.recoveryMs, null);
   const gaps = separationSeries(
     trace([
@@ -212,7 +285,10 @@ function checks() {
   assert.equal(positionAt('vertical-saccades', 0).y, 0.5);
   assert.equal(positionAt('vertical-saccades', 1000).y.toFixed(2), '0.22');
   assert.equal(positionAt('anti-saccade', 1000).x.toFixed(2), '0.15');
-  assert.equal(positionAt('gaze-nystagmus', 2000).x, 0.78);
+  assert.equal(positionAt('gaze-nystagmus', 2000).x, 0.22);
+  assert.equal(positionAt('gaze-nystagmus', 4000).x, 0.78);
+  assert.equal(positionAt('gaze-nystagmus', 6000).y, 0.22);
+  assert.equal(positionAt('gaze-nystagmus', 8000).y, 0.78);
   assert.equal(positionAt('okn', 1000).stripe, 'left');
   assert.equal(positionAt('okn', 6000).stripe, 'right');
   assert.equal(
@@ -299,6 +375,51 @@ function checks() {
   assert.ok(!html.includes('<b>Nguyễn'));
   assert.ok(html.includes('not a diagnosis'));
   assert.ok(html.includes('stroke="#087E8B"'));
+  assert.ok(!html.includes('<img'));
+  assert.equal(bytesToBase64(Uint8Array.from([0, 1, 2])), 'AAEC');
+  assert.equal(logoMime('image/jpg', 'a.webp'), 'image/jpeg');
+  assert.equal(logoMime('image/webp', 'a.png'), null);
+  assert.equal(logoMime('', 'mark.png'), 'image/png');
+  assert.equal(logoRejection(0, 'image/png'), 'empty');
+  assert.equal(logoRejection(LOGO_MAX_BYTES + 1, 'image/jpeg'), 'size');
+  assert.equal(logoRejection(32, 'image/png'), null);
+  assert.equal(
+    logoBytesMatch(Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]), 'image/png'),
+    true,
+  );
+  assert.equal(logoBytesMatch(Uint8Array.from([0xff, 0xd8, 0xff]), 'image/jpeg'), true);
+  assert.equal(logoBytesMatch(Uint8Array.from([0x89, 0x50, 0x4e, 0x47]), 'image/jpeg'), false);
+  const logo = logoMarkup('data:image/png;base64,AAEC');
+  const withLogo = reportHtml({
+    profile: {
+      uid: 'u',
+      email: 'a@clinic.org',
+      name: 'An',
+      specialty: 'PT',
+      workplace: 'Clinic',
+      role: 'admin',
+    },
+    patient: null,
+    session: {
+      id: 's2',
+      patientId: null,
+      ownerUid: 'u',
+      testId: 'smooth-pursuit',
+      createdAt: '2026-10-20T01:02:03.000Z',
+      quality: 'GOOD_DATA',
+      rows: [],
+      trace: [],
+      clinicianNote: '',
+      deviceModel: 'phone',
+      durationMs: 10000,
+      fps: 120,
+      npcCm: null,
+    },
+    disclaimer: 'not a diagnosis',
+    logoDataUri: 'data:image/png;base64,AAEC',
+  });
+  assert.ok(withLogo.includes(logo));
+  assert.equal(logoMarkup('data:image/svg+xml;base64,PHN2Zy8+'), '');
   assert.notEqual(t('vi', 'patients'), t('en', 'patients'));
   assert.ok(readingFor('en', 'red').includes('not a diagnosis'));
   assert.ok(t('vi', 'patientName').includes('bệnh'));

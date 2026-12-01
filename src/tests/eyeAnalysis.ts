@@ -28,6 +28,7 @@ export async function analyzeCalibrationTakes(args: {
   progress?: (index: number) => void;
   cancelled?: () => boolean;
   reanalysisOf?: { id: string; measurementVersion: string };
+  keepArtifact?: boolean;
 }) {
   const takes: CalibrationTake[] = [];
   const replays: ReplayRunResult[] = [];
@@ -42,7 +43,7 @@ export async function analyzeCalibrationTakes(args: {
       faceSampleCount: 24,
       detectorId: 'percentile-dark',
       expectedFps: args.context.fps,
-      saveAuditOverlays: true,
+      saveAuditOverlays: args.keepArtifact !== false,
       auditFrameLimit: 6,
       faceRotationDegrees: args.context.faceRotationDegrees,
       requireEyeContour: true,
@@ -72,9 +73,9 @@ export async function analyzeCalibrationTakes(args: {
     diagnostics,
     reanalysisOf: args.reanalysisOf ?? null,
   };
-  const path = await saveCalibrationArtifact(artifact);
+  const path = args.keepArtifact === false ? null : await saveCalibrationArtifact(artifact);
   if (args.cancelled?.()) {
-    await invalidateCalibration();
+    if (args.keepArtifact !== false) await invalidateCalibration();
     throw new Error('Đã hủy phân tích calibration.');
   }
   const summary = {
@@ -104,10 +105,11 @@ export async function analyzeCalibrationTakes(args: {
       })),
     })),
   };
-  console.log(
-    'CALIBRATION_RESULT ' +
-      JSON.stringify({ verdict: result.verdict, reasons: result.reasons, diagnostics }),
-  );
+  if (args.keepArtifact !== false)
+    console.log(
+      'CALIBRATION_RESULT ' +
+        JSON.stringify({ verdict: result.verdict, reasons: result.reasons, diagnostics }),
+    );
   return {
     result,
     summary,
@@ -126,6 +128,7 @@ export async function analyzeEyeRecording(
   calibration?: CalibrationResult,
   context?: CalibrationContext,
   recordedAtMs = Date.now(),
+  keepArtifact = true,
 ) {
   const replay = await analyzeFileForTracking({
     filePath,
@@ -148,7 +151,7 @@ export async function analyzeEyeRecording(
     calibrationId: calibration?.id ?? null,
     signals,
   };
-  const path = await saveEyeAnalysis('signal', JSON.stringify(artifact));
+  const path = keepArtifact ? await saveEyeAnalysis('signal', JSON.stringify(artifact)) : null;
   const summary = {
     path,
     decodedFrames: replay.decodedFrames,
@@ -167,7 +170,7 @@ export async function analyzeEyeRecording(
       calibratedCoverage: eye.calibrated?.qualityAfter.coverage ?? null,
     })),
   };
-  console.log('SIGNAL_RESULT ' + JSON.stringify(summary));
+  if (keepArtifact) console.log('SIGNAL_RESULT ' + JSON.stringify(summary));
   return { summary, signals, replay, path };
 }
 

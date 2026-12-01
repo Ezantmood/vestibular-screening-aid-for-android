@@ -103,6 +103,7 @@ export async function completeEyeTestRecording(args: {
   context: CalibrationContext;
   calibration: CalibrationResult | null;
   recordedAtMs: number;
+  keepArtifacts?: boolean;
 }) {
   if (!args.capture.filePath) throw new Error('Missing recording file.');
   const calibrationValid =
@@ -114,6 +115,7 @@ export async function completeEyeTestRecording(args: {
     calibrationValid ? args.calibration! : undefined,
     args.context,
     args.recordedAtMs,
+    args.keepArtifacts !== false,
   );
   const firstPts = eye.replay.decodedPtsUs.find((p) => p !== null);
   const anchor =
@@ -133,22 +135,25 @@ export async function completeEyeTestRecording(args: {
     calibrationValid,
     signals: eye.signals,
   });
-  const timeline = JSON.parse(
-    await analyzeStimulusRecording(
-      args.session,
-      args.capture,
-      args.bridge,
-      args.viewport,
-      { calibration: args.calibration, signalPath: eye.path, result },
-      eye.replay.decodedPtsUs,
-    ),
-  ) as unknown;
-  console.log('EYE_TEST_RESULT ' + JSON.stringify(result));
+  const timeline =
+    args.keepArtifacts === false
+      ? null
+      : (JSON.parse(
+          await analyzeStimulusRecording(
+            args.session,
+            args.capture,
+            args.bridge,
+            args.viewport,
+            { calibration: args.calibration, signalPath: eye.path ?? '', result },
+            eye.replay.decodedPtsUs,
+          ),
+        ) as unknown);
+  if (args.keepArtifacts !== false) console.log('EYE_TEST_RESULT ' + JSON.stringify(result));
   const trace = tracesFromProcessed(
     eye.signals.map((signal) => ({
       eyeSide: signal.eyeSide,
       samples: (signal.calibrated ?? signal.pupil).samples,
     })),
   );
-  return { result, timeline, signal: eye.summary, trace };
+  return { result, timeline, signal: eye.summary, trace, tracked: eye.replay.tracked };
 }

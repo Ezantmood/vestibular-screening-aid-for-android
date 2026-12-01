@@ -11,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { authMessage } from '../../auth/language';
 import { useAuth } from '../../auth/AuthProvider';
 import { cameraColors, CameraButton } from '../components/CameraUI';
 import ClinicApp from '../clinic/ClinicApp';
@@ -19,6 +20,8 @@ type Mode = 'login' | 'register' | 'reset';
 
 export function AuthFlow() {
   const auth = useAuth();
+  const en = auth.language === 'en';
+  const text = (vi: string, english: string) => (en ? english : vi);
   const [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -36,7 +39,7 @@ export function AuthFlow() {
     return (
       <View
         style={styles.ready}
-        onStartShouldSetResponder={() => {
+        onStartShouldSetResponderCapture={() => {
           auth.markActivity();
           return false;
         }}
@@ -49,16 +52,16 @@ export function AuthFlow() {
   const notice = auth.gate.status === 'signed-out' ? auth.gate.notice : null;
   const title =
     auth.gate.status === 'unconfigured'
-      ? 'Chưa gửi được email'
+      ? text('Chưa gửi được email', 'Sign-in is unavailable')
       : auth.gate.status === 'verify-email'
-        ? 'Xác nhận email'
+        ? text('Xác nhận email', 'Verify your email')
         : auth.gate.status === 'biometric-lock'
-          ? 'Đăng nhập nhanh'
+          ? text('Đăng nhập nhanh', 'Quick sign-in')
           : mode === 'register'
-            ? 'Tạo tài khoản'
+            ? text('Tạo tài khoản', 'Create account')
             : mode === 'reset'
-              ? 'Đặt lại mật khẩu'
-              : 'Đăng nhập';
+              ? text('Đặt lại mật khẩu', 'Reset password')
+              : text('Đăng nhập', 'Sign in');
 
   const submit = () => {
     if (mode === 'register') return auth.register(email, password, confirm);
@@ -75,38 +78,49 @@ export function AuthFlow() {
         <Text style={styles.eyebrow}>VESTIBULAR SCREENING AID</Text>
         <Text style={styles.title}>{title}</Text>
         <Text style={styles.lead}>
-          Tài khoản clinician dùng email và mật khẩu. Dữ liệu bệnh nhân không đưa lên cloud.
+          {text(
+            'Đăng nhập bằng email và mật khẩu. Hồ sơ bệnh nhân lưu trên máy.',
+            'Sign in with email and password. Patient records stay on this device.',
+          )}
         </Text>
-        {notice && <Text style={styles.notice}>{notice}</Text>}
-        {auth.error && <Text style={styles.error}>{auth.error}</Text>}
-        {auth.info && <Text style={styles.notice}>{auth.info}</Text>}
+        {notice && <Text style={styles.notice}>{authMessage(auth.language, notice)}</Text>}
+        {auth.error && <Text style={styles.error}>{authMessage(auth.language, auth.error)}</Text>}
+        {auth.info && <Text style={styles.notice}>{authMessage(auth.language, auth.info)}</Text>}
 
         {auth.gate.status === 'unconfigured' && (
           <Text style={styles.body}>
-            Máy này chưa có project Firebase, nên app chưa gửi được email xác nhận hoặc liên kết đặt
-            lại mật khẩu. Thêm các biến EXPO_PUBLIC_FIREBASE_* vào file .env rồi mở lại app.
+            {text(
+              'Chưa kết nối được dịch vụ tài khoản.',
+              'Could not connect to the account service.',
+            )}
           </Text>
         )}
 
         {auth.gate.status === 'verify-email' && (
           <View style={styles.stack}>
             <Text style={styles.body}>
-              Mở liên kết vừa gửi tới {auth.email}, rồi quay lại đây. App chỉ mở sau khi email đã
-              được xác nhận.
+              {text(
+                `Mở liên kết đã gửi tới ${auth.email}, rồi quay lại đây.`,
+                `Open the link sent to ${auth.email}, then return here.`,
+              )}
             </Text>
             <CameraButton
-              title={auth.busy ? 'Đang kiểm tra…' : 'Tôi đã xác nhận'}
+              title={
+                auth.busy
+                  ? text('Đang kiểm tra…', 'Checking')
+                  : text('Tôi đã xác nhận', 'I verified my email')
+              }
               onPress={() => void auth.refreshVerification()}
               disabled={auth.busy}
             />
             <CameraButton
-              title="Gửi lại email"
+              title={text('Gửi lại email', 'Resend email')}
               tone="secondary"
               onPress={() => void auth.resendVerification()}
               disabled={auth.busy}
             />
             <CameraButton
-              title="Đăng xuất"
+              title={text('Đăng xuất', 'Sign out')}
               tone="secondary"
               onPress={() => void auth.logout()}
               disabled={auth.busy}
@@ -117,16 +131,22 @@ export function AuthFlow() {
         {auth.gate.status === 'biometric-lock' && (
           <View style={styles.stack}>
             <Text style={styles.body}>
-              Phiên trước vẫn còn. Dùng vân tay hoặc khuôn mặt của máy để vào, hoặc đăng nhập lại
-              bằng mật khẩu.
+              {text(
+                'Dùng sinh trắc học của máy hoặc đăng nhập bằng mật khẩu.',
+                'Unlock with your device biometrics or sign in with your password.',
+              )}
             </Text>
             <CameraButton
-              title={auth.busy ? 'Đang chờ…' : 'Dùng vân tay hoặc khuôn mặt'}
+              title={
+                auth.busy
+                  ? text('Đang chờ…', 'Waiting')
+                  : text('Dùng vân tay hoặc khuôn mặt', 'Use fingerprint or face')
+              }
               onPress={() => void auth.unlockWithBiometric()}
               disabled={auth.busy}
             />
             <CameraButton
-              title="Dùng mật khẩu"
+              title={text('Dùng mật khẩu', 'Use password')}
               tone="secondary"
               onPress={() => void auth.logout()}
               disabled={auth.busy}
@@ -146,7 +166,7 @@ export function AuthFlow() {
             />
             {mode !== 'reset' && (
               <Field
-                label="Mật khẩu"
+                label={text('Mật khẩu', 'Password')}
                 value={password}
                 onChangeText={setPassword}
                 secureTextEntry
@@ -156,7 +176,7 @@ export function AuthFlow() {
             )}
             {mode === 'register' && (
               <Field
-                label="Nhập lại mật khẩu"
+                label={text('Nhập lại mật khẩu', 'Repeat password')}
                 value={confirm}
                 onChangeText={setConfirm}
                 secureTextEntry
@@ -167,12 +187,12 @@ export function AuthFlow() {
             <CameraButton
               title={
                 auth.busy
-                  ? 'Đang gửi…'
+                  ? text('Đang gửi…', 'Sending')
                   : mode === 'register'
-                    ? 'Tạo tài khoản'
+                    ? text('Tạo tài khoản', 'Create account')
                     : mode === 'reset'
-                      ? 'Gửi liên kết đặt lại'
-                      : 'Đăng nhập'
+                      ? text('Gửi liên kết đặt lại', 'Send reset link')
+                      : text('Đăng nhập', 'Sign in')
               }
               onPress={() => void submit()}
               disabled={auth.busy}
@@ -180,7 +200,7 @@ export function AuthFlow() {
             />
             {mode === 'login' && (
               <TextLink
-                label="Quên mật khẩu"
+                label={text('Quên mật khẩu', 'Forgot password')}
                 onPress={() => {
                   auth.clearMessages();
                   setMode('reset');
@@ -189,7 +209,9 @@ export function AuthFlow() {
             )}
             <TextLink
               label={
-                mode === 'register' ? 'Đã có tài khoản? Đăng nhập' : 'Chưa có tài khoản? Đăng ký'
+                mode === 'register'
+                  ? text('Đã có tài khoản? Đăng nhập', 'Already registered? Sign in')
+                  : text('Chưa có tài khoản? Đăng ký', 'Need an account? Register')
               }
               onPress={() => {
                 auth.clearMessages();
@@ -198,7 +220,7 @@ export function AuthFlow() {
             />
             {mode === 'reset' && (
               <TextLink
-                label="Quay lại đăng nhập"
+                label={text('Quay lại đăng nhập', 'Back to sign-in')}
                 onPress={() => {
                   auth.clearMessages();
                   setMode('login');
@@ -207,7 +229,11 @@ export function AuthFlow() {
             )}
           </View>
         )}
-        <Text style={styles.footnote}>Công cụ sàng lọc, không phải thiết bị chẩn đoán.</Text>
+        <TextLink
+          label={en ? 'Tiếng Việt' : 'English'}
+          onPress={() => auth.changeLanguage(en ? 'vi' : 'en')}
+        />
+        <Text style={styles.footnote}>{text('Công cụ hỗ trợ sàng lọc.', 'Screening aid.')}</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );

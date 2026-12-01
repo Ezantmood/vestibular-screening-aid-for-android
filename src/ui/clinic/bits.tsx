@@ -1,6 +1,8 @@
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useAuth } from '../../auth/AuthProvider';
 import { cameraColors } from '../components/CameraUI';
-import type { EyeTrace, Flag } from '../../clinic/types';
+import type { ClinicTestId, EyeTrace, Flag, Lang } from '../../clinic/types';
+import { traceAxes } from '../../clinic/reportValues';
 
 export const flagColor: Record<Flag, string> = {
   green: '#0E7C4A',
@@ -16,6 +18,7 @@ export function Field({
   placeholder,
   multiline = false,
   testID,
+  keyboardType = 'default',
 }: {
   label: string;
   value: string;
@@ -23,13 +26,19 @@ export function Field({
   placeholder?: string;
   multiline?: boolean;
   testID?: string;
+  keyboardType?: 'default' | 'decimal-pad';
 }) {
+  const auth = useAuth();
   return (
     <View>
       <Text style={styles.label}>{label}</Text>
       <TextInput
         value={value}
-        onChangeText={onChangeText}
+        keyboardType={keyboardType}
+        onChangeText={(next) => {
+          auth.markActivity();
+          onChangeText(next);
+        }}
         placeholder={placeholder}
         placeholderTextColor={cameraColors.muted}
         multiline={multiline}
@@ -63,37 +72,91 @@ export function Chip({
   );
 }
 
-export function TraceChart({ traces }: { traces: EyeTrace[] }) {
-  const colors = ['#087E8B', '#B45309'];
+export function TraceChart({
+  traces,
+  testId,
+  lang,
+}: {
+  traces: EyeTrace[];
+  testId: ClinicTestId;
+  lang: Lang;
+}) {
   return (
     <View>
-      {traces.map((trace, eye) => {
-        const points = trace.points.filter((point) => point.x !== null);
-        if (points.length < 2) return null;
-        const xs = points.map((point) => point.x as number);
-        const min = Math.min(...xs);
-        const max = Math.max(...xs);
-        const span = Math.max(0.001, max - min);
-        const last = Math.max(points[points.length - 1]?.tMs ?? 1, 1);
+      {traceAxes(testId).map((axis) => {
+        const values = traces.flatMap((trace) =>
+          trace.points.flatMap((point) => point[axis] ?? []),
+        );
+        if (values.length < 2) return null;
+        const min = Math.min(...values);
+        const span = Math.max(0.001, Math.max(...values) - min);
+        const last = Math.max(1, ...traces.map((trace) => trace.points.at(-1)?.tMs ?? 0));
+        const axisName =
+          lang === 'vi'
+            ? axis === 'x'
+              ? 'Ngang'
+              : 'Dọc'
+            : axis === 'x'
+              ? 'Horizontal'
+              : 'Vertical';
         return (
-          <View key={trace.eyeSide} style={styles.chart}>
-            <Text style={styles.eye}>{trace.eyeSide}</Text>
-            {points.map((point, index) => (
-              <View
-                key={`${trace.eyeSide}-${point.tMs}-${index}`}
-                style={[
-                  styles.dot,
-                  {
-                    backgroundColor: colors[eye] ?? colors[0],
-                    left: `${(point.tMs / last) * 92}%`,
-                    bottom: `${(((point.x as number) - min) / span) * 80 + 8}%`,
-                  },
-                ]}
-              />
-            ))}
+          <View key={axis}>
+            <View style={styles.chart} accessibilityLabel={axisName}>
+              <Text style={styles.eye}>{axisName}</Text>
+              {traces.flatMap((trace) =>
+                trace.points.map((point, index) => {
+                  const value = point[axis];
+                  return value === null ? null : (
+                    <View
+                      key={`${trace.eyeSide}-${index}`}
+                      style={[
+                        styles.dot,
+                        {
+                          backgroundColor: trace.eyeSide === 'left' ? '#087E8B' : '#B45309',
+                          left: `${6 + (point.tMs / last) * 88}%`,
+                          bottom: `${12 + ((value - min) / span) * 72}%`,
+                        },
+                      ]}
+                    />
+                  );
+                }),
+              )}
+            </View>
+            <Text style={styles.axis}>0 s - {(last / 1000).toFixed(1)} s</Text>
           </View>
         );
       })}
+      {traces.length > 0 && (
+        <Text style={styles.axis}>
+          <Text style={{ color: '#087E8B' }}>{lang === 'vi' ? 'Mắt trái' : 'Left eye'}</Text>,{' '}
+          <Text style={{ color: '#B45309' }}>{lang === 'vi' ? 'Mắt phải' : 'Right eye'}</Text>
+        </Text>
+      )}
+    </View>
+  );
+}
+
+export function TrendChart({ points }: { points: { time: number; value: number }[] }) {
+  if (points.length < 2) return null;
+  const min = Math.min(...points.map((point) => point.value));
+  const span = Math.max(0.001, Math.max(...points.map((point) => point.value)) - min);
+  const start = points[0].time;
+  const timeRange = Math.max(1, points[points.length - 1].time - start);
+  return (
+    <View style={styles.chart}>
+      {points.map((point, index) => (
+        <View
+          key={index}
+          style={[
+            styles.dot,
+            {
+              backgroundColor: '#087E8B',
+              left: `${6 + ((point.time - start) / timeRange) * 88}%`,
+              bottom: `${12 + ((point.value - min) / span) * 72}%`,
+            },
+          ]}
+        />
+      ))}
     </View>
   );
 }
@@ -113,7 +176,27 @@ export function HoldSketch() {
   );
 }
 
-export function TargetSketch({ kind }: { kind: 'dot' | 'jump' | 'stripes' | 'near' }) {
+export function TargetSketch({
+  kind,
+  lang = 'vi',
+}: {
+  kind: 'dot' | 'horizontal' | 'vertical' | 'opposite' | 'stripes' | 'near';
+  lang?: Lang;
+}) {
+  const caption =
+    kind === 'opposite'
+      ? lang === 'vi'
+        ? 'Chấm sang một bên. Mắt nhìn bên kia.'
+        : 'Look away from the dot.'
+      : kind === 'vertical'
+        ? lang === 'vi'
+          ? 'Chấm nhảy lên, xuống.'
+          : 'The dot jumps up and down.'
+        : kind === 'horizontal'
+          ? lang === 'vi'
+            ? 'Chấm nhảy trái, phải.'
+            : 'The dot jumps left and right.'
+          : '';
   return (
     <View style={styles.sketch}>
       {kind === 'stripes' ? (
@@ -125,7 +208,7 @@ export function TargetSketch({ kind }: { kind: 'dot' | 'jump' | 'stripes' | 'nea
       ) : (
         <View style={[styles.target, kind === 'near' && styles.targetNear]} />
       )}
-      {kind === 'jump' && <Text style={styles.jump}>↑ ↓</Text>}
+      {caption !== '' && <Text style={styles.caption}>{caption}</Text>}
     </View>
   );
 }
@@ -161,6 +244,7 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     overflow: 'hidden',
   },
+  axis: { color: cameraColors.muted, fontSize: 12 },
   eye: { position: 'absolute', left: 8, top: 6, color: cameraColors.muted, fontSize: 11 },
   dot: { position: 'absolute', width: 5, height: 5, borderRadius: 3 },
   sketch: {
@@ -196,4 +280,11 @@ const styles = StyleSheet.create({
   stripe: { width: 10, height: 64, backgroundColor: cameraColors.ink },
   stripeGap: { marginHorizontal: 14, backgroundColor: '#FFF' },
   jump: { color: cameraColors.primary, fontSize: 22, fontWeight: '800' },
+  caption: {
+    flexShrink: 1,
+    color: cameraColors.ink,
+    fontSize: 14,
+    lineHeight: 18,
+    paddingRight: 12,
+  },
 });

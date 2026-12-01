@@ -138,6 +138,10 @@ class PupilImageDetector {
     }
   }
 
+  /** Same masked detector used in offline analysis, with a lightweight preview crop. */
+  fun detectPreview(gray: DoubleArray, width: Int, height: Int, contour: List<Pair<Double, Double>>): Outcome =
+    detect(gray, width, height, "percentile-dark", contour.map { EyeAperture.Point(it.first, it.second) })
+
   internal fun detect(gray: DoubleArray, w: Int, h: Int, detectorId: String, contour: List<EyeAperture.Point>? = null): Outcome {
     if (w < 24 || h < 24 || gray.size != w * h || gray.any { !it.isFinite() || it < 0 || it > 255 })
       return Outcome(false, null, null, null, null, 0.0, "INVALID_GEOMETRY")

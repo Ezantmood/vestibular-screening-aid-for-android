@@ -74,6 +74,11 @@ export interface PreviewStateSnapshot {
 
 /** One lightweight native framing observation (DISPLAY view fractions). */
 export interface NativeFramingSample {
+  dark?: boolean;
+  leftPupilX?: number | null;
+  leftPupilY?: number | null;
+  rightPupilX?: number | null;
+  rightPupilY?: number | null;
   faceFound: boolean;
   faceLeft: number | null;
   faceTop: number | null;

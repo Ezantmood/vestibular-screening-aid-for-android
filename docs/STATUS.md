@@ -1,62 +1,45 @@
 # Status
 
-## Current implementation
+## Android clinician build
 
-- Android-first clinician app: accounts, encrypted local patient charts, eye-test
-  recording, saved traces, reports and PDF. One delivery APK: `vestibular-clinic.apk`.
-  Scope remains Batch 3 calibration, Smooth Pursuit and Horizontal Saccade;
-  Batch 4 has not started.
-- Calibration uses `eye-contour-pupil-v11` and `target-cv-ridge-v1`. Canthus
-  references, native/JS geometry/PTS contracts and all sample, fit-CV, held-out
-  median/frame error gates remain enforced independently for both eyes.
-- V11 fixes v10's full-pupil area cap and counts masked outline visibility
-  separately from measured edge support. Partial-arc fits must pass center/axis
-  sensitivity and photometric checks. No dark-core/crop-center fallback or circle
-  assumption supplies a center. A prior cannot resolve competing hypotheses.
-- Replay accepts saved v8–v11 capture metadata, re-decodes pixels and discards old
-  coordinates. It preserves original age, clocks and targets. Native asynchronous
-  file retention handles raw Android paths/file URIs without Expo `File` calls.
-- Complete capture videos/manifests persist in app-private files before analysis.
-  Failed/cancelled analysis and restart retain replay access. Revoking an active
-  calibration preserves diagnostic evidence; legacy archives remain recoverable.
-  Home and test instructions expose saved-calibration review directly.
-- Numeric export retains measurement/export build and capture/replay provenance.
-  Unmarked Y-plane PNGs and marked ellipse overlays stay local. Overlays and
-  confidence scores are hypotheses, not anatomical labels or clinical accuracy.
-  See [calibration contracts](CALIBRATION_SIGNALS.md).
+The FR-01 to FR-42 checklist is maintained in the
+[acceptance plan](https://chatgpt.com/space/page_6195d7f7508c8191bddf8b920101be81).
+The clinician app includes a six-test set, individual tests and a separate NPC
+test. Accounts and local patient history support Vietnamese and English. Reports
+open from results and saved history, with comparable trends, PDF printing and
+Android sharing.
+
+- Before each test, the normal flow records nine points and saves an observation
+  summary. The optional full calibration runs the unchanged fit and independent
+  checks. Only a valid mapping for the same camera and viewport can be used.
+  Missing values are shown as unavailable. The technical replay tools remain
+  separate from routine recordings.
+- Clinical recordings use the front camera and report measured encoded FPS. The
+  Redmi front mode is nominally 120 fps. Earlier hardware probing found a
+  nominal rear 720p240 mode with about 227 encoded fps. Stimulus timing uses
+  actual presentation commits with an estimated video start offset.
+- Slow playback is available during review of the current test. The cached
+  video is removed on leaving review. The saved chart retains processed trace
+  and metrics. The encrypted vault uses AES-256-GCM, a SecureStore key and
+  atomic Android writes. Android OS backup is disabled.
+- FR-32 is off by default. Firestore stores only the fixed synthetic sample,
+  scoped to each verified account. Actual patient records and test results stay
+  on the device. A hosted smoke test verified backup, restore, cross-account
+  denial, verification and the sample payload rules. Demo measurements do not
+  enter the vault.
 
 ## Evidence and next acceptance
 
-Owner v9 JSON remains RETRY: several target coverage gates and all mapping gates
-fail; the vertical signal relation is weak. Refit reproduces rejection. Owner
-v10/0.2.13 screenshots then show a regression: both eyes retain **0/2524** frames,
-so no mapping errors can be measured. This is detector rejection before fitting,
-not proof of worsening optical error or user/device misuse.
+The technical calibration history remains in [Batch 3 validation](BATCH3_VALIDATION.md)
+and the [previous release](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.2.14-beta.1).
+No new physical calibration or eye accuracy measurement is implied by computer
+checks. Viewport/eye-region velocities and estimated timings are engineering
+measurements. Reference colors use project trial bands pending the teacher's
+full protocol and normative data. NPC distance uses a ruler reading, with
+automatic candidate timing for break and recovery.
 
-Source investigation identifies v10's inappropriate 28%-of-aperture full-region
-cap and near-complete-outline assumptions. A resized screenshot probe reproduces
-rejection and exercises the correction; it is not original decoded pixel evidence.
-Previous full/small-pupil simulations did not adequately cover large/clipped eyes.
-V11 adds known-geometry blur, large/partial pupils, rotation, outside-mask isolation
-and noise controls while retaining the earlier shading/ambiguity/occlusion checks.
-
-Replay's reported `Exception in HostFunction` matches passing a raw absolute path
-into Expo's URI-based synchronous File constructor. JVM reproduction and browser
-UI regression checks cover that failure, retry/cancel/double-click/restart paths;
-native file tests cover cache eviction and failed atomic retention. These computer
-checks do not establish real Redmi calibration or optical accuracy.
-
-Next owner check: install the update over the existing app, open saved-calibration
-review and replay the same failed capture first. Inspect the new numeric export,
-source PNGs, center stability, per-target coverage and held-out/frame errors. Old
-cached files already evicted need a fresh capture; new complete captures survive
-cache eviction. Then perform fresh physical acceptance using the
-[verification workflow](BATCH3_VALIDATION.md). Physical VALID remains pending.
-No phone was accessed or controlled by the agent.
-
-## Versions
-
-The [0.2.14 test release](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.2.14-beta.1)
-records source, APK/checksums, verification and pending Redmi work. History lives
-in [GitHub Releases](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases).
-Private screenshots, videos, exports and patient records stay out of Git/assets.
+The owner tests on Redmi Note 13 Pro 5G with the
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.3.0-beta.1).
+Priorities are camera permission and playback alignment, all six tests and NPC,
+email and biometrics, offline reopen and save, Android PDF destinations and
+cleanup. No phone connection or remote device control is used for delivery.

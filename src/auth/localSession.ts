@@ -4,6 +4,7 @@ const KEY = 'clinician-session-v1';
 
 export type LocalSession = {
   uid: string;
+  startedAtMs?: number;
   lastActivityMs: number;
   biometricEnabled: boolean;
   biometricPromptDismissed: boolean;
@@ -17,6 +18,7 @@ function parseSession(raw: string): LocalSession | null {
     return {
       uid: parsed.uid,
       lastActivityMs,
+      startedAtMs: typeof parsed.startedAtMs === 'number' ? parsed.startedAtMs : lastActivityMs,
       biometricEnabled: parsed.biometricEnabled === true,
       biometricPromptDismissed: parsed.biometricPromptDismissed === true,
     };
@@ -30,10 +32,18 @@ export async function loadLocalSession(): Promise<LocalSession | null> {
   return raw ? parseSession(raw) : null;
 }
 
-export async function saveLocalSession(session: LocalSession): Promise<void> {
-  await SecureStore.setItemAsync(KEY, JSON.stringify(session));
+let pending: Promise<void> = Promise.resolve();
+
+function updateSession(operation: () => Promise<void>) {
+  const next = pending.then(operation);
+  pending = next.catch(() => undefined);
+  return next;
 }
 
-export async function clearLocalSession(): Promise<void> {
-  await SecureStore.deleteItemAsync(KEY);
+export function saveLocalSession(session: LocalSession): Promise<void> {
+  return updateSession(() => SecureStore.setItemAsync(KEY, JSON.stringify(session)));
+}
+
+export function clearLocalSession(): Promise<void> {
+  return updateSession(() => SecureStore.deleteItemAsync(KEY));
 }

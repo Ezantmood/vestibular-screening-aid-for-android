@@ -1,11 +1,16 @@
-import { bytesToUtf8, utf8ToBytes } from '@noble/ciphers/utils.js';
+import { requireOptionalNativeModule } from 'expo';
+import { bytesToUtf8 } from '@noble/ciphers/utils.js';
 import { File, Paths } from 'expo-file-system';
 import * as SecureStore from 'expo-secure-store';
 import { decryptJson, encryptJson, newVaultKey } from './crypto';
+import { deleteTemporaryFile } from '../camera/temporaryRecording';
 import { emptyVault, type AuditEvent, type VaultData } from './types';
-import { purgePatients } from './rules';
+import { isPurged } from './rules';
 
 const KEY = 'clinic-vault-key-v1';
+const nativeVault = requireOptionalNativeModule<{
+  writeClinicVault?: (ciphertext: string) => Promise<void>;
+}>('ExpoCamera2HighSpeed');
 let chain: Promise<unknown> = Promise.resolve();
 let keyTask: Promise<string> | null = null;
 
@@ -26,6 +31,18 @@ function keyHex(): Promise<string> {
   return keyTask;
 }
 
+function purgeExpired(data: VaultData) {
+  const now = Date.now();
+  const expired = new Set(
+    data.patients.filter((patient) => isPurged(patient, now)).map((patient) => patient.id),
+  );
+  if (expired.size === 0) return;
+  data.patients = data.patients.filter((patient) => !expired.has(patient.id));
+  data.sessions = data.sessions.filter(
+    (session) => session.patientId === null || !expired.has(session.patientId),
+  );
+}
+
 function vaultFile(): File {
   return new File(Paths.document, 'clinic-vault-v1.bin');
 }
@@ -35,10 +52,7 @@ async function loadVault(): Promise<{ data: VaultData; writable: boolean }> {
   if (!file.exists) return { data: emptyVault(), writable: true };
   try {
     const stored = await file.bytes();
-    if (stored.byteLength === 0) {
-      file.delete();
-      return { data: emptyVault(), writable: true };
-    }
+    if (stored.byteLength === 0) return { data: emptyVault(), writable: false };
     const json = decryptJson(await keyHex(), bytesToUtf8(stored).trim());
     const parsed = JSON.parse(json) as VaultData;
     if (parsed.version !== 1 || !parsed || typeof parsed !== 'object') {
@@ -55,7 +69,7 @@ async function loadVault(): Promise<{ data: VaultData; writable: boolean }> {
           ? parsed.settingsByUid
           : {},
     };
-    data.patients = purgePatients(data.patients, Date.now());
+    purgeExpired(data);
     return { data, writable: true };
   } catch {
     return { data: emptyVault(), writable: false };
@@ -67,14 +81,20 @@ export async function readVault(): Promise<VaultData> {
 }
 
 async function writeVault(data: VaultData): Promise<void> {
-  const payload = utf8ToBytes(encryptJson(await keyHex(), JSON.stringify(data)));
-  vaultFile().write(payload);
+  if (!nativeVault?.writeClinicVault) throw new Error('The local storage module is unavailable.');
+  await nativeVault.writeClinicVault(encryptJson(await keyHex(), JSON.stringify(data)));
 }
 
 export async function discardUnreadableVault(): Promise<void> {
   keyTask = null;
-  const file = vaultFile();
-  if (file.exists) file.delete();
+  for (const name of [
+    'clinic-vault-v1.bin',
+    'clinic-vault-v1.bin.new',
+    'clinic-vault-v1.bin.bak',
+  ]) {
+    const file = new File(Paths.document, name);
+    if (file.exists) file.delete();
+  }
   await SecureStore.deleteItemAsync(KEY).catch(() => undefined);
 }
 
@@ -84,7 +104,7 @@ export function updateVault(change: (data: VaultData) => void): Promise<VaultDat
     if (!loaded.writable) throw new Error('Vault cannot be opened.');
     const data = loaded.data;
     change(data);
-    data.patients = purgePatients(data.patients, Date.now());
+    purgeExpired(data);
     await writeVault(data);
     return data;
   });
@@ -102,19 +122,25 @@ export function audit(data: VaultData, event: AuditEvent): void {
 
 export async function wipeClinicalData(uid: string): Promise<void> {
   await updateVault((data) => {
-    data.patients = [];
-    data.sessions = [];
-    audit(data, { at: new Date().toISOString(), uid, action: 'wipe', detail: 'local' });
-    data.audit = data.audit.slice(-1);
+    const owned = new Set(
+      data.patients.filter((patient) => patient.ownerUid === uid).map((patient) => patient.id),
+    );
+    data.patients = data.patients.filter((patient) => !owned.has(patient.id));
+    data.sessions = data.sessions.filter(
+      (session) =>
+        session.ownerUid !== uid && (session.patientId === null || !owned.has(session.patientId)),
+    );
+    delete data.settingsByUid[uid];
+    data.audit = data.audit.filter((event) => event.uid !== uid);
+    audit(data, { at: new Date().toISOString(), uid, action: 'wipe', detail: 'account' });
   });
 }
 
 export async function deleteRecordingFile(path: string | null | undefined): Promise<void> {
   if (!path) return;
   try {
-    const file = new File(path);
-    if (file.exists) file.delete();
+    deleteTemporaryFile(path);
   } catch {
-    // The processed trace is already kept. A missing raw file still meets FR-36.
+    // Startup cleanup retries leftover preview recordings.
   }
 }

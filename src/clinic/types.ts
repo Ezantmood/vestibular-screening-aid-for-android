@@ -54,6 +54,8 @@ export type MetricRow = {
   flag: Flag;
 };
 
+export type CalibrationObservation = { recordedAt: string; points: number; frames: number };
+
 export type ExamSession = {
   id: string;
   patientId: string | null;
@@ -68,6 +70,9 @@ export type ExamSession = {
   durationMs: number | null;
   fps: number | null;
   npcCm: number | null;
+  normGroup?: NormGroup;
+  batteryId?: string;
+  calibration?: CalibrationObservation;
 };
 
 export type AuditEvent = {
@@ -93,6 +98,7 @@ export type ClinicSettings = {
   wipeOnLogout: boolean;
   cloudBackup: boolean;
   tutorialSeen: boolean;
+  lastCalibration?: CalibrationObservation;
 };
 
 export type VaultData = {

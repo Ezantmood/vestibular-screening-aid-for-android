@@ -1,4 +1,6 @@
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
+import type { Lang } from '../../clinic/types';
+import { t } from '../../clinic/copy';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
@@ -13,6 +15,10 @@ export default function TargetStage({
   message,
   onLayout,
   onCancel,
+  onPause,
+  lang,
+  children,
+  extraControls,
 }: {
   visible: boolean;
   boardRef: RefObject<View | null>;
@@ -22,6 +28,10 @@ export default function TargetStage({
   message: string;
   onLayout: (size: { width: number; height: number }) => void;
   onCancel: () => void;
+  onPause?: () => void;
+  lang?: Lang;
+  children?: ReactNode;
+  extraControls?: ReactNode;
 }) {
   const { fontScale } = useWindowDimensions();
   return (
@@ -42,18 +52,22 @@ export default function TargetStage({
               testID="target-board"
               onLayout={(event) => onLayout(event.nativeEvent.layout)}
             >
-              {target ? (
-                <View
-                  testID="gaze-target"
-                  style={[
-                    styles.target,
-                    { left: target.x * size.width - 10, top: target.y * size.height - 10 },
-                  ]}
-                />
-              ) : (
-                <Text style={styles.text}>Đang chuẩn bị vùng chấm…</Text>
-              )}
+              {children ??
+                (target ? (
+                  <View
+                    testID="gaze-target"
+                    style={[
+                      styles.target,
+                      { left: target.x * size.width - 10, top: target.y * size.height - 10 },
+                    ]}
+                  />
+                ) : (
+                  <Text style={styles.text}>
+                    {lang ? t(lang, 'instructions') : 'Đang chuẩn bị vùng chấm…'}
+                  </Text>
+                ))}
             </View>
+            {extraControls}
             <View style={styles.controls}>
               <Text
                 style={[styles.text, { flex: 1, height: Math.max(48, 44 * fontScale) }]}
@@ -62,14 +76,19 @@ export default function TargetStage({
               >
                 {message || 'Giữ đầu yên, chỉ nhìn theo chấm vàng.'}
               </Text>
+              {onPause && lang && (
+                <Pressable accessibilityRole="button" onPress={onPause} style={styles.cancel}>
+                  <Text style={styles.text}>{t(lang, 'pauseTest')}</Text>
+                </Pressable>
+              )}
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Hủy bài đo"
+                accessibilityLabel={lang ? t(lang, 'cancelTest') : 'Hủy bài đo'}
                 onPress={onCancel}
                 style={styles.cancel}
                 testID="target-stage-cancel"
               >
-                <Text style={styles.text}>Hủy</Text>
+                <Text style={styles.text}>{lang ? t(lang, 'cancelTest') : 'Hủy'}</Text>
               </Pressable>
             </View>
           </View>

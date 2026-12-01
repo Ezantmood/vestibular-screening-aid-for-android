@@ -11,17 +11,25 @@ export function tracesFromProcessed(
       processedY: number | null;
     }[];
   }[],
+  maxPoints = 80,
 ): EyeTrace[] {
   return eyes.map((eye) => {
     const start =
       eye.samples.find((sample) => sample.raw.decodedPtsUs !== null)?.raw.decodedPtsUs ?? 0;
     return traceFromSamples(
       eye.eyeSide,
-      eye.samples.map((sample) => ({
-        tMs: ((sample.raw.decodedPtsUs ?? start) - start) / 1000,
-        x: sample.processedX,
-        y: sample.processedY,
-      })),
+      eye.samples.flatMap((sample) =>
+        sample.raw.decodedPtsUs === null
+          ? []
+          : [
+              {
+                tMs: (sample.raw.decodedPtsUs - start) / 1000,
+                x: sample.processedX,
+                y: sample.processedY,
+              },
+            ],
+      ),
+      maxPoints,
     );
   });
 }

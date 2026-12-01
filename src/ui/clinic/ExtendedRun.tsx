@@ -1,33 +1,49 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  AppState,
   PermissionsAndroid,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { getCamera2Capabilities } from '../../camera/camera2Probe';
-import { collectFixedModes, type FixedMode } from '../../camera/fixedModes';
+import { collectFixedModes, portraitFaceRotation, type FixedMode } from '../../camera/fixedModes';
 import { isLivePreviewAvailable } from '../../camera/livePreview';
 import { assertCurrentPupilDetector } from '../../camera/pupilDetector';
-import { t } from '../../clinic/copy';
+import { recordingStats, reviewClip, type ReviewClip } from '../../camera/temporaryRecording';
+import { t, testInfo } from '../../clinic/copy';
 import {
   extendedQuality,
   extendedRows,
-  parseNpcCm,
   positionAt,
   RECORD_MS,
+  stimulusMoved,
+  type PresentedPosition,
 } from '../../clinic/protocols';
 import { tracesFromProcessed } from '../../clinic/trace';
 import type { ClinicTestId, EyeTrace, Lang, MetricRow, NormGroup } from '../../clinic/types';
 import { deleteRecordingFile } from '../../clinic/vault';
+import {
+  calibrationUsable,
+  sameCalibrationContext,
+} from '../../eyetracking/calibration/calibration';
+import {
+  CALIBRATION_COORDINATE_VERSION,
+  type CalibrationContext,
+  type CalibrationResult,
+} from '../../eyetracking/calibration/types';
+import { PipelineDecodeError } from '../../eyetracking/tracking/decodeIntegrity';
 import { analyzeEyeRecording } from '../../tests/eyeAnalysis';
+import { sampleStimulusClock } from '../../tests/stimulus/sessionAnalysis';
+import type { ClockBridge } from '../../tests/stimulus/synchronization';
 import CameraCapturePanel from '../components/CameraCapturePanel';
 import { CameraButton, cameraColors } from '../components/CameraUI';
+import TargetStage from '../components/TargetStage';
 import { CaptureCancelled, usePreviewCapture } from '../hooks/usePreviewCapture';
 import { useEyeAnalysisAwake } from '../hooks/useEyeAnalysisAwake';
+import { measureTargetViewport } from '../hooks/measureTargetViewport';
 
 export type ExtendedDraft = {
   testId: ClinicTestId;
@@ -35,9 +51,11 @@ export type ExtendedDraft = {
   rows: MetricRow[];
   trace: EyeTrace[];
   fps: number | null;
-  durationMs: number;
+  durationMs: number | null;
   npcCm: number | null;
   npcMarked: boolean;
+  notice?: string;
+  clip?: ReviewClip;
 };
 
 export default function ExtendedRun({
@@ -46,232 +64,342 @@ export default function ExtendedRun({
   group,
   onDone,
   onBack,
+  testCalibration,
+  keepReview,
 }: {
   testId: ClinicTestId;
   lang: Lang;
   group: NormGroup;
   onDone: (draft: ExtendedDraft) => void;
   onBack: () => void;
+  testCalibration: CalibrationResult | null;
+  keepReview: boolean;
 }) {
   const camera = usePreviewCapture();
   const [modes, setModes] = useState<FixedMode[]>([]);
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [quality, setQuality] = useState('');
   const [mark, setMark] = useState(positionAt(testId, 0));
-  const [cm, setCm] = useState('');
-  const [breakMs, setBreakMs] = useState<number | null>(null);
-  const [recoveryMs, setRecoveryMs] = useState<number | null>(null);
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  const board = useRef<View>(null);
+  const bounds = useRef<View>(null);
   const frame = useRef<number | null>(null);
-  const recordStart = useRef<number | null>(null);
+  const mounted = useRef(true);
+  const interrupted = useRef(false);
+  const timing = useRef<{
+    clock: ClockBridge;
+    startMs: number;
+    commits: PresentedPosition[];
+  } | null>(null);
   const lock = useRef(false);
   useEyeAnalysisAwake(busy);
 
   useEffect(() => {
-    let live = true;
+    mounted.current = true;
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active' && lock.current) {
+        interrupted.current = true;
+        if (frame.current !== null) cancelAnimationFrame(frame.current);
+        setFullscreen(false);
+      }
+    });
     void (async () => {
       try {
         assertCurrentPupilDetector();
-        if (Platform.OS !== 'android' || !isLivePreviewAvailable()) {
-          throw new Error('Cần Android Development Build.');
-        }
+        if (Platform.OS !== 'android' || !isLivePreviewAvailable()) throw new Error();
         const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
-        if (permission !== PermissionsAndroid.RESULTS.GRANTED)
-          throw new Error('Chưa được cấp quyền camera.');
+        if (permission !== PermissionsAndroid.RESULTS.GRANTED) throw new Error();
         const probe = await getCamera2Capabilities();
-        if (!live) return;
+        if (!mounted.current) return;
         const front = collectFixedModes(probe).filter((mode) => mode.lensFacing === 'FRONT');
         setModes(front);
-        const preferred = front.findIndex(
-          (mode) => mode.width === 1920 && mode.height === 1080 && mode.fpsMax === 120,
-        );
-        if (preferred >= 0) setIndex(preferred);
-      } catch (cause) {
-        if (live) setError(String(cause));
+        if (front.length === 0) setError(t(lang, 'cameraUnavailable'));
+      } catch {
+        if (mounted.current) setError(t(lang, 'cameraUnavailable'));
       }
     })();
     return () => {
-      live = false;
+      mounted.current = false;
+      interrupted.current = true;
+      subscription.remove();
       if (frame.current !== null) cancelAnimationFrame(frame.current);
     };
-  }, []);
+  }, [lang]);
 
-  function startStimulus() {
+  useLayoutEffect(() => {
+    const run = timing.current;
+    if (!run) return;
+    const previous = run.commits.at(-1);
+    if (
+      previous &&
+      previous.x === mark.x &&
+      previous.y === mark.y &&
+      previous.stripe === mark.stripe
+    )
+      return;
+    run.commits.push({ ...mark, tMs: performance.now() + run.clock.nativeMinusJsUs / 1000 });
+  }, [mark]);
+
+  function stop(pausing: boolean) {
+    interrupted.current = true;
     if (frame.current !== null) cancelAnimationFrame(frame.current);
-    const started = performance.now();
-    recordStart.current = started;
-    const tick = () => {
-      const elapsed = performance.now() - started;
-      setMark(positionAt(testId, elapsed));
-      if (elapsed < RECORD_MS) frame.current = requestAnimationFrame(tick);
-    };
-    tick();
-  }
-
-  function markTime(kind: 'break' | 'recovery') {
-    const started = recordStart.current;
-    if (started === null) return;
-    const elapsed = performance.now() - started;
-    if (kind === 'break') setBreakMs(elapsed);
-    else setRecoveryMs(elapsed);
+    setPaused(pausing);
+    setFullscreen(false);
+    void camera.pause();
   }
 
   async function capture() {
     const mode = modes[index];
     if (!mode || lock.current) return;
     lock.current = true;
+    interrupted.current = false;
     setBusy(true);
+    setPaused(false);
     setError(null);
+    setMark(positionAt(testId, 0));
+    setFullscreen(true);
     let filePath: string | null = null;
+    let captureStats: { fps: number | null; durationMs: number | null } = {
+      fps: null,
+      durationMs: null,
+    };
     try {
-      const report = await camera.capture(mode, RECORD_MS / 1000, () => {
-        startStimulus();
-      });
-      filePath = report.filePath ?? null;
-      await camera.close();
-      if (report.manualStop || !filePath) {
-        await deleteRecordingFile(filePath);
-        if (report.manualStop) setError(t(lang, 'cancelTest'));
-        return;
-      }
-      const eye = await analyzeEyeRecording(filePath, mode.fpsMax);
-      const trace = tracesFromProcessed(
-        eye.signals.map((signal) => ({ eyeSide: signal.eyeSide, samples: signal.pupil.samples })),
+      const display = await measureTargetViewport(
+        board,
+        { cancelled: () => interrupted.current },
+        bounds,
       );
-      await deleteRecordingFile(filePath);
-      await deleteRecordingFile(eye.path);
-      filePath = null;
-      const npcCm = parseNpcCm(cm);
+      const context: CalibrationContext = {
+        cameraId: mode.cameraId,
+        width: mode.width,
+        height: mode.height,
+        fps: mode.fpsMax,
+        detectorId: 'percentile-dark',
+        coordinateVersion: CALIBRATION_COORDINATE_VERSION,
+        faceRotationDegrees: portraitFaceRotation(mode),
+        viewportWidth: display.width,
+        viewportHeight: display.height,
+        viewportLeft: display.left,
+        viewportTop: display.top,
+      };
+      const calibration = testCalibration;
+      let recordedAt = Date.now();
+      const report = await camera.capture(mode, RECORD_MS / 1000, async (cancelled) => {
+        const current = await measureTargetViewport(board, { cancelled }, bounds);
+        if (
+          !sameCalibrationContext(context, {
+            ...context,
+            viewportWidth: current.width,
+            viewportHeight: current.height,
+            viewportLeft: current.left,
+            viewportTop: current.top,
+          })
+        )
+          throw new CaptureCancelled();
+        const clock = await sampleStimulusClock();
+        if (cancelled() || interrupted.current) throw new CaptureCancelled();
+        recordedAt = Date.now();
+        const startMs = performance.now();
+        timing.current = {
+          clock,
+          startMs,
+          commits: [{ ...positionAt(testId, 0), tMs: startMs + clock.nativeMinusJsUs / 1000 }],
+        };
+        const tick = () => {
+          const elapsed = performance.now() - startMs;
+          const next = positionAt(testId, elapsed);
+          setMark((previous) => (stimulusMoved(previous, next) ? next : previous));
+          if (elapsed < RECORD_MS && !interrupted.current)
+            frame.current = requestAnimationFrame(tick);
+        };
+        tick();
+      });
+      filePath = report.filePath;
+      captureStats = recordingStats(report);
+      const run = timing.current;
+      timing.current = null;
+      if (frame.current !== null) cancelAnimationFrame(frame.current);
+      setFullscreen(false);
+      if (report.manualStop || interrupted.current || !filePath || !run) return;
+      await camera.close();
+      const aligned = calibration !== null && calibrationUsable(calibration, context, recordedAt);
+      const eye = await analyzeEyeRecording(
+        filePath,
+        mode.fpsMax,
+        aligned ? calibration : undefined,
+        context,
+        recordedAt,
+        false,
+      );
+      if (interrupted.current || !mounted.current) return;
+      const inputs = eye.signals.map((signal) => ({
+        eyeSide: signal.eyeSide,
+        samples: (testId === 'npc' ? signal.pupil : (signal.calibrated ?? signal.pupil)).samples,
+      }));
+      const traces = tracesFromProcessed(inputs, Number.POSITIVE_INFINITY);
+      const presented = run.commits.map((commit) => ({
+        ...commit,
+        tMs: commit.tMs - report.testStartNs / 1000 / 1000,
+      }));
+      const npc = { cm: null, breakMs: null, recoveryMs: null };
+      const quality = extendedQuality(traces);
+      const rows = extendedRows(
+        testId,
+        quality === 'INVALID' ? [] : traces,
+        group,
+        npc,
+        aligned,
+        presented,
+        display.width,
+      );
+      const clip = keepReview
+        ? reviewClip(filePath, mode.width, mode.height, eye.replay.tracked)
+        : undefined;
       onDone({
         testId,
-        quality: extendedQuality(trace),
-        rows: extendedRows(testId, trace, group, { cm: npcCm, breakMs, recoveryMs }, false),
-        trace,
-        fps: mode.fpsMax,
-        durationMs: RECORD_MS,
-        npcCm,
-        npcMarked: breakMs !== null || recoveryMs !== null,
+        quality,
+        rows,
+        trace: tracesFromProcessed(inputs),
+        ...captureStats,
+        npcCm: npc.cm,
+        npcMarked: npc.cm !== null,
+        clip,
       });
+      if (clip) filePath = null;
     } catch (cause) {
-      await deleteRecordingFile(filePath);
-      if (!(cause instanceof CaptureCancelled)) setError(String(cause));
+      if (!mounted.current || interrupted.current || cause instanceof CaptureCancelled) return;
+      if (cause instanceof PipelineDecodeError) {
+        const npcCm = null;
+        onDone({
+          testId,
+          quality: 'INVALID',
+          rows: extendedRows(
+            testId,
+            [],
+            group,
+            { cm: npcCm, breakMs: null, recoveryMs: null },
+            false,
+            [],
+          ),
+          trace: [],
+          ...captureStats,
+          npcCm,
+          npcMarked: npcCm !== null,
+          notice: t(lang, 'decodeBlank'),
+        });
+      } else setError(t(lang, 'cameraUnavailable'));
     } finally {
+      await deleteRecordingFile(filePath);
+      timing.current = null;
       lock.current = false;
       if (frame.current !== null) cancelAnimationFrame(frame.current);
-      setBusy(false);
+      if (mounted.current) {
+        setBusy(false);
+        setFullscreen(false);
+      }
     }
   }
 
+  const info = testInfo(lang, testId);
+  const running = camera.stage === 'recording';
+  let instruction = info.look;
+  if (testId === 'npc') {
+    instruction =
+      mark.scale < 0.55
+        ? lang === 'vi'
+          ? 'Từ từ đưa mục tiêu thật lại gần mũi.'
+          : 'Move the real target slowly toward the nose.'
+        : lang === 'vi'
+          ? 'Từ từ đưa mục tiêu ra xa.'
+          : 'Move the target slowly away.';
+  }
+  const status =
+    camera.stage === 'countdown'
+      ? String(camera.countdown)
+      : running
+        ? [quality, Math.floor(camera.elapsed) + ' s'].filter(Boolean).join(', ')
+        : instruction;
   return (
-    <ScrollView
-      style={styles.screen}
-      contentContainerStyle={styles.content}
-      stickyHeaderIndices={busy ? [1] : undefined}
-      scrollEnabled={!busy}
-      keyboardShouldPersistTaps="handled"
-      testID="extended-run-screen"
-    >
-      <CameraButton title={t(lang, 'back')} tone="secondary" onPress={onBack} />
-      <View style={styles.board}>
-        {mark.stripe ? (
-          <View
-            style={[
-              styles.stripes,
-              { transform: [{ translateX: (mark.stripe === 'left' ? -1 : 1) * mark.phase * 48 }] },
-            ]}
-          >
-            {Array.from({ length: 14 }, (_, stripe) => (
-              <View key={stripe} style={[styles.bar, stripe % 2 === 0 && styles.barOn]} />
-            ))}
+    <>
+      <TargetStage
+        visible={fullscreen}
+        boardRef={board}
+        boundsRef={bounds}
+        target={testId === 'npc' || testId === 'okn' ? null : mark}
+        size={size}
+        onLayout={setSize}
+        lang={lang}
+        message={status}
+        onCancel={() => stop(false)}
+        onPause={() => stop(true)}
+      >
+        {testId === 'npc' ? (
+          <Text style={styles.instruction}>{instruction}</Text>
+        ) : testId === 'okn' ? (
+          <View pointerEvents="none" style={styles.stripeBoard}>
+            <View
+              style={[
+                styles.stripes,
+                {
+                  transform: [{ translateX: (mark.stripe === 'left' ? -1 : 1) * mark.phase * 48 }],
+                },
+              ]}
+            >
+              {Array.from({ length: Math.ceil(size.width / 24) + 6 }, (_, index) => (
+                <View
+                  key={index}
+                  style={{
+                    width: 24,
+                    height: '100%',
+                    backgroundColor: index % 2 === 0 ? '#FFE066' : '#142D3D',
+                  }}
+                />
+              ))}
+            </View>
           </View>
-        ) : testId === 'npc' ? (
-          <View
-            style={[styles.near, { width: 36 + mark.scale * 150, height: 36 + mark.scale * 150 }]}
+        ) : undefined}
+      </TargetStage>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+        testID="extended-run-screen"
+      >
+        <CameraButton title={t(lang, 'back')} tone="secondary" onPress={onBack} />
+        <Text style={styles.title}>{info.title}</Text>
+        <Text>{info.look}</Text>
+        {paused && <Text accessibilityLiveRegion="polite">{t(lang, 'pausedTest')}</Text>}
+        {error && <Text accessibilityLiveRegion="assertive">{error}</Text>}
+        {modes.length > 0 && (
+          <CameraCapturePanel
+            camera={camera}
+            modes={modes}
+            selectedIndex={index}
+            onSelect={setIndex}
+            onCapture={() => void capture()}
+            busy={busy}
+            phase={busy && camera.stage === 'closed' ? 'analyzing' : 'ready'}
+            duration={RECORD_MS / 1000}
+            lang={lang}
+            startTitle={t(lang, 'startRecording')}
+            stopTitle={t(lang, 'cancelTest')}
+            paused={paused}
+            onPause={() => stop(true)}
+            onTracking={setQuality}
           />
-        ) : (
-          <View style={[styles.dot, { left: `${mark.x * 100}%`, top: `${mark.y * 100}%` }]} />
         )}
-      </View>
-      <Text style={styles.note}>{t(lang, 'durationNote')}</Text>
-      <Text style={styles.note}>{t(lang, 'pupilLater')}</Text>
-      {testId === 'npc' && (
-        <View style={styles.npc}>
-          <Text style={styles.note}>{t(lang, 'npcHint')}</Text>
-          <TextInput
-            value={cm}
-            onChangeText={setCm}
-            keyboardType="decimal-pad"
-            placeholder={t(lang, 'npcCm')}
-            placeholderTextColor={cameraColors.muted}
-            accessibilityLabel={t(lang, 'npcCm')}
-            style={styles.input}
-          />
-          <CameraButton
-            title={t(lang, 'breakPoint')}
-            tone="secondary"
-            onPress={() => markTime('break')}
-          />
-          <CameraButton
-            title={t(lang, 'recoveryPoint')}
-            tone="secondary"
-            onPress={() => markTime('recovery')}
-          />
-        </View>
-      )}
-      {error && <Text style={styles.error}>{error}</Text>}
-      {modes.length > 0 && (
-        <CameraCapturePanel
-          camera={camera}
-          modes={modes}
-          selectedIndex={index}
-          onSelect={setIndex}
-          onCapture={() => void capture()}
-          busy={busy}
-          phase={busy ? 'analyzing' : 'ready'}
-          duration={RECORD_MS / 1000}
-          startTitle={t(lang, 'startRecording')}
-          stopTitle={t(lang, 'cancelTest')}
-        />
-      )}
-    </ScrollView>
+      </ScrollView>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1 },
-  content: { paddingBottom: 48 },
-  board: {
-    height: 220,
-    margin: 12,
-    borderRadius: 18,
-    backgroundColor: '#102833',
-    overflow: 'hidden',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dot: {
-    position: 'absolute',
-    width: 22,
-    height: 22,
-    marginLeft: -11,
-    marginTop: -11,
-    borderRadius: 11,
-    backgroundColor: '#F2C14E',
-  },
-  near: { borderRadius: 999, backgroundColor: '#F2C14E' },
-  stripes: { flexDirection: 'row', alignItems: 'center' },
-  bar: { width: 16, height: 180, marginRight: 16, backgroundColor: '#314854' },
-  barOn: { backgroundColor: '#E8F5F4' },
-  note: { color: cameraColors.muted, fontSize: 13, lineHeight: 18, marginHorizontal: 16 },
-  npc: { gap: 8, margin: 12 },
-  input: {
-    borderWidth: 1,
-    borderColor: cameraColors.border,
-    borderRadius: 12,
-    backgroundColor: '#FFF',
-    color: cameraColors.ink,
-    padding: 12,
-    fontSize: 16,
-  },
-  error: { color: cameraColors.danger, margin: 12 },
+  content: { padding: 16, gap: 12, paddingBottom: 72 },
+  title: { color: cameraColors.ink, fontSize: 23, fontWeight: '700' },
+  instruction: { color: '#FFF', fontSize: 27, marginHorizontal: 20, textAlign: 'center' },
+  stripeBoard: { flex: 1, overflow: 'hidden' },
+  stripes: { position: 'absolute', left: -48, top: 0, bottom: 0, flexDirection: 'row' },
 });

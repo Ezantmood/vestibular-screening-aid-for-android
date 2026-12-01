@@ -1,6 +1,6 @@
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
@@ -21,7 +21,20 @@ const tools = resolve(root, version);
 const badging = execFileSync(resolve(tools, 'aapt'), ['dump', 'badging', apk], {
   encoding: 'utf8',
 });
-assert.ok(badging.includes("name='com.vestibular.screeningaid' versionCode='17'"));
+const versionCode = JSON.parse(readFileSync(new URL('../app.json', import.meta.url), 'utf8')).expo
+  .android.versionCode;
+assert.ok(badging.includes(`name='com.vestibular.screeningaid' versionCode='${versionCode}'`));
+const manifest = execFileSync(
+  resolve(tools, 'aapt'),
+  ['dump', 'xmltree', apk, 'AndroidManifest.xml'],
+  { encoding: 'utf8' },
+);
+assert.ok(
+  manifest
+    .split(String.fromCharCode(10))
+    .some((line) => line.includes('android:allowBackup') && line.trim().endsWith('(type 0x12)0x0')),
+  'Android backup must be disabled for the clinician APK',
+);
 assert.ok(!/\bsplit=/.test(badging.split('\n')[0]), 'Supply a single APK, not a split package');
 assert.ok(/^native-code:.*'arm64-v8a'/m.test(badging), 'Redmi arm64 libraries missing');
 assert.ok(badging.includes('android.permission.CAMERA'));
@@ -67,6 +80,7 @@ assert.ok(
   'Native boundary estimator missing from clinician APK',
 );
 for (const method of [
+  'writeClinicVault',
   'retainCalibrationCapture',
   'loadCalibrationCapture',
   'loadCalibrationEvidence',
@@ -77,5 +91,13 @@ for (const method of [
   );
   assert.ok(measurementBundle.includes(Buffer.from(method)), `JS ${method} missing`);
 }
+assert.ok(
+  nativeDex.some((dex) => dex.includes(Buffer.from('leftPupilX'))),
+  'Live pupil overlay missing',
+);
+assert.ok(
+  measurementBundle.includes(Buffer.from('clinicSampleBackups')),
+  'Sample cloud backup missing',
+);
 execFileSync(resolve(tools, 'apksigner'), ['verify', apk], { stdio: 'inherit' });
 console.log(JSON.stringify({ clinicianApkChecks: 'PASS' }));

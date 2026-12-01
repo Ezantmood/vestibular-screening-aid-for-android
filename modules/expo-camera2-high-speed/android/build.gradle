@@ -19,7 +19,7 @@ android {
 
 dependencies {
   testImplementation 'junit:junit:4.13.2'
-  // P3.5 framing sampler only (lightweight ~2 Hz face/eye boxes over preview
-  // snapshots). Never pupil tracking, never 120fps detection.
+  // Preview samples are independent of the recorded frame rate.
+  implementation project(':expo-pupil-detector')
   implementation 'com.google.mlkit:face-detection:16.1.7'
 }

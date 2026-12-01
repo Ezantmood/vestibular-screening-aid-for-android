@@ -123,8 +123,8 @@ export function rowsFromEyeTest(result: EyeTestResult, group: NormGroup): Metric
     rows.push(
       row(
         `lat-${eye.eyeSide}`,
-        `Latency (${eye.eyeSide})`,
-        num(eye.medianLatencyMs, 0),
+        `${eye.medianLatencyMs == null && eye.medianEstimatedLatencyMs != null ? 'Estimated latency' : 'Latency'} (${eye.eyeSide})`,
+        num(eye.medianLatencyMs ?? eye.medianEstimatedLatencyMs ?? null, 0),
         'ms',
         flagAtMost(eye.medianLatencyMs, band.latencyGreen, band.latencyYellow),
       ),
@@ -167,11 +167,10 @@ export function traceFromSamples(
   samples: readonly { tMs: number; x: number | null; y: number | null }[],
   maxPoints = 80,
 ): EyeTrace {
-  const present = samples.filter((sample) => sample.x !== null || sample.y !== null);
-  return { eyeSide, points: downsample(present, maxPoints) };
+  return { eyeSide, points: downsample(samples, maxPoints) };
 }
 
-function median(values: number[]): number | null {
+export function median(values: number[]): number | null {
   if (values.length === 0) return null;
   const sorted = [...values].sort((a, b) => a - b);
   const mid = Math.floor(sorted.length / 2);
@@ -237,18 +236,17 @@ export function signedPhaseVelocity(
   trace: EyeTrace,
   holdStartMs: number,
   holdEndMs: number,
+  axis: 'x' | 'y' = 'x',
 ): number | null {
-  const points = series(trace, 'x').filter(
-    (point) => point.tMs >= holdStartMs && point.tMs <= holdEndMs,
-  );
+  const points = trace.points.filter((point) => point.tMs >= holdStartMs && point.tMs <= holdEndMs);
   const velocities: number[] = [];
   for (let i = 1; i < points.length; i += 1) {
     const previous = points[i - 1];
     const current = points[i];
-    if (!previous || !current || previous.x === null || current.x === null) continue;
+    if (!previous || !current || previous[axis] === null || current[axis] === null) continue;
     const dt = (current.tMs - previous.tMs) / 1000;
     if (dt <= 0 || dt > 0.08) continue;
-    const velocity = (current.x - previous.x) / dt;
+    const velocity = (current[axis] - previous[axis]) / dt;
     if (Math.abs(velocity) <= 1.5) velocities.push(velocity);
   }
   return median(velocities);
@@ -265,12 +263,17 @@ export function slowPhaseVelocity(
 
 export function separationSeries(left: EyeTrace, right: EyeTrace): { tMs: number; gap: number }[] {
   const out: { tMs: number; gap: number }[] = [];
+  let rightIndex = 0;
   for (const point of left.points) {
     if (point.x === null) continue;
-    const other = right.points.find(
-      (candidate) => candidate.x !== null && Math.abs(candidate.tMs - point.tMs) < 25,
-    );
-    if (!other || other.x === null) continue;
+    while (
+      rightIndex + 1 < right.points.length &&
+      Math.abs(right.points[rightIndex + 1].tMs - point.tMs) <=
+        Math.abs(right.points[rightIndex].tMs - point.tMs)
+    )
+      rightIndex++;
+    const other = right.points[rightIndex];
+    if (!other || other.x === null || Math.abs(other.tMs - point.tMs) > 12) continue;
     out.push({ tMs: point.tMs, gap: Math.abs(other.x - point.x) });
   }
   return out;
@@ -283,7 +286,7 @@ export function oknAsymmetry(
   if (leftVelocity === null || rightVelocity === null) return null;
   const denom = Math.abs(leftVelocity) + Math.abs(rightVelocity);
   if (denom < 0.02) return null;
-  return (leftVelocity - rightVelocity) / denom;
+  return (Math.abs(leftVelocity) - Math.abs(rightVelocity)) / denom;
 }
 
 export function npcBreak(separation: readonly { tMs: number; gap: number }[]): {
@@ -291,12 +294,33 @@ export function npcBreak(separation: readonly { tMs: number; gap: number }[]): {
   recoveryMs: number | null;
 } {
   if (separation.length < 4) return { breakMs: null, recoveryMs: null };
-  const gaps = separation.map((sample) => sample.gap);
-  const min = Math.min(...gaps);
-  const broke = separation.find((sample) => sample.gap > min + 0.04);
-  if (!broke) return { breakMs: null, recoveryMs: null };
-  const recovered = separation.find((sample) => sample.tMs > broke.tMs && sample.gap < min + 0.02);
-  return { breakMs: broke.tMs, recoveryMs: recovered?.tMs ?? null };
+  let baseline = median(separation.slice(0, 3).map((sample) => sample.gap))!;
+  let breakCandidate: number | null = null;
+  let recoveryCandidate: number | null = null;
+  let breakMs: number | null = null;
+  let lastMs = separation[2].tMs;
+  for (const sample of separation.slice(3)) {
+    if (sample.tMs - lastMs > 110) {
+      breakCandidate = null;
+      recoveryCandidate = null;
+    }
+    lastMs = sample.tMs;
+    if (breakMs === null) {
+      if (sample.gap > baseline + 0.04) {
+        breakCandidate ??= sample.tMs;
+        if (sample.tMs - breakCandidate >= 45) breakMs = breakCandidate;
+      } else {
+        breakCandidate = null;
+        baseline = Math.min(baseline, 0.85 * baseline + 0.15 * sample.gap);
+      }
+    } else if (sample.gap < baseline + 0.02) {
+      recoveryCandidate ??= sample.tMs;
+      if (sample.tMs - recoveryCandidate >= 45) return { breakMs, recoveryMs: recoveryCandidate };
+    } else {
+      recoveryCandidate = null;
+    }
+  }
+  return { breakMs, recoveryMs: null };
 }
 
 export function protocolRows(
@@ -310,6 +334,13 @@ export function protocolRows(
     npcCm?: number | null;
     breakMs?: number | null;
     recoveryMs?: number | null;
+    latency?: number | null;
+    peak?: number | null;
+    correctionLatency?: number | null;
+    oknGain?: number | null;
+    beatHz?: number | null;
+    velocityUnit?: string;
+    direction?: string;
   },
 ): MetricRow[] {
   const band = BANDS[group];
@@ -322,6 +353,14 @@ export function protocolRows(
         'ratio',
         flagRatio(input.accuracy ?? null, band.accuracyIn, band.accuracyEdge),
       ),
+      row('lat-v', 'Estimated latency', num(input.latency ?? null, 0), 'ms', 'unscored'),
+      row(
+        'vel-v',
+        'Peak velocity',
+        num(input.peak ?? null),
+        input.velocityUnit ?? 'viewport/s',
+        'unscored',
+      ),
     ];
   }
   if (testId === 'anti-saccade') {
@@ -333,11 +372,34 @@ export function protocolRows(
         'ratio',
         flagAtMost(input.errorRate ?? null, band.errorGreen, band.errorYellow),
       ),
+      row(
+        'correct',
+        'Correct responses',
+        num(input.errorRate == null ? null : 100 * (1 - input.errorRate), 0),
+        '%',
+        'unscored',
+      ),
+      row('lat-anti', 'Estimated latency', num(input.latency ?? null, 0), 'ms', 'unscored'),
+      row(
+        'correction',
+        'Estimated correction latency',
+        num(input.correctionLatency ?? null, 0),
+        'ms',
+        'unscored',
+      ),
     ];
   }
   if (testId === 'gaze-nystagmus') {
     return [
-      row('spv', 'Slow-phase velocity', num(input.slowVelocity ?? null), 'viewport/s', 'unscored'),
+      row(
+        'spv',
+        'Slow-phase velocity',
+        num(input.slowVelocity ?? null),
+        input.velocityUnit ?? 'viewport/s',
+        'unscored',
+      ),
+      row('beat', 'Beat frequency', num(input.beatHz ?? null), 'Hz', 'unscored'),
+      row('direction', 'Fast phase direction', input.direction ?? '—', '', 'unscored'),
     ];
   }
   if (testId === 'okn') {
@@ -355,6 +417,14 @@ export function protocolRows(
           band.asymYellow,
         ),
       ),
+      row(
+        'okn-velocity',
+        'OKN velocity',
+        num(input.slowVelocity ?? null),
+        input.velocityUnit ?? 'eye-region/s',
+        'unscored',
+      ),
+      row('okn-gain', 'OKN gain', num(input.oknGain ?? null), 'ratio', 'unscored'),
     ];
   }
   if (testId === 'npc') {
