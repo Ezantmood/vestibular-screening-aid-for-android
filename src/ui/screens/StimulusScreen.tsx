@@ -81,7 +81,7 @@ export default function StimulusScreen({
   keepReview?: boolean;
   lang?: Lang;
 } = {}) {
-  const camera = usePreviewCapture();
+  const camera = usePreviewCapture(clinicMode);
   const [testId, setTestId] = useState<MvpTestId>(fixedTestId ?? 'smooth-pursuit');
   const [modes, setModes] = useState<FixedMode[]>([]);
   const [index, setIndex] = useState(0);

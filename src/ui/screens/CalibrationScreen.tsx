@@ -88,8 +88,8 @@ export default function CalibrationScreen({
   fullClinical?: boolean;
   lang?: Lang;
 } = {}) {
-  const camera = usePreviewCapture();
   const clinical = onClinicalComplete !== undefined;
+  const camera = usePreviewCapture(clinical);
   const [modes, setModes] = useState<FixedMode[]>([]);
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);

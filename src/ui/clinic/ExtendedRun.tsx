@@ -75,7 +75,7 @@ export default function ExtendedRun({
   testCalibration: CalibrationResult | null;
   keepReview: boolean;
 }) {
-  const camera = usePreviewCapture();
+  const camera = usePreviewCapture(true);
   const [modes, setModes] = useState<FixedMode[]>([]);
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);

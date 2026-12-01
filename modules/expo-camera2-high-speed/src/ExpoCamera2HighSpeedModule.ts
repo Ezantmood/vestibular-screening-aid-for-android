@@ -39,6 +39,7 @@ declare class ExpoCamera2HighSpeedModule extends NativeModule<Record<string, nev
     height: number,
     fpsMin: number,
     fpsMax: number,
+    clinicianTemporary?: boolean,
   ): Promise<OpenPreviewReport>;
   startPreviewRecording(durationSec: number): Promise<PreviewRecordingReport>;
   stopPreviewRecording(): Promise<{ recording: boolean; stopRequested: boolean }>;

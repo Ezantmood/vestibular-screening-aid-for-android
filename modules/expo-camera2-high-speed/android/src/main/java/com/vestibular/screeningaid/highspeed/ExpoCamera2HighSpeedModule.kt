@@ -249,8 +249,8 @@ class ExpoCamera2HighSpeedModule : Module() {
     }
 
     AsyncFunction("openPreviewCamera") { cameraId: String, width: Int, height: Int,
-      fpsMin: Int, fpsMax: Int ->
-      openPreviewCamera(cameraId, width, height, fpsMin, fpsMax)
+      fpsMin: Int, fpsMax: Int, clinicianTemporary: Boolean? ->
+      openPreviewCamera(cameraId, width, height, fpsMin, fpsMax, clinicianTemporary == true)
     }
 
     AsyncFunction("startPreviewRecording") { durationSec: Double ->
@@ -784,6 +784,7 @@ class ExpoCamera2HighSpeedModule : Module() {
     val frameNumbers = mutableListOf<Long>()
     val sensorTimestampsNs = mutableListOf<Long>()
     var cameraId: String = ""
+    var recorderTag: String = ""
     var lensFacing: String = ""
     var width: Int = 0
     var height: Int = 0
@@ -1037,6 +1038,7 @@ class ExpoCamera2HighSpeedModule : Module() {
     height: Int,
     fpsMin: Int,
     fpsMax: Int,
+    clinicianTemporary: Boolean,
   ): Map<String, Any?> {
     if (width <= 0 || height <= 0 || fpsMin <= 0 || fpsMax <= 0 || fpsMin > fpsMax) {
       throw CodedException(
@@ -1090,6 +1092,7 @@ class ExpoCamera2HighSpeedModule : Module() {
 
     val s = PreviewSession().apply {
       this.cameraId = cameraId
+      this.recorderTag = if (clinicianTemporary) "clinic-$cameraId" else cameraId
       this.lensFacing = lensFacing
       this.width = width
       this.height = height
@@ -1106,7 +1109,7 @@ class ExpoCamera2HighSpeedModule : Module() {
       // Surface content orientation and AUTO mirroring depend on the actual
       // camera. Apply its metadata on the UI thread before session creation.
       configurePreviewView(context, width, height, characteristics)
-      val (recorder, pendingFile) = preparePendingRecorder(context, width, height, fpsMax, cameraId)
+      val (recorder, pendingFile) = preparePendingRecorder(context, width, height, fpsMax, s.recorderTag)
       s.recorder = recorder
       s.pendingFile = pendingFile
       previewEvent(s, "recorderPreparedPending")
@@ -1318,7 +1321,7 @@ class ExpoCamera2HighSpeedModule : Module() {
             previewEvent(s, "previewResumeNoSurface")
           } else {
             val (nextRecorder, nextFile) = preparePendingRecorder(
-              context, s.width, s.height, s.fpsMax, s.cameraId,
+              context, s.width, s.height, s.fpsMax, s.recorderTag,
             )
             val camera = s.camera
             val handler = s.bgHandler

@@ -16,7 +16,7 @@ import {
 type Stage = 'closed' | 'opening' | 'preview' | 'countdown' | 'recording' | 'finishing' | 'closing';
 export { CaptureCancelled } from '../../camera/recordingPreparation';
 
-export function usePreviewCapture() {
+export function usePreviewCapture(clinicianTemporary = false) {
   const [stage, setStage] = useState<Stage>('closed');
   const [error, setError] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(0);
@@ -67,7 +67,14 @@ export function usePreviewCapture() {
     setError(null);
     setStage('opening');
     try {
-      await openPreviewCamera(mode.cameraId, mode.width, mode.height, mode.fpsMin, mode.fpsMax);
+      await openPreviewCamera(
+        mode.cameraId,
+        mode.width,
+        mode.height,
+        mode.fpsMin,
+        mode.fpsMax,
+        clinicianTemporary,
+      );
       if (cancelled.current || !mounted.current) {
         await close();
         return;

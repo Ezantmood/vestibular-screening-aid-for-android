@@ -37,6 +37,7 @@ interface ExpoCamera2HighSpeedPreviewNativeModule {
     height: number,
     fpsMin: number,
     fpsMax: number,
+    clinicianTemporary?: boolean,
   ): Promise<OpenPreviewReport>;
   startPreviewRecording(durationSec: number): Promise<PreviewRecordingReport>;
   stopPreviewRecording(): Promise<{ recording: boolean; stopRequested: boolean }>;
@@ -75,9 +76,17 @@ export async function openPreviewCamera(
   height: number,
   fpsMin: number,
   fpsMax: number,
+  clinicianTemporary = false,
 ): Promise<OpenPreviewReport> {
   try {
-    return await needModule().openPreviewCamera(cameraId, width, height, fpsMin, fpsMax);
+    return await needModule().openPreviewCamera(
+      cameraId,
+      width,
+      height,
+      fpsMin,
+      fpsMax,
+      clinicianTemporary,
+    );
   } catch (e) {
     throw new Error(`openPreviewCamera failed: ${e instanceof Error ? e.message : String(e)}`);
   }

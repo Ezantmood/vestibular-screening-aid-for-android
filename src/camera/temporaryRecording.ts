@@ -34,7 +34,7 @@ export function deleteTemporaryFile(path: string | null | undefined) {
 /** Remove only clinician temporary capture files left after process death. */
 export function cleanAbandonedRecordings() {
   for (const [folder, pattern] of [
-    ['highspeed', /^preview_.*\.mp4$/],
+    ['highspeed', /^preview_clinic-.*\.mp4$/],
     ['Print', /\.pdf$/],
   ] as const) {
     const directory = new Directory(Paths.cache, folder);

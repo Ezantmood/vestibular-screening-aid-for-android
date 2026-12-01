@@ -2,8 +2,6 @@
 
 ## Android clinician build
 
-The FR-01 to FR-42 checklist is maintained in the
-[acceptance plan](https://chatgpt.com/space/page_6195d7f7508c8191bddf8b920101be81).
 The clinician app includes a six-test set, individual tests and a separate NPC
 test. Accounts and local patient history support Vietnamese and English. Reports
 open from results and saved history, with comparable trends, PDF printing and
