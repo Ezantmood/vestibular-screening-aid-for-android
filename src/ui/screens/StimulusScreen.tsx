@@ -38,7 +38,7 @@ import {
   type CalibrationContext,
   type CalibrationResult,
 } from '../../eyetracking/calibration/types';
-import type { EyeTrace, Lang } from '../../clinic/types';
+import type { EyeSignalSummary, EyeTrace, Lang, MetricRow } from '../../clinic/types';
 import { t, testInfo } from '../../clinic/copy';
 import { recordingStats, reviewClip, type ReviewClip } from '../../camera/temporaryRecording';
 import { deleteRecordingFile } from '../../clinic/vault';
@@ -62,6 +62,8 @@ export default function StimulusScreen({
   fixedTestId,
   onComplete,
   onFailure,
+  onAnalysisFailure,
+  diagnostics = false,
   clinicMode = false,
   discardRecording = false,
   testCalibration,
@@ -72,9 +74,16 @@ export default function StimulusScreen({
   onComplete?: (
     result: EyeTestResult,
     trace: EyeTrace[],
-    capture: { fps: number | null; durationMs: number | null; clip?: ReviewClip },
+    capture: {
+      fps: number | null;
+      durationMs: number | null;
+      clip?: ReviewClip;
+      relative?: { rows: MetricRow[]; trace: EyeTrace[]; signal: EyeSignalSummary };
+    },
   ) => void;
   onFailure?: (code: ValidationFailureCode) => void;
+  onAnalysisFailure?: (capture: ReturnType<typeof recordingStats>) => void;
+  diagnostics?: boolean;
   clinicMode?: boolean;
   discardRecording?: boolean;
   testCalibration?: CalibrationResult | null;
@@ -193,6 +202,7 @@ export default function StimulusScreen({
     setPaused(false);
     setMessage(clinicMode ? '' : 'Kiểm tra hiệu chỉnh và chuẩn bị ghi hình.');
     let recordedPath: string | null = null;
+    let evidence: ReturnType<typeof recordingStats> | undefined;
     try {
       const mode = modes[index];
       const display = await measureTargetViewport(
@@ -279,6 +289,7 @@ export default function StimulusScreen({
         if (discardRecording) await deleteRecordingFile(captureReport.filePath);
         return;
       }
+      evidence = recordingStats(captureReport);
       setMessage(clinicMode ? '' : 'Đang xử lý tín hiệu và tính chỉ số.');
       const analysis = await completeEyeTestRecording({
         session,
@@ -302,14 +313,25 @@ export default function StimulusScreen({
           setMessage('Đã phân tích và lưu dữ liệu kỹ thuật.');
         }
         onComplete?.(analysis.result, analysis.trace, {
-          ...recordingStats(captureReport),
+          ...evidence,
           clip,
+          relative: analysis.clinician,
         });
       }
     } catch (e) {
       if (discardRecording) await deleteRecordingFile(recordedPath);
       if (mounted.current) onFailure?.(validationFailureCode(e));
       stop();
+      if (
+        mounted.current &&
+        !cancelled.current &&
+        !(e instanceof CaptureCancelled) &&
+        evidence &&
+        onAnalysisFailure
+      ) {
+        onAnalysisFailure(evidence);
+        return;
+      }
       if (mounted.current) {
         setMessage(
           e instanceof CaptureCancelled ? 'Đã hủy test.' : 'Test chưa hoàn thành / không hợp lệ.',
@@ -458,6 +480,7 @@ export default function StimulusScreen({
             stopTitle={clinicMode ? t(lang, 'cancelTest') : undefined}
             paused={paused}
             onTracking={clinicMode ? setTrackingStatus : undefined}
+            diagnostics={diagnostics}
             onPause={clinicMode ? () => cancel(true) : undefined}
           />
         )}

@@ -19,11 +19,19 @@ import Constants from 'expo-constants';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { useAuth } from '../../auth/AuthProvider';
+import { orderedBattery, type BatteryOutcomes } from '../../clinic/battery';
 import { parseNpcCm } from '../../clinic/protocols';
 import { fill, flagLabel, readingFor, t, testInfo } from '../../clinic/copy';
 import { clinicLogoDataUri, pickAndSaveClinicLogo, removeClinicLogo } from '../../clinic/logoFile';
 import { reportHtml } from '../../clinic/reportHtml';
-import { metricLabel, metricText, resultDate, resultQuality } from '../../clinic/reportValues';
+import {
+  hasMetricValue,
+  metricText,
+  resultDate,
+  resultMetricLabel,
+  resultQuality,
+  signalLabel,
+} from '../../clinic/reportValues';
 import { cleanAbandonedRecordings, type ReviewClip } from '../../camera/temporaryRecording';
 import { backUpSample, restoreSample, type SAMPLE_BACKUP } from '../../clinic/sampleBackup';
 import {
@@ -34,7 +42,6 @@ import {
   newId,
   ownedPatients,
   patientFieldError,
-  primaryNumber,
   qualityRank,
   rowsFromEyeTest,
   searchPatients,
@@ -52,7 +59,9 @@ import {
   type ClinicSettings,
   type ClinicTestId,
   type ExamSession,
+  type EyeSignalSummary,
   type EyeTrace,
+  type ResultIssue,
   type MetricRow,
   type Patient,
   type Role,
@@ -96,7 +105,8 @@ type Screen =
   | { id: 'patient'; patientId: string }
   | { id: 'setup'; patientId: string | null; anonymous: boolean }
   | { id: 'compare'; patientId: string }
-  | { id: 'replay'; sessionId: string };
+  | { id: 'replay'; sessionId: string }
+  | { id: 'battery-item'; testId: ClinicTestId };
 
 type Draft = {
   patientId: string | null;
@@ -104,6 +114,8 @@ type Draft = {
   tests: ClinicTestId[];
   index: number;
   batteryId?: string;
+  startedAt: string;
+  retaking?: boolean;
 };
 type Pending = {
   testId: ClinicTestId;
@@ -118,6 +130,9 @@ type Pending = {
   notice?: string;
   savedId: string | null;
   capturedAt?: string;
+  attemptId?: string;
+  signal?: EyeSignalSummary;
+  issue?: ResultIssue;
 };
 type FormState = { name: string; birthDate: string; sex: Sex; externalId: string; notes: string };
 
@@ -155,13 +170,14 @@ function batteryResults(sessions: readonly ExamSession[], batteryId: string | un
 
 function sketchKind(
   id: ClinicTestId,
-): 'dot' | 'horizontal' | 'vertical' | 'opposite' | 'stripes' | 'near' {
+): 'pursuit' | 'horizontal' | 'vertical' | 'opposite' | 'fixation' | 'stripes' | 'near' {
   if (id === 'okn') return 'stripes';
   if (id === 'npc') return 'near';
   if (id === 'anti-saccade') return 'opposite';
   if (id === 'vertical-saccades') return 'vertical';
   if (id === 'horizontal-saccades') return 'horizontal';
-  return 'dot';
+  if (id === 'gaze-nystagmus') return 'fixation';
+  return 'pursuit';
 }
 
 export default function ClinicApp() {
@@ -180,6 +196,8 @@ export default function ClinicApp() {
   const [form, setForm] = useState<FormState>(blankForm);
   const [picked, setPicked] = useState<ClinicTestId[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [outcomes, setOutcomes] = useState<BatteryOutcomes>({});
+  const [savingBattery, setSavingBattery] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [npcInput, setNpcInput] = useState('');
   const [note, setNote] = useState('');
@@ -478,6 +496,7 @@ export default function ClinicApp() {
   function openSetup(patientId: string | null, anonymous: boolean) {
     setPicked([]);
     setDraft(null);
+    setOutcomes({});
     setPending(null);
     setBanner(null);
     setCalibration(undefined);
@@ -501,8 +520,10 @@ export default function ClinicApp() {
       anonymous: screen.anonymous,
       tests: picked,
       index: 0,
+      startedAt: new Date().toISOString(),
       batteryId: picked.length > 1 ? newId() : undefined,
     });
+    setOutcomes({});
     setBanner(null);
     setScreen({ id: 'instructions' });
   }
@@ -522,7 +543,8 @@ export default function ClinicApp() {
     setNpcInput(next.npcCm === null ? '' : String(next.npcCm));
     setNote('');
     setShowClip(false);
-    setPending({ ...next, capturedAt: new Date().toISOString() });
+    const attempt = { ...next, attemptId: newId(), capturedAt: new Date().toISOString() };
+    setPending(attempt);
     if (!settings.demoMode && uid) {
       void commit((data) =>
         audit(data, {
@@ -534,27 +556,59 @@ export default function ClinicApp() {
       ).catch(() => setBanner(t(lang, 'failed')));
     }
     setBanner(null);
-    setScreen({ id: 'report' });
+    if (uid && draft?.batteryId && (draft.retaking || draft.index === draft.tests.length - 1)) {
+      const session = toSession(attempt, draft, uid, '');
+      setOutcomes((current) => ({ ...current, [session.testId]: session }));
+      setDraft({ ...draft, retaking: false });
+      setScreen({ id: 'battery-summary' });
+    } else {
+      setScreen({ id: 'report' });
+    }
   }
 
   function onEyeComplete(
     result: EyeTestResult,
     trace: EyeTrace[],
-    capture: { fps: number | null; durationMs: number | null; clip?: ReviewClip },
+    capture: {
+      fps: number | null;
+      durationMs: number | null;
+      clip?: ReviewClip;
+      relative?: { rows: MetricRow[]; trace: EyeTrace[]; signal: EyeSignalSummary };
+    },
   ) {
     const testId = draft?.tests[draft.index];
     if (!testId) return;
+    const calibrated = rowsFromEyeTest(result, settings.normGroup);
+    const hasCalibrated = calibrated.some(hasMetricValue);
+    const observed = capture.relative?.signal;
     acceptResult({
       testId,
-      quality: result.status,
-      rows: rowsFromEyeTest(result, settings.normGroup),
-      trace,
+      quality: hasCalibrated ? result.status : observed?.observedFrames ? 'RECORDED' : 'INVALID',
+      rows: hasCalibrated ? calibrated : (capture.relative?.rows ?? []),
+      trace: hasCalibrated ? trace : (capture.relative?.trace ?? []),
+      signal: observed,
       fps: capture.fps,
       durationMs: capture.durationMs,
       npcCm: null,
       npcMarked: false,
       savedId: null,
       clip: capture.clip,
+    });
+  }
+
+  function onAnalysisFailure(capture: { fps: number | null; durationMs: number | null }) {
+    const testId = draft?.tests[draft.index];
+    if (!testId) return;
+    acceptResult({
+      testId,
+      ...capture,
+      quality: 'INVALID',
+      rows: [],
+      trace: [],
+      npcCm: null,
+      npcMarked: false,
+      savedId: null,
+      issue: 'decode-failed',
     });
   }
 
@@ -579,26 +633,12 @@ export default function ClinicApp() {
       return;
     writingResult.current = true;
     const measured = enteredResult(pending);
-    const id = newId();
-    const createdAt = pending.capturedAt ?? new Date().toISOString();
-    const session: ExamSession = {
-      id,
-      patientId: draft.anonymous ? null : draft.patientId,
-      ownerUid: uid,
-      testId: pending.testId,
-      createdAt,
-      quality: pending.quality,
-      rows: measured.rows,
-      trace: pending.trace,
-      clinicianNote: note,
-      deviceModel: deviceLabel(),
-      durationMs: pending.durationMs,
-      fps: pending.fps,
-      npcCm: measured.npcCm,
-      normGroup: settings.normGroup,
-      batteryId: draft.batteryId,
-      calibration,
-    };
+    const session = buildPreview();
+    if (!session) {
+      writingResult.current = false;
+      return;
+    }
+    const id = session.id;
     try {
       await commit((data) => {
         if (session.patientId) {
@@ -635,24 +675,34 @@ export default function ClinicApp() {
   function buildPreview(): ExamSession | null {
     if (!uid || !draft || !pending) return null;
     if (pending.savedId) return sessions.find((item) => item.id === pending.savedId) ?? null;
-    const measured = enteredResult(pending);
+    return toSession(enteredResult(pending), draft, uid, note);
+  }
+
+  function toSession(
+    attempt: Pending,
+    plan: Draft,
+    accountId: string,
+    clinicianNote: string,
+  ): ExamSession {
     return {
-      id: 'preview',
-      patientId: draft.anonymous ? null : draft.patientId,
-      ownerUid: uid,
-      testId: pending.testId,
-      createdAt: pending.capturedAt ?? new Date().toISOString(),
-      quality: pending.quality,
-      rows: measured.rows,
-      trace: pending.trace,
-      clinicianNote: note,
+      id: attempt.attemptId ?? newId(),
+      patientId: plan.anonymous ? null : plan.patientId,
+      ownerUid: accountId,
+      testId: attempt.testId,
+      createdAt: attempt.capturedAt ?? new Date().toISOString(),
+      quality: attempt.quality,
+      rows: attempt.rows,
+      trace: attempt.trace,
+      clinicianNote,
       deviceModel: deviceLabel(),
-      durationMs: pending.durationMs,
-      fps: pending.fps,
-      npcCm: measured.npcCm,
+      durationMs: attempt.durationMs,
+      fps: attempt.fps,
+      npcCm: attempt.npcCm,
       normGroup: settings.normGroup,
-      batteryId: draft.batteryId,
+      batteryId: plan.batteryId,
       calibration,
+      signal: attempt.signal,
+      issue: attempt.issue,
     };
   }
 
@@ -710,7 +760,7 @@ export default function ClinicApp() {
 
   function nextTest(discard = false) {
     if (!draft || writingResult.current) return;
-    if (!discard && pending && !pending.savedId && !settings.demoMode) {
+    if (!draft.batteryId && !discard && pending && !pending.savedId && !settings.demoMode) {
       Alert.alert(t(lang, 'notSaved'), t(lang, 'skipSave'), [
         { text: t(lang, 'back'), style: 'cancel' },
         { text: t(lang, 'skipSave'), onPress: () => nextTest(true) },
@@ -720,10 +770,15 @@ export default function ClinicApp() {
     setCalibration(undefined);
     setTestCalibration(null);
     const next = draft.index + 1;
+    if (draft.batteryId) {
+      const attempt = buildPreview();
+      if (attempt) setOutcomes((current) => ({ ...current, [attempt.testId]: attempt }));
+    }
     setPending(null);
     setNote('');
-    if (next >= draft.tests.length) {
-      if (draft.batteryId && !settings.demoMode) {
+    if (draft.retaking || next >= draft.tests.length) {
+      if (draft.batteryId) {
+        setDraft({ ...draft, retaking: false });
         setScreen({ id: 'battery-summary' });
         return;
       }
@@ -736,6 +791,85 @@ export default function ClinicApp() {
     }
     setDraft({ ...draft, index: next });
     setScreen({ id: 'instructions' });
+  }
+
+  function currentBattery() {
+    if (!draft || !uid || !draft.batteryId) return [];
+    const batteryId = draft.batteryId;
+    return orderedBattery(draft.tests, outcomes, (testId) => ({
+      id: batteryId + '-' + testId,
+      patientId: draft.anonymous ? null : draft.patientId,
+      ownerUid: uid,
+      testId,
+      createdAt: draft.startedAt,
+      quality: 'INVALID',
+      issue: 'skipped',
+      rows: [],
+      trace: [],
+      clinicianNote: '',
+      deviceModel: deviceLabel(),
+      durationMs: null,
+      fps: null,
+      npcCm: null,
+      batteryId,
+    }));
+  }
+
+  function retakeBatteryItem(testId: ClinicTestId) {
+    if (!draft || writingResult.current) return;
+    const index = draft.tests.indexOf(testId);
+    if (index < 0) return;
+    setDraft({ ...draft, index, retaking: true });
+    repeatTest();
+  }
+
+  async function saveBattery() {
+    const battery = currentBattery();
+    if (
+      settings.demoMode ||
+      writingResult.current ||
+      battery.length === 0 ||
+      battery.every((entry) => entry.issue === 'skipped')
+    )
+      return;
+    writingResult.current = true;
+    setSavingBattery(true);
+    try {
+      await commit((data) => {
+        for (const entry of battery) {
+          if (data.sessions.some((session) => session.id === entry.id)) continue;
+          const patient = entry.patientId === null ? null : permittedPatient(data, entry.patientId);
+          if (entry.patientId && !patient) throw new Error('Invalid patient.');
+          data.sessions.push({ ...entry, ownerUid: patient?.ownerUid ?? entry.ownerUid });
+        }
+      });
+      setBanner(t(lang, 'saved'));
+    } catch {
+      setBanner(t(lang, 'failed'));
+    } finally {
+      writingResult.current = false;
+      setSavingBattery(false);
+    }
+  }
+
+  function recordingReview() {
+    if (!pending?.clip) return null;
+    return showClip ? (
+      <RecordingReview
+        clip={pending.clip}
+        lang={lang}
+        onClose={() => {
+          setShowClip(false);
+          setPending((value) => (value ? { ...value, clip: undefined } : null));
+        }}
+      />
+    ) : (
+      <CameraButton
+        title={t(lang, 'playRecording')}
+        tone="secondary"
+        onPress={() => setShowClip(true)}
+      />
+    );
   }
 
   const owned = ownedPatients(vault.patients, role, uid ?? '');
@@ -1105,7 +1239,12 @@ export default function ClinicApp() {
     body = (
       <View style={styles.stack}>
         <Text style={styles.title}>{info.title}</Text>
-        <TargetSketch kind={sketchKind(currentTest)} lang={lang} />
+        <TargetSketch
+          key={currentTest}
+          kind={sketchKind(currentTest)}
+          lang={lang}
+          label={info.look}
+        />
         {draft && draft.tests.length > 1 && (
           <Text style={styles.body}>
             {draft.index + 1}/{draft.tests.length}
@@ -1114,7 +1253,7 @@ export default function ClinicApp() {
         <Text style={styles.body}>{info.steps}</Text>
         <Text style={styles.body}>{info.look}</Text>
         <CameraButton
-          title={lang === 'vi' ? 'Hiệu chỉnh mắt' : 'Calibrate eyes'}
+          title={lang === 'vi' ? 'Bắt đầu căn mắt' : 'Start eye alignment'}
           onPress={() => beginCalibration()}
         />
         {!settings.demoMode && (
@@ -1124,15 +1263,26 @@ export default function ClinicApp() {
             onPress={() => beginCalibration(true)}
           />
         )}
+        {draft?.batteryId && !draft.retaking && (
+          <CameraButton
+            title={lang === 'vi' ? 'Bỏ qua bài này' : 'Skip this test'}
+            tone="secondary"
+            onPress={() => nextTest(true)}
+          />
+        )}
         <CameraButton
           title={t(lang, 'back')}
           tone="secondary"
           onPress={() =>
-            setScreen({
-              id: 'setup',
-              patientId: draft?.patientId ?? null,
-              anonymous: draft?.anonymous ?? false,
-            })
+            setScreen(
+              draft?.retaking
+                ? { id: 'battery-summary' }
+                : {
+                    id: 'setup',
+                    patientId: draft?.patientId ?? null,
+                    anonymous: draft?.anonymous ?? false,
+                  },
+            )
           }
         />
       </View>
@@ -1170,6 +1320,7 @@ export default function ClinicApp() {
         <CalibrationScreen
           lang={calibrationReturn === 'home' ? undefined : lang}
           fullClinical={technicalCalibration && calibrationReturn === 'instructions'}
+          diagnostics={role === 'admin'}
           onClinicalComplete={
             calibrationReturn === 'home'
               ? undefined
@@ -1199,6 +1350,8 @@ export default function ClinicApp() {
           testCalibration={testCalibration}
           lang={lang}
           onComplete={onEyeComplete}
+          onAnalysisFailure={onAnalysisFailure}
+          diagnostics={role === 'admin'}
         />
       </View>
     );
@@ -1211,6 +1364,7 @@ export default function ClinicApp() {
         testCalibration={testCalibration}
         keepReview={!settings.demoMode}
         onDone={onExtended}
+        diagnostics={role === 'admin'}
         onBack={() => setScreen({ id: 'instructions' })}
       />
     );
@@ -1221,23 +1375,7 @@ export default function ClinicApp() {
       <View style={styles.stack}>
         {session && <ResultDetails session={session} lang={lang} patientName={patient?.name} />}
         {pending.notice && <Text style={styles.warn}>{pending.notice}</Text>}
-        {pending.clip &&
-          (showClip ? (
-            <RecordingReview
-              clip={pending.clip}
-              lang={lang}
-              onClose={() => {
-                setShowClip(false);
-                setPending((value) => (value ? { ...value, clip: undefined } : null));
-              }}
-            />
-          ) : (
-            <CameraButton
-              title={t(lang, 'playRecording')}
-              tone="secondary"
-              onPress={() => setShowClip(true)}
-            />
-          ))}
+        {recordingReview()}
         {!settings.demoMode && (
           <>
             {pending.testId === 'npc' && !pending.savedId && (
@@ -1277,30 +1415,50 @@ export default function ClinicApp() {
         <CameraButton title={t(lang, 'repeat')} tone="secondary" onPress={repeatTest} />
         <CameraButton
           title={
-            draft && draft.index + 1 < draft.tests.length ? t(lang, 'nextTest') : t(lang, 'done')
+            draft && !draft.retaking && draft.index + 1 < draft.tests.length
+              ? t(lang, 'nextTest')
+              : draft?.batteryId
+                ? t(lang, 'finishBattery')
+                : t(lang, 'done')
           }
           onPress={() => nextTest()}
         />
       </View>
     );
   } else if (screen.id === 'battery-summary' && draft) {
-    const battery = batteryResults(sessions, draft.batteryId);
+    const battery = currentBattery();
+    const allSaved = battery.every((entry) => sessions.some((session) => session.id === entry.id));
+    const hasCompleted = battery.some((entry) => entry.issue !== 'skipped');
     body = (
       <View style={styles.stack}>
         <Text style={styles.title}>{t(lang, 'finishBattery')}</Text>
-        <Text style={styles.body}>
-          {battery.length}/{draft.tests.length} {t(lang, 'saved')}
-        </Text>
+        {settings.demoMode && <Text style={styles.body}>{t(lang, 'demoOn')}</Text>}
         {battery.map((session) => (
-          <SessionLine
-            lang={lang}
-            session={session}
-            key={session.id}
-            onPress={() => setScreen({ id: 'replay', sessionId: session.id })}
-          />
+          <View key={session.testId} style={styles.card}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={() => setScreen({ id: 'battery-item', testId: session.testId })}
+            >
+              <Text style={styles.cardTitle}>{testInfo(lang, session.testId).title}</Text>
+              <Text style={styles.body}>{batteryItemSummary(lang, session)}</Text>
+            </Pressable>
+            <CameraButton
+              title={t(lang, 'repeat')}
+              tone="secondary"
+              disabled={savingBattery || pdfBusy}
+              onPress={() => retakeBatteryItem(session.testId)}
+            />
+          </View>
         ))}
-        {battery.length > 0 && (
+        {!settings.demoMode && hasCompleted && (
           <>
+            {!allSaved && (
+              <CameraButton
+                title={lang === 'vi' ? 'Lưu bộ đo' : 'Save test set'}
+                disabled={savingBattery}
+                onPress={() => void saveBattery()}
+              />
+            )}
             <CameraButton
               title={t(lang, 'pdf')}
               disabled={pdfBusy}
@@ -1317,11 +1475,46 @@ export default function ClinicApp() {
         <CameraButton
           title={t(lang, 'done')}
           tone="secondary"
-          onPress={() =>
+          disabled={savingBattery || pdfBusy}
+          onPress={() => {
+            setPending(null);
+            setOutcomes({});
+            setDraft(null);
             setScreen(
               draft.patientId ? { id: 'patient', patientId: draft.patientId } : { id: 'home' },
-            )
-          }
+            );
+          }}
+        />
+      </View>
+    );
+  } else if (screen.id === 'battery-item') {
+    const session = currentBattery().find((entry) => entry.testId === screen.testId);
+    const patient = patientsForAccount.find((item) => item.id === session?.patientId);
+    body = (
+      <View style={styles.stack}>
+        {session && <ResultDetails session={session} lang={lang} patientName={patient?.name} />}
+        {pending?.testId === screen.testId && recordingReview()}
+        {session &&
+          !settings.demoMode &&
+          session.issue !== 'skipped' &&
+          !sessions.some((entry) => entry.id === session.id) && (
+            <Field
+              label={t(lang, 'note')}
+              value={session.clinicianNote}
+              multiline
+              onChangeText={(clinicianNote) => {
+                setOutcomes((current) => ({
+                  ...current,
+                  [session.testId]: { ...session, clinicianNote },
+                }));
+              }}
+            />
+          )}
+        <CameraButton title={t(lang, 'repeat')} onPress={() => retakeBatteryItem(screen.testId)} />
+        <CameraButton
+          title={t(lang, 'back')}
+          tone="secondary"
+          onPress={() => setScreen({ id: 'battery-summary' })}
         />
       </View>
     );
@@ -1335,7 +1528,7 @@ export default function ClinicApp() {
         {ids.map((id) => {
           const historyForTest = history.filter((session) => session.testId === id).reverse();
           const options = new Map<string, MetricRow>();
-          const metricKey = (row: MetricRow) => [row.id, row.unit, row.label].join(':');
+          const metricKey = (row: MetricRow) => [row.id, row.unit, row.label, row.source].join(':');
           for (const session of historyForTest) {
             for (const row of session.rows) {
               if (row.value.trim() && Number.isFinite(Number(row.value)))
@@ -1358,7 +1551,7 @@ export default function ClinicApp() {
                   <Chip
                     key={itemKey}
                     active={key === itemKey}
-                    label={metricLabel(lang, row)}
+                    label={resultMetricLabel(lang, row)}
                     onPress={() => setCompareMetric((previous) => ({ ...previous, [id]: itemKey }))}
                   />
                 ))}
@@ -1735,13 +1928,15 @@ function ResultDetails({
   patientName?: string;
 }) {
   const flag = worstFlag(session.rows.map((row) => row.flag));
+  const signal = signalLabel(lang, session);
+  const rows = session.rows.filter(hasMetricValue);
   return (
     <View style={styles.stack}>
       <Text style={styles.title}>{testInfo(lang, session.testId).title}</Text>
       <Text style={styles.body}>{patientName ?? t(lang, 'anonymousPatient')}</Text>
       <Text style={styles.body}>{resultDate(session.createdAt, lang)}</Text>
       <Text style={[styles.body, { color: flagColor[qualityRank(session)] }]}>
-        {resultQuality(lang, session.quality)}
+        {signal ?? resultQuality(lang, session.quality)}
       </Text>
       <Text style={styles.body}>
         {[
@@ -1752,9 +1947,9 @@ function ResultDetails({
           .filter(Boolean)
           .join(', ')}
       </Text>
-      {session.rows.map((row) => (
+      {rows.map((row) => (
         <View key={row.id} style={styles.card}>
-          <Text style={styles.cardTitle}>{metricLabel(lang, row)}</Text>
+          <Text style={styles.cardTitle}>{resultMetricLabel(lang, row)}</Text>
           <Text style={{ color: flagColor[row.flag] }}>
             {metricText(lang, row)}
             {row.flag === 'unscored' ? '' : ', ' + flagLabel(lang, row.flag)}
@@ -1762,12 +1957,23 @@ function ResultDetails({
         </View>
       ))}
       <TraceChart traces={session.trace} testId={session.testId} lang={lang} />
-      {session.trace.every((trace) =>
-        trace.points.every((point) => point.x === null && point.y === null),
-      ) && <Text style={styles.body}>{t(lang, 'noTrace')}</Text>}
-      <Text style={styles.body}>{readingFor(lang, flag)}</Text>
+      {session.signal?.observedFrames && rows.length === 0 ? (
+        <Text style={styles.body}>
+          {lang === 'vi'
+            ? 'Đã có tín hiệu. Có thể ghi lại để lấy chỉ số của bài này.'
+            : 'Eye signal was recorded. Repeat to obtain the test metrics.'}
+        </Text>
+      ) : null}
+      {flag !== 'unscored' && <Text style={styles.body}>{readingFor(lang, flag)}</Text>}
     </View>
   );
+}
+
+function batteryItemSummary(lang: ClinicSettings['language'], session: ExamSession) {
+  const metric = session.rows.find(hasMetricValue);
+  return metric
+    ? resultMetricLabel(lang, metric) + ': ' + metricText(lang, metric)
+    : (signalLabel(lang, session) ?? resultQuality(lang, session.quality));
 }
 
 function SessionLine({
@@ -1779,13 +1985,11 @@ function SessionLine({
   lang: ClinicSettings['language'];
   onPress: () => void;
 }) {
-  const value = primaryNumber(session);
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={styles.card}>
       <Text style={styles.cardTitle}>{testInfo(lang, session.testId).title}</Text>
       <Text style={{ color: flagColor[qualityRank(session)] }}>
-        {session.createdAt.replace('T', ' ').slice(0, 16)}, {value ?? '-'}{' '}
-        {session.rows[0]?.unit ?? ''}
+        {resultDate(session.createdAt, lang)}, {batteryItemSummary(lang, session)}
       </Text>
     </Pressable>
   );

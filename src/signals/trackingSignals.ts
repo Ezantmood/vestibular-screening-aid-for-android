@@ -1,4 +1,4 @@
-import { createCalibrationMapper } from '../eyetracking/calibration/calibration';
+import { createCalibrationMapper, gazeFeature } from '../eyetracking/calibration/calibration';
 import type { CalibrationContext, CalibrationResult } from '../eyetracking/calibration/types';
 import type { PupilDetectionResult } from '../eyetracking/pupil/pupilTypes';
 import type { PupilTrackingResult } from '../eyetracking/tracking/trackingTypes';
@@ -15,6 +15,7 @@ export function processTrackingSignals(
   calibration?: CalibrationResult,
   context?: CalibrationContext,
   nowMs = Date.now(),
+  includeClinicianRelative = false,
 ) {
   const mapper =
     calibration && context ? createCalibrationMapper(calibration, context, nowMs) : null;
@@ -71,6 +72,25 @@ export function processTrackingSignals(
             { coordinateSpace: 'screen-normalized' },
           )
         : null;
-    return { eyeSide, pupil, calibrated };
+    // Use measured canthi for the clinician's relative movement. The front encoder
+    // stores an unmirrored image, so invert upright image X for screen directions.
+    const relative = includeClinicianRelative
+      ? processTrajectory(
+          obs.map((sample): SignalInputSample => {
+            const feature = gazeFeature(sample);
+            return {
+              frameIndex: sample.frameIndex,
+              decodedPtsUs: sample.decodedPtsUs,
+              eyeSide,
+              x: feature ? 1 - feature.x : null,
+              y: feature?.y ?? null,
+              confidence: feature ? sample.confidence : 0,
+              estimated: sample.estimated,
+            };
+          }),
+          { coordinateSpace: 'eye-roi-normalized' },
+        )
+      : null;
+    return { eyeSide, pupil, calibrated, relative };
   });
 }

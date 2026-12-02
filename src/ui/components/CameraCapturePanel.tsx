@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import type { FixedMode } from '../../camera/fixedModes';
 import { t } from '../../clinic/copy';
@@ -45,6 +45,7 @@ export default function CameraCapturePanel({
   onTracking,
   onPause,
   paused = false,
+  diagnostics = false,
 }: {
   camera: PreviewCaptureController;
   modes: FixedMode[];
@@ -63,14 +64,16 @@ export default function CameraCapturePanel({
   /** Width/height of the preview. Calibration uses the recorded frame so the lamp is not a cover crop. */
   previewAspect?: number;
   lang?: Lang;
-  onTracking?: (label: string, sample: NativeFramingSample) => void;
+  onTracking?: (label: string, sample: NativeFramingSample | null) => void;
   onPause?: () => void;
   paused?: boolean;
+  diagnostics?: boolean;
 }) {
   const mode = modes[selectedIndex];
   const readiness = useRef(new FramingReadiness(3));
   const [framing, setFraming] = useState(initialFramingReadiness);
   const lastSample = useRef<NativeFramingSample | null>(null);
+  const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [tracking, setTracking] = useState({ label: '', color: '#E6F4FE' });
   const [sample, setSample] = useState<NativeFramingSample | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -79,7 +82,30 @@ export default function CameraCapturePanel({
   const processing = busy && camera.stage === 'closed';
   const front = mode?.lensFacing === 'FRONT';
   const ready = !requireFace || !front || framing.ready;
+  const resetPreview = useCallback(() => {
+    clearTimeout(expiry.current);
+    setFraming(readiness.current.reset());
+    lastSample.current = null;
+    setSample(null);
+    setTracking({ label: '', color: '#E6F4FE' });
+    onTracking?.('', null);
+  }, [onTracking]);
+
+  useEffect(() => {
+    if (!visible) resetPreview();
+    return () => clearTimeout(expiry.current);
+  }, [visible, resetPreview]);
+
   function receiveSample(next: NativeFramingSample) {
+    if (!visible) return;
+    if (lang && (next.sampleAgeMs ?? 0) > 950) {
+      resetPreview();
+      return;
+    }
+    clearTimeout(expiry.current);
+    // Three normal samples are less than a second in the clinician sampler.
+    // Lose readiness and pupil dots if the camera stops delivering fresh frames.
+    expiry.current = setTimeout(resetPreview, lang ? 1300 : 2000);
     const previous = lastSample.current;
     lastSample.current = next;
     setSample(next);
@@ -112,6 +138,35 @@ export default function CameraCapturePanel({
       ? 'Giữ nguyên vị trí, đầu và điện thoại yên. Đang xác nhận căn khung; không cần đưa lại gần thêm.'
       : (framingHints?.[framing.observed] ?? hints[framing.observed])
     : 'Hướng camera sau vào đối tượng cần quay.';
+  const vi = lang === 'vi';
+  const clinicHints: Record<FramingState, string> = {
+    NO_FACE: vi ? 'Đưa mặt vào giữa khung.' : 'Center the face in the frame.',
+    FACE_PARTIAL: vi ? 'Đưa máy ra xa để thấy trọn mặt.' : 'Move the phone farther back.',
+    TOO_CLOSE: vi ? 'Đưa máy ra xa một chút.' : 'Move the phone slightly farther back.',
+    TOO_FAR: vi ? 'Đưa máy lại gần một chút.' : 'Bring the phone a little closer.',
+    OFF_CENTER: vi ? 'Đưa mặt về giữa khung.' : 'Move your face to the center.',
+    EYES_NOT_VISIBLE: vi
+      ? 'Nhìn thẳng và mở cả hai mắt.'
+      : 'Look straight ahead with both eyes open.',
+    READY: vi ? 'Giữ nguyên vị trí.' : 'Hold this position.',
+  };
+  const liveHint =
+    !sample || sample.sampleStatus === 'no-image' || sample.sampleStatus === 'detector-error'
+      ? vi
+        ? 'Đang cập nhật hình camera.'
+        : 'Waiting for a fresh camera image.'
+      : sample.dark
+        ? t(lang ?? 'vi', 'weakLight')
+        : !ready
+          ? framing.settling
+            ? clinicHints.READY
+            : clinicHints[framing.observed]
+          : tracking.label === t(lang ?? 'vi', 'trackingGood')
+            ? clinicHints.READY
+            : vi
+              ? 'Nhìn thẳng. Chỉnh ánh sáng nếu mắt bị lóa.'
+              : 'Look straight ahead. Adjust the light if there is glare.';
+
   return (
     <View testID="camera-capture-panel">
       {(!lang || modes.length > 1) && (
@@ -133,11 +188,12 @@ export default function CameraCapturePanel({
             bufferHeight={mode.height}
             mirrorPreview={front}
             onPreviewStatus={(event) => {
-              if (event.nativeEvent.status === 'surfaceReady') {
-                setFraming(readiness.current.reset());
-                setSample(null);
-                lastSample.current = null;
-                setTracking({ label: '', color: '#E6F4FE' });
+              if (
+                ['surfaceReady', 'surfaceDestroyed', 'surfaceChanged'].includes(
+                  event.nativeEvent.status,
+                )
+              ) {
+                resetPreview();
               }
             }}
             onFramingSample={(event) => {
@@ -238,10 +294,24 @@ export default function CameraCapturePanel({
         )}
       </View>
       {instruction && <Text style={styles.instruction}>{instruction}</Text>}
-      {camera.stage === 'preview' && (!lang || !tracking.label) && (
+      {camera.stage === 'preview' && (
         <Text style={styles.hint} accessibilityLiveRegion="polite">
-          {hint}
+          {lang && front ? liveHint : hint}
         </Text>
+      )}
+      {diagnostics && sample && (
+        <CameraDetails title={vi ? 'Chi tiết tín hiệu mắt' : 'Eye signal details'}>
+          <Text style={styles.hint}>
+            {sample.sampleStatus ?? 'preview'}, {sample.bitmapWidth} x {sample.bitmapHeight},{' '}
+            {sample.sampleAgeMs ?? '-'} ms
+          </Text>
+          <Text style={styles.hint}>
+            {vi ? 'Mắt trái' : 'Left eye'}: {sample.leftPupilStatus ?? '-'}
+          </Text>
+          <Text style={styles.hint}>
+            {vi ? 'Mắt phải' : 'Right eye'}: {sample.rightPupilStatus ?? '-'}
+          </Text>
+        </CameraDetails>
       )}
       {camera.error && (
         <View>

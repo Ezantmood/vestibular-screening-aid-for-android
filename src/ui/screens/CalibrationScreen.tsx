@@ -77,6 +77,7 @@ export default function CalibrationScreen({
   onFailure,
   onClinicalComplete,
   fullClinical = false,
+  diagnostics = false,
   lang,
 }: {
   onComplete?: (result: CalibrationResult, evidence: unknown) => void;
@@ -86,6 +87,7 @@ export default function CalibrationScreen({
     result?: CalibrationResult,
   ) => Promise<void>;
   fullClinical?: boolean;
+  diagnostics?: boolean;
   lang?: Lang;
 } = {}) {
   const clinical = onClinicalComplete !== undefined;
@@ -626,6 +628,7 @@ export default function CalibrationScreen({
             phase="analyzing"
             duration={CALIBRATION_TAKE_SECONDS}
             lang={lang}
+            diagnostics={diagnostics}
             startTitle={
               clinical ? (lang === 'en' ? 'Start calibration' : 'Bắt đầu hiệu chỉnh') : undefined
             }

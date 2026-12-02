@@ -52,9 +52,13 @@ export type MetricRow = {
   value: string;
   unit: string;
   flag: Flag;
+  source?: 'relative' | 'estimated';
 };
 
 export type CalibrationObservation = { recordedAt: string; points: number; frames: number };
+
+export type EyeSignalSummary = { observedFrames: number; observedMs: number };
+export type ResultIssue = 'decode-failed' | 'skipped';
 
 export type ExamSession = {
   id: string;
@@ -73,6 +77,8 @@ export type ExamSession = {
   normGroup?: NormGroup;
   batteryId?: string;
   calibration?: CalibrationObservation;
+  signal?: EyeSignalSummary;
+  issue?: ResultIssue;
 };
 
 export type AuditEvent = {

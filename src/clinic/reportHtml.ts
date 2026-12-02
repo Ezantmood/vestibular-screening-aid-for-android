@@ -1,6 +1,14 @@
 import { flagLabel, readingFor, t, testInfo } from './copy';
 import { logoMarkup } from './logo';
-import { metricLabel, metricText, resultDate, resultQuality, traceAxes } from './reportValues';
+import {
+  hasMetricValue,
+  metricText,
+  resultDate,
+  resultMetricLabel,
+  resultQuality,
+  signalLabel,
+  traceAxes,
+} from './reportValues';
 import { worstFlag } from './rules';
 import type { ClinicProfile, ExamSession, Lang, Patient } from './types';
 
@@ -69,21 +77,23 @@ export function reportHtml(args: {
   const { profile, patient, session, lang = 'en' } = args;
   const sections = [session, ...(args.additionalSessions ?? [])]
     .map((entry) => {
+      const signal = signalLabel(lang, entry);
       const rows = entry.rows
+        .filter(hasMetricValue)
         .map(
           (row) =>
-            `<tr><td>${escapeHtml(metricLabel(lang, row))}</td><td>${escapeHtml(metricText(lang, row))}</td><td style="color:${flagColor[row.flag]}">${escapeHtml(flagLabel(lang, row.flag))}</td></tr>`,
+            `<tr><td>${escapeHtml(resultMetricLabel(lang, row))}</td><td>${escapeHtml(metricText(lang, row))}</td><td style="color:${flagColor[row.flag]}">${row.flag === 'unscored' ? '' : escapeHtml(flagLabel(lang, row.flag))}</td></tr>`,
         )
         .join('');
       const interpretation = readingFor(lang, worstFlag(entry.rows.map((row) => row.flag)));
       return `<section>
       <h2>${escapeHtml(testInfo(lang, entry.testId).title)}</h2>
       <p class="muted">${escapeHtml(resultDate(entry.createdAt, lang))}, ${escapeHtml(entry.deviceModel)}${entry.durationMs === null ? '' : ', ' + (entry.durationMs / 1000).toFixed(1) + ' s'}${entry.fps === null ? '' : ', ' + entry.fps + ' fps'}</p>
-      <p>${escapeHtml(resultQuality(lang, entry.quality))}</p>
+      <p>${escapeHtml(signal ?? resultQuality(lang, entry.quality))}</p>
       ${entry.normGroup ? `<p class="muted">${escapeHtml(t(lang, 'norm'))}: ${escapeHtml(t(lang, entry.normGroup === 'adult' ? 'adult' : 'older'))}</p>` : ''}
       ${spark(entry, lang)}
-      <table><tr><th>${lang === 'vi' ? 'Chỉ số' : 'Metric'}</th><th>${lang === 'vi' ? 'Kết quả' : 'Value'}</th><th>${lang === 'vi' ? 'Tham chiếu' : 'Reference'}</th></tr>${rows}</table>
-      <p>${escapeHtml(interpretation)}</p>
+      ${rows ? `<table><tr><th>${lang === 'vi' ? 'Chỉ số' : 'Metric'}</th><th>${lang === 'vi' ? 'Kết quả' : 'Value'}</th><th>${lang === 'vi' ? 'Tham chiếu' : 'Reference'}</th></tr>${rows}</table>` : ''}
+      ${worstFlag(entry.rows.map((row) => row.flag)) === 'unscored' ? '' : `<p>${escapeHtml(interpretation)}</p>`}
       ${entry.clinicianNote ? `<p class="note"><b>${escapeHtml(t(lang, 'note'))}</b> ${escapeHtml(entry.clinicianNote)}</p>` : ''}
     </section>`;
     })

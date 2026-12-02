@@ -6,6 +6,7 @@ import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.os.Handler
+import android.os.SystemClock
 import android.view.Surface
 import android.view.TextureView
 import android.view.WindowManager
@@ -22,6 +23,7 @@ import expo.modules.kotlin.views.ExpoView
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -97,6 +99,9 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
   private val framingInFlight = AtomicBoolean(false)
   private var framingIntervalMs: Int = 0
   private var faceDetector: FaceDetector? = null
+  private var contourDetector: FaceDetector? = null
+  @Volatile private var clinicianFraming = false
+  private val framingGeneration = AtomicInteger()
   private val pupilDetector = PupilImageDetector()
   private val destroyed = AtomicBoolean(false)
 
@@ -215,21 +220,37 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     }
   }
 
-  fun startFraming(intervalMs: Int) {
+  fun startFraming(intervalMs: Int, clinician: Boolean) {
     framingIntervalMs = intervalMs.coerceIn(250, 5000)
     if (!framingActive.compareAndSet(false, true)) {
       return
     }
-    ensureDetector()
+    clinicianFraming = clinician
+    framingGeneration.incrementAndGet()
+    ensureDetector(clinician)
     mainHandler.post(framingRunnable)
   }
 
   fun stopFraming() {
     framingActive.set(false)
+    framingGeneration.incrementAndGet()
     mainHandler.removeCallbacks(framingRunnable)
   }
 
-  private fun ensureDetector() {
+  private fun ensureDetector(clinician: Boolean) {
+    if (clinician) {
+      if (contourDetector == null) {
+        // Contours supply both eye apertures. Extra landmark and eye-open classifications
+        // are redundant in this path and can slow or veto a usable contour.
+        val options = FaceDetectorOptions.Builder()
+          .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+          .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
+          .setMinFaceSize(0.15f)
+          .build()
+        contourDetector = FaceDetection.getClient(options)
+      }
+      return
+    }
     if (faceDetector == null) {
       val options = FaceDetectorOptions.Builder()
         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
@@ -256,24 +277,34 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
       framingInFlight.set(false)
       return
     }
-    val bitmapW = 480
+    val started = SystemClock.elapsedRealtime()
+    val generation = framingGeneration.get()
+    val clinician = clinicianFraming
+    // Keep more eye pixels on the portrait clinician preview. No recordings are rescaled.
+    val bitmapW = if (clinician) 560 else 480
     val bitmapH = (vh.toDouble() * bitmapW / vw).toInt().coerceAtLeast(1)
     val snapshot: Bitmap = try {
       textureView.getBitmap(bitmapW, bitmapH) ?: run {
         framingInFlight.set(false)
+        emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "no-image")
         return
       }
     } catch (_: Exception) {
       framingInFlight.set(false)
+      emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "no-image")
       return
     }
     try {
       detectorExecutor.execute {
         // ML Kit reads asynchronously; its terminal callback owns the bitmap.
         try {
-          detectFaces(snapshot)
+          detectFaces(snapshot, clinician, generation, started)
         } catch (_: Exception) {
-          finishFramingSample(snapshot)
+          try {
+            emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "detector-error")
+          } finally {
+            finishFramingSample(snapshot)
+          }
         }
       }
     } catch (_: Exception) {
@@ -285,8 +316,8 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
    * Runs one ML Kit pass on a DISPLAY snapshot. Each terminal path releases
    * the bitmap exactly once; its normalized box aligns directly with RN.
    */
-  private fun detectFaces(bitmap: Bitmap) {
-    val detector = faceDetector ?: run {
+  private fun detectFaces(bitmap: Bitmap, clinician: Boolean, generation: Int, started: Long) {
+    val detector = (if (clinician) contourDetector else faceDetector) ?: run {
       finishFramingSample(bitmap)
       return
     }
@@ -296,23 +327,25 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
         try {
           val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
           if (face == null) {
-            emitFramingSample(null, bitmap.width, bitmap.height, darkFrame(bitmap))
+            emitFramingSample(null, bitmap.width, bitmap.height, darkFrame(bitmap), generation, started, "no-face")
           } else {
+            val left = face.getContour(FaceContour.LEFT_EYE)
+            val right = face.getContour(FaceContour.RIGHT_EYE)
             emitFramingSample(
               FramingFace(
                 box = Rect(face.boundingBox),
-                leftEye = face.getLandmark(FaceLandmark.LEFT_EYE) != null,
-                rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE) != null,
+                leftEye = if (clinician) left?.points?.size == 16 else face.getLandmark(FaceLandmark.LEFT_EYE) != null,
+                rightEye = if (clinician) right?.points?.size == 16 else face.getLandmark(FaceLandmark.RIGHT_EYE) != null,
                 leftOpen = face.leftEyeOpenProbability,
                 rightOpen = face.rightEyeOpenProbability,
-                leftPupil = if ((face.leftEyeOpenProbability ?: 1f) < 0.25f) null
-                  else previewPupil(bitmap, face.getContour(FaceContour.LEFT_EYE)),
-                rightPupil = if ((face.rightEyeOpenProbability ?: 1f) < 0.25f) null
-                  else previewPupil(bitmap, face.getContour(FaceContour.RIGHT_EYE)),
+                leftPupil = if ((face.leftEyeOpenProbability ?: 1f) < 0.25f) PreviewPupil(null, "eye-closed")
+                  else previewPupil(bitmap, left),
+                rightPupil = if ((face.rightEyeOpenProbability ?: 1f) < 0.25f) PreviewPupil(null, "eye-closed")
+                  else previewPupil(bitmap, right),
               ),
               bitmap.width,
               bitmap.height,
-              darkFrame(bitmap, face.boundingBox),
+              darkFrame(bitmap, face.boundingBox), generation, started, "face",
             )
           }
         } finally {
@@ -321,7 +354,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
       }
       .addOnFailureListener(detectorExecutor) {
         try {
-          emitFramingSample(null, bitmap.width, bitmap.height, darkFrame(bitmap))
+          emitFramingSample(null, bitmap.width, bitmap.height, false, generation, started, "detector-error")
         } finally {
           finishFramingSample(bitmap)
         }
@@ -378,9 +411,11 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     val rightEye: Boolean,
     val leftOpen: Float?,
     val rightOpen: Float?,
-    val leftPupil: Pair<Double, Double>?,
-    val rightPupil: Pair<Double, Double>?,
+    val leftPupil: PreviewPupil,
+    val rightPupil: PreviewPupil,
   )
+
+  private data class PreviewPupil(val center: Pair<Double, Double>?, val status: String)
 
   private fun luminance(pixel: Int): Double =
     ((pixel shr 16 and 255) * 0.2126 + (pixel shr 8 and 255) * 0.7152 + (pixel and 255) * 0.0722)
@@ -397,37 +432,42 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     return count > 0 && sum / count < 50
   }
 
-  private fun previewPupil(bitmap: Bitmap, contour: FaceContour?): Pair<Double, Double>? {
-    val points = contour?.points ?: return null
-    if (points.size != 16) return null
+  private fun previewPupil(bitmap: Bitmap, contour: FaceContour?): PreviewPupil {
+    val points = contour?.points ?: return PreviewPupil(null, "missing-contour")
+    if (points.size != 16) return PreviewPupil(null, "missing-contour")
     val left = (floor(points.minOf { it.x }).toInt() - 6).coerceAtLeast(0)
     val top = (floor(points.minOf { it.y }).toInt() - 10).coerceAtLeast(0)
     val right = (ceil(points.maxOf { it.x }).toInt() + 7).coerceAtMost(bitmap.width)
     val bottom = (ceil(points.maxOf { it.y }).toInt() + 11).coerceAtMost(bitmap.height)
     val width = right - left
     val height = bottom - top
-    if (width < 24 || height < 24) return null
+    if (width < 24 || height < 24) return PreviewPupil(null, "small-eye-region")
     val colors = IntArray(width * height)
     bitmap.getPixels(colors, 0, width, left, top, width, height)
     val eye = pupilDetector.detectPreview(
       DoubleArray(colors.size) { luminance(colors[it]) }, width, height,
       points.map { (it.x - left).toDouble() to (it.y - top).toDouble() },
     )
-    val x = eye.cxRoi ?: return null
-    val y = eye.cyRoi ?: return null
-    if (!eye.success || eye.confidence < PupilImageDetector.MIN_PUPIL_CONFIDENCE) return null
-    return (x + left) / bitmap.width to (y + top) / bitmap.height
+    val x = eye.cxRoi
+    val y = eye.cyRoi
+    if (x == null || y == null || !eye.success || eye.confidence < PupilImageDetector.MIN_PUPIL_CONFIDENCE) {
+      return PreviewPupil(null, eye.failure ?: "low-confidence")
+    }
+    return PreviewPupil((x + left) / bitmap.width to (y + top) / bitmap.height, "tracked")
   }
 
   /** Convert the ML Kit box to DISPLAY view fractions [0,1]. */
-  private fun emitFramingSample(face: FramingFace?, bitmapW: Int, bitmapH: Int, dark: Boolean) {
-    if (destroyed.get() || !framingActive.get()) {
+  private fun emitFramingSample(
+    face: FramingFace?, bitmapW: Int, bitmapH: Int, dark: Boolean,
+    generation: Int, started: Long, status: String,
+  ) {
+    if (destroyed.get() || !framingActive.get() || framingGeneration.get() != generation) {
       return
     }
     val vw = textureView.width.takeIf { it > 0 } ?: width
     val vh = textureView.height.takeIf { it > 0 } ?: height
     if (face == null || vw <= 0 || vh <= 0) {
-      emitNoFace(bitmapW, bitmapH, dark)
+      emitNoFace(bitmapW, bitmapH, dark, status, SystemClock.elapsedRealtime() - started)
       return
     }
     val l = face.box.left.toFloat() / bitmapW.toFloat()
@@ -438,10 +478,14 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
       mapOf(
         "faceFound" to true,
         "dark" to dark,
-        "leftPupilX" to face.leftPupil?.first,
-        "leftPupilY" to face.leftPupil?.second,
-        "rightPupilX" to face.rightPupil?.first,
-        "rightPupilY" to face.rightPupil?.second,
+        "leftPupilX" to face.leftPupil.center?.first,
+        "leftPupilY" to face.leftPupil.center?.second,
+        "rightPupilX" to face.rightPupil.center?.first,
+        "rightPupilY" to face.rightPupil.center?.second,
+        "leftPupilStatus" to face.leftPupil.status,
+        "rightPupilStatus" to face.rightPupil.status,
+        "sampleStatus" to status,
+        "sampleAgeMs" to (SystemClock.elapsedRealtime() - started),
         "faceLeft" to l.toDouble(),
         "faceTop" to t.toDouble(),
         "faceRight" to r.toDouble(),
@@ -456,11 +500,13 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     )
   }
 
-  private fun emitNoFace(bitmapW: Int, bitmapH: Int, dark: Boolean) {
+  private fun emitNoFace(bitmapW: Int, bitmapH: Int, dark: Boolean, status: String, ageMs: Long) {
     try {
       onFramingSample(
         mapOf(
           "faceFound" to false,
+          "sampleStatus" to status,
+          "sampleAgeMs" to ageMs,
           "dark" to dark,
           "faceLeft" to null,
           "faceTop" to null,
@@ -496,9 +542,11 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     stopFraming()
     try {
       faceDetector?.close()
+      contourDetector?.close()
     } catch (_: Exception) {
     }
     faceDetector = null
+    contourDetector = null
     try {
       // Let an already queued sample finish its ownership path and recycle
       // its bitmap; shutdownNow would discard that runnable and leak it.

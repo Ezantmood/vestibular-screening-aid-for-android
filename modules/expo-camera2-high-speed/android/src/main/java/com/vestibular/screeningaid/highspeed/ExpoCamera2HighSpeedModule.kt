@@ -269,7 +269,7 @@ class ExpoCamera2HighSpeedModule : Module() {
       getPreviewState()
     }
 
-    AsyncFunction("startFraming") { intervalMs: Int ->
+    AsyncFunction("startFraming") { intervalMs: Int, clinician: Boolean? ->
       val view = PreviewViewRegistry.current()
       if (view == null) {
         throw CodedException(
@@ -278,7 +278,7 @@ class ExpoCamera2HighSpeedModule : Module() {
           null,
         )
       }
-      view.startFraming(intervalMs)
+      view.startFraming(intervalMs, clinician == true)
       true
     }
 

@@ -4,6 +4,7 @@ import { readingFor, t } from '../src/clinic/copy';
 import {
   extendedQuality,
   extendedRows,
+  relativeCoreRows,
   parseNpcCm,
   positionAt,
   screenScoredTest,
@@ -45,8 +46,17 @@ import {
   traceFromSamples,
   visiblePatients,
 } from '../src/clinic/rules';
-import { tracesFromProcessed } from '../src/clinic/trace';
-import { DAY_MS, type EyeTrace, type Patient } from '../src/clinic/types';
+import { orderedBattery } from '../src/clinic/battery';
+import { signalLabel } from '../src/clinic/reportValues';
+import { summarizeEyeSignal, tracesFromProcessed } from '../src/clinic/trace';
+import {
+  BATTERY,
+  DAY_MS,
+  type ClinicTestId,
+  type ExamSession,
+  type EyeTrace,
+  type Patient,
+} from '../src/clinic/types';
 import type { EyeTestResult } from '../src/tests/metrics/types';
 
 const now = Date.UTC(2026, 9, 20);
@@ -180,6 +190,120 @@ function checks() {
   );
   assert.equal(hiddenAnti[0]?.flag, 'unscored');
   assert.equal(hiddenAnti[0]?.value, '—');
+
+  // The clinical path uses actual presented targets and leaves a lost response missing.
+  const horizontal = trace(
+    Array.from({ length: 100 }, (_, index) => ({
+      tMs: 850 + index * 10,
+      x: index < 35 ? 0.5 : 0.62,
+      y: 0.5,
+    })),
+  );
+  const jump = [
+    { tMs: 0, x: 0.5, y: 0.5, stripe: null },
+    { tMs: 1000, x: 0.78, y: 0.5, stripe: null },
+  ];
+  const relativeJump = relativeCoreRows(
+    'horizontal-saccades',
+    [horizontal, { ...horizontal, eyeSide: 'right' }],
+    jump,
+  );
+  assert.equal(relativeJump[0]?.value, '200');
+  assert.equal(relativeJump[0]?.source, 'estimated');
+  assert.equal(relativeJump[1]?.unit, 'eye-width/s');
+  assert.equal(relativeJump[2]?.value, '1');
+  const interrupted = trace(
+    horizontal.points.map((point) =>
+      point.tMs >= 1070 && point.tMs <= 1100 ? { ...point, x: null } : point,
+    ),
+  );
+  assert.equal(relativeCoreRows('horizontal-saccades', [interrupted], jump).length, 0);
+  assert.equal(relativeCoreRows('horizontal-saccades', [horizontal], []).length, 0);
+
+  const motion = Array.from({ length: 251 }, (_, index) => ({
+    x: 0.5 + 0.28 * Math.sin(index / 30),
+    y: 0.5,
+    tMs: index * 10,
+    stripe: null,
+  }));
+  const pursuit = trace(motion.map(({ x, y, tMs }) => ({ x: 0.18 + x * 0.6, y, tMs })));
+  const follow = relativeCoreRows('smooth-pursuit', [pursuit], motion);
+  assert.equal(follow[0]?.value, '1.00');
+  assert.equal(follow[0]?.flag, 'unscored');
+  assert.equal(
+    relativeCoreRows('smooth-pursuit', [trace(pursuit.points.slice(0, 40))], motion).length,
+    0,
+  );
+
+  const evidence = summarizeEyeSignal([
+    trace([
+      { tMs: 0, x: 0.2, y: 0.2 },
+      { tMs: 10, x: 0.2, y: 0.2 },
+      { tMs: 100, x: null, y: null },
+      { tMs: 200, x: 0.2, y: 0.3 },
+    ]),
+    trace(
+      [
+        { tMs: 0, x: 0.2, y: 0.2 },
+        { tMs: 10, x: 0.3, y: 0.2 },
+      ],
+      'right',
+    ),
+  ]);
+  assert.equal(evidence.observedFrames, 3);
+  assert.equal(evidence.observedMs, 10);
+  assert.ok(signalLabel('vi', { signal: evidence })?.includes('3 khung hình'));
+  assert.ok(
+    signalLabel('vi', { signal: { observedFrames: 0, observedMs: 0 } })?.includes('mất dấu'),
+  );
+
+  const skipped = (testId: ClinicTestId): ExamSession => ({
+    id: testId,
+    patientId: null,
+    ownerUid: 'local',
+    testId,
+    createdAt: '2026-12-02T00:00:00Z',
+    quality: 'INVALID',
+    issue: 'skipped',
+    rows: [],
+    trace: [],
+    clinicianNote: '',
+    deviceModel: 'Android',
+    durationMs: null,
+    fps: null,
+    npcCm: null,
+  });
+  const pursuitResult = {
+    ...skipped('smooth-pursuit'),
+    id: 'actual-pursuit',
+    quality: 'RECORDED' as const,
+    issue: undefined,
+    rows: follow,
+  };
+  const set = orderedBattery(BATTERY, { 'smooth-pursuit': pursuitResult }, skipped);
+  assert.equal(set.length, 6);
+  assert.equal(set[0], pursuitResult);
+  assert.equal(set[5]?.issue, 'skipped');
+  const repeat = { ...skipped('okn'), id: 'actual-okn', issue: undefined, signal: evidence };
+  const replaced = orderedBattery(
+    BATTERY,
+    { 'smooth-pursuit': pursuitResult, okn: repeat },
+    skipped,
+  );
+  assert.equal(replaced[0], pursuitResult);
+  assert.equal(replaced[5], repeat);
+  const batteryPdf = reportHtml({
+    profile: null,
+    patient: null,
+    session: replaced[0],
+    additionalSessions: replaced.slice(1),
+    disclaimer: '',
+    lang: 'vi',
+  });
+  assert.equal((batteryPdf.match(/<section>/g) ?? []).length, 6);
+  assert.ok(batteryPdf.includes('tương đối'));
+  assert.ok(batteryPdf.includes('Bài này đã được bỏ qua'));
+  assert.ok(batteryPdf.includes('3 khung hình'));
 
   const drift = trace(
     Array.from({ length: 20 }, (_, index) => ({

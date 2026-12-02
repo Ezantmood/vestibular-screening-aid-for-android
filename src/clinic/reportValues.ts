@@ -5,6 +5,13 @@ const labels: Record<string, string> = {
   gain: 'Hệ số bám mục tiêu',
   catch: 'Lần mắt đuổi theo',
   lat: 'Độ trễ',
+  'relative-follow': 'Tương quan giữa mắt và chấm',
+  'relative-latency': 'Độ trễ phản ứng',
+  'relative-peak': 'Vận tốc đỉnh của mắt',
+  'relative-steps': 'Số lần phản ứng quan sát được',
+  'anti-support': 'Số lần phản ứng quan sát được',
+  'okn-left': 'Vận tốc mắt khi vạch trôi trái',
+  'okn-right': 'Vận tốc mắt khi vạch trôi phải',
   'lat-v': 'Độ trễ ước tính',
   'lat-anti': 'Độ trễ ước tính',
   acc: 'Độ chính xác',
@@ -27,7 +34,13 @@ const labels: Record<string, string> = {
 
 export function metricLabel(lang: Lang, row: MetricRow) {
   if (lang === 'en') return row.id === 'npc' ? 'NPC distance (ruler)' : row.label;
-  const side = row.id.endsWith('-left') ? 'trái' : row.id.endsWith('-right') ? 'phải' : '';
+  const side = ['okn-left', 'okn-right'].includes(row.id)
+    ? ''
+    : row.id.endsWith('-left')
+      ? 'trái'
+      : row.id.endsWith('-right')
+        ? 'phải'
+        : '';
   const key = side ? row.id.slice(0, row.id.lastIndexOf('-')) : row.id;
   const name =
     key === 'lat' && row.label.startsWith('Estimated')
@@ -52,9 +65,11 @@ export function metricText(lang: Lang, row: MetricRow) {
       ? ''
       : lang === 'vi' && row.unit === 'eye-region/s'
         ? 'phần vùng mắt/giây'
-        : lang === 'vi' && row.unit === 'viewport/s'
-          ? 'phần màn hình/giây'
-          : row.unit;
+        : lang === 'vi' && row.unit === 'eye-width/s'
+          ? 'bề rộng mắt/giây'
+          : lang === 'vi' && row.unit === 'viewport/s'
+            ? 'phần màn hình/giây'
+            : row.unit;
   return [row.value, unit].filter(Boolean).join(' ');
 }
 
@@ -74,4 +89,40 @@ export function resultQuality(lang: Lang, quality: ExamSession['quality']) {
 
 export function resultDate(value: string, lang: Lang): string {
   return new Date(value).toLocaleString(lang === 'vi' ? 'vi-VN' : 'en-GB');
+}
+
+export function hasMetricValue(row: MetricRow) {
+  return row.value !== '—' && row.value !== '' && row.value !== 'N/A';
+}
+
+export function resultMetricLabel(lang: Lang, row: MetricRow) {
+  const label = metricLabel(lang, row);
+  if (row.source === 'relative') return label + (lang === 'vi' ? ' (tương đối)' : ' (relative)');
+  if (row.source === 'estimated' && !/ước tính|estimated/i.test(label))
+    return label + (lang === 'vi' ? ' (ước tính)' : ' (estimated)');
+  return label;
+}
+
+export function signalLabel(lang: Lang, session: Pick<ExamSession, 'signal' | 'issue'>) {
+  if (session.issue === 'skipped')
+    return lang === 'vi' ? 'Bài này đã được bỏ qua.' : 'This test was skipped.';
+  if (session.issue === 'decode-failed')
+    return lang === 'vi'
+      ? 'Video đã ghi nhưng chưa phân tích được.'
+      : 'The video was recorded but could not be analyzed.';
+  const signal = session.signal;
+  if (!signal) return null;
+  if (signal.observedFrames === 0)
+    return lang === 'vi'
+      ? 'Camera mất dấu đồng tử trong lượt này.'
+      : 'No pupil was tracked in this recording.';
+  if (signal.observedMs >= 100) {
+    const duration = (signal.observedMs / 1000).toFixed(1);
+    return lang === 'vi'
+      ? `Ghi được ${duration} giây tín hiệu mắt.`
+      : `Recorded ${duration} seconds of eye signal.`;
+  }
+  return lang === 'vi'
+    ? `Thấy đồng tử ở ${signal.observedFrames} khung hình.`
+    : `Pupils observed in ${signal.observedFrames} frames.`;
 }

@@ -237,19 +237,30 @@ export function signedPhaseVelocity(
   holdStartMs: number,
   holdEndMs: number,
   axis: 'x' | 'y' = 'x',
+  minimumSupportMs = 0,
 ): number | null {
   const points = trace.points.filter((point) => point.tMs >= holdStartMs && point.tMs <= holdEndMs);
   const velocities: number[] = [];
+  let continuousMs = 0;
+  let bestMs = 0;
   for (let i = 1; i < points.length; i += 1) {
     const previous = points[i - 1];
     const current = points[i];
-    if (!previous || !current || previous[axis] === null || current[axis] === null) continue;
+    if (!previous || !current || previous[axis] === null || current[axis] === null) {
+      continuousMs = 0;
+      continue;
+    }
     const dt = (current.tMs - previous.tMs) / 1000;
-    if (dt <= 0 || dt > 0.08) continue;
+    if (dt <= 0 || dt > (minimumSupportMs > 0 ? 0.045 : 0.08)) {
+      continuousMs = 0;
+      continue;
+    }
     const velocity = (current[axis] - previous[axis]) / dt;
+    continuousMs += dt * 1000;
+    bestMs = Math.max(bestMs, continuousMs);
     if (Math.abs(velocity) <= 1.5) velocities.push(velocity);
   }
-  return median(velocities);
+  return bestMs >= minimumSupportMs ? median(velocities) : null;
 }
 
 export function slowPhaseVelocity(

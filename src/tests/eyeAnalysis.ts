@@ -142,7 +142,7 @@ export async function analyzeEyeRecording(
   });
   // Offline processing may take minutes. Reuse is evaluated at capture time;
   // a valid take must not expire merely because the decoder was slow.
-  const signals = processTrackingSignals(replay, calibration, context, recordedAtMs);
+  const signals = processTrackingSignals(replay, calibration, context, recordedAtMs, !keepArtifact);
   const artifact = {
     schemaVersion: 1,
     createdAtMs: Date.now(),

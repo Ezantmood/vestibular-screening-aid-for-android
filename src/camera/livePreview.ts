@@ -43,7 +43,7 @@ interface ExpoCamera2HighSpeedPreviewNativeModule {
   stopPreviewRecording(): Promise<{ recording: boolean; stopRequested: boolean }>;
   closePreviewCamera(): Promise<boolean>;
   getPreviewState(): Promise<PreviewStateSnapshot>;
-  startFraming(intervalMs: number): Promise<boolean>;
+  startFraming(intervalMs: number, clinician?: boolean): Promise<boolean>;
   stopFraming(): Promise<boolean>;
   getPreviewTransformInfo(): Promise<PreviewTransformInfo>;
 }
@@ -140,12 +140,15 @@ export async function getPreviewState(): Promise<PreviewStateSnapshot> {
 }
 
 /** Start the ~2 Hz lightweight framing sampler (face/eye boxes only). */
-export async function startFraming(intervalMs = 500): Promise<boolean> {
+export async function startFraming(intervalMs = 500, clinician = false): Promise<boolean> {
   if (!isLivePreviewAvailable()) {
     return false;
   }
   try {
-    return await (nativeModule as ExpoCamera2HighSpeedPreviewNativeModule).startFraming(intervalMs);
+    return await (nativeModule as ExpoCamera2HighSpeedPreviewNativeModule).startFraming(
+      intervalMs,
+      clinician,
+    );
   } catch {
     return false;
   }

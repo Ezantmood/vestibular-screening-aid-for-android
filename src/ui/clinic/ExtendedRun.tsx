@@ -22,8 +22,16 @@ import {
   stimulusMoved,
   type PresentedPosition,
 } from '../../clinic/protocols';
-import { tracesFromProcessed } from '../../clinic/trace';
-import type { ClinicTestId, EyeTrace, Lang, MetricRow, NormGroup } from '../../clinic/types';
+import { summarizeEyeSignal, tracesFromProcessed } from '../../clinic/trace';
+import type {
+  ClinicTestId,
+  EyeSignalSummary,
+  EyeTrace,
+  Lang,
+  MetricRow,
+  NormGroup,
+  ResultIssue,
+} from '../../clinic/types';
 import { deleteRecordingFile } from '../../clinic/vault';
 import {
   calibrationUsable,
@@ -34,7 +42,6 @@ import {
   type CalibrationContext,
   type CalibrationResult,
 } from '../../eyetracking/calibration/types';
-import { PipelineDecodeError } from '../../eyetracking/tracking/decodeIntegrity';
 import { analyzeEyeRecording } from '../../tests/eyeAnalysis';
 import { sampleStimulusClock } from '../../tests/stimulus/sessionAnalysis';
 import type { ClockBridge } from '../../tests/stimulus/synchronization';
@@ -55,6 +62,8 @@ export type ExtendedDraft = {
   npcCm: number | null;
   npcMarked: boolean;
   notice?: string;
+  signal?: EyeSignalSummary;
+  issue?: ResultIssue;
   clip?: ReviewClip;
 };
 
@@ -66,6 +75,7 @@ export default function ExtendedRun({
   onBack,
   testCalibration,
   keepReview,
+  diagnostics = false,
 }: {
   testId: ClinicTestId;
   lang: Lang;
@@ -74,6 +84,7 @@ export default function ExtendedRun({
   onBack: () => void;
   testCalibration: CalibrationResult | null;
   keepReview: boolean;
+  diagnostics?: boolean;
 }) {
   const camera = usePreviewCapture(true);
   const [modes, setModes] = useState<FixedMode[]>([]);
@@ -236,25 +247,64 @@ export default function ExtendedRun({
         false,
       );
       if (interrupted.current || !mounted.current) return;
-      const inputs = eye.signals.map((signal) => ({
+      const raw = eye.signals.map((signal) => ({
         eyeSide: signal.eyeSide,
-        samples: (testId === 'npc' ? signal.pupil : (signal.calibrated ?? signal.pupil)).samples,
+        samples: signal.pupil.samples,
       }));
-      const traces = tracesFromProcessed(inputs, Number.POSITIVE_INFINITY);
-      const presented = run.commits.map((commit) => ({
-        ...commit,
-        tMs: commit.tMs - report.testStartNs / 1000 / 1000,
-      }));
+      const originPtsUs = eye.replay.decodedPtsUs.find((value) => value !== null) ?? undefined;
+      const signal = summarizeEyeSignal(
+        tracesFromProcessed(raw, Number.POSITIVE_INFINITY, originPtsUs),
+      );
+      const measured = (mapped: boolean) =>
+        eye.signals.map((signal) => ({
+          eyeSide: signal.eyeSide,
+          samples:
+            testId === 'npc'
+              ? signal.pupil.samples
+              : ((mapped ? signal.calibrated : signal.relative)?.samples ?? []),
+        }));
+      const presented =
+        originPtsUs !== undefined && run.clock.roundTripUs <= 100_000
+          ? run.commits.map((commit) => ({
+              ...commit,
+              tMs: commit.tMs - report.testStartNs / 1000 / 1000,
+            }))
+          : [];
       const npc = { cm: null, breakMs: null, recoveryMs: null };
-      const quality = extendedQuality(traces);
-      const rows = extendedRows(
+      let usesMapping = aligned;
+      let inputs = measured(usesMapping);
+      let rows = extendedRows(
         testId,
-        quality === 'INVALID' ? [] : traces,
+        tracesFromProcessed(inputs, Number.POSITIVE_INFINITY, originPtsUs),
         group,
         npc,
-        aligned,
+        usesMapping,
         presented,
         display.width,
+      );
+      if (usesMapping && testId !== 'npc' && !rows.some((row) => row.value !== '—')) {
+        usesMapping = false;
+        inputs = measured(false);
+        rows = extendedRows(
+          testId,
+          tracesFromProcessed(inputs, Number.POSITIVE_INFINITY, originPtsUs),
+          group,
+          npc,
+          false,
+          presented,
+          display.width,
+        );
+      }
+      if (!usesMapping && testId !== 'npc') {
+        rows = rows.map((row) => ({
+          ...row,
+          flag: 'unscored',
+          unit: row.unit === 'eye-region/s' ? 'eye-width/s' : row.unit,
+          source: row.unit === 'ms' ? 'estimated' : 'relative',
+        }));
+      }
+      const quality = extendedQuality(
+        tracesFromProcessed(raw, Number.POSITIVE_INFINITY, originPtsUs),
       );
       const clip = keepReview
         ? reviewClip(filePath, mode.width, mode.height, eye.replay.tracked)
@@ -263,7 +313,8 @@ export default function ExtendedRun({
         testId,
         quality,
         rows,
-        trace: tracesFromProcessed(inputs),
+        trace: tracesFromProcessed(inputs, 80, originPtsUs),
+        signal,
         ...captureStats,
         npcCm: npc.cm,
         npcMarked: npc.cm !== null,
@@ -272,11 +323,12 @@ export default function ExtendedRun({
       if (clip) filePath = null;
     } catch (cause) {
       if (!mounted.current || interrupted.current || cause instanceof CaptureCancelled) return;
-      if (cause instanceof PipelineDecodeError) {
+      if (filePath) {
         const npcCm = null;
         onDone({
           testId,
           quality: 'INVALID',
+          issue: 'decode-failed',
           rows: extendedRows(
             testId,
             [],
@@ -389,6 +441,7 @@ export default function ExtendedRun({
             paused={paused}
             onPause={() => stop(true)}
             onTracking={setQuality}
+            diagnostics={diagnostics}
           />
         )}
       </ScrollView>

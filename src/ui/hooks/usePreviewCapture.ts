@@ -80,7 +80,8 @@ export function usePreviewCapture(clinicianTemporary = false) {
         return;
       }
       activeMode.current = mode.label;
-      if (mode.lensFacing === 'FRONT') await startFraming(500);
+      if (mode.lensFacing === 'FRONT')
+        await startFraming(clinicianTemporary ? 300 : 500, clinicianTemporary);
       if (cancelled.current || !mounted.current) {
         await close();
         return;

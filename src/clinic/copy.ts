@@ -443,13 +443,13 @@ const tests: Record<Lang, Record<ClinicTestId, { title: string; steps: string; l
     'vertical-saccades': {
       title: 'Saccade dọc',
       steps: 'Chấm nhảy lên xuống mỗi giây.',
-      look: 'Nhìn nhanh tới vị trí mới của chấm.',
+      look: 'Mắt nhìn ngay đến chấm mới. Giữ đầu yên.',
     },
     'anti-saccade': {
       title: 'Anti-saccade',
       steps:
         'Giữ đầu yên. Chấm vàng ở giữa bảng, rồi mỗi giây nhảy sang trái hoặc phải. Làm đủ 10 giây.',
-      look: 'Khi chấm vừa nhảy, nhìn sang phía ngược lại. Không nhìn vào chấm.',
+      look: 'Chấm nhảy sang phải thì nhìn sang trái, và ngược lại.',
     },
     'gaze-nystagmus': {
       title: 'Nhìn lệch tâm',
@@ -481,13 +481,13 @@ const tests: Record<Lang, Record<ClinicTestId, { title: string; steps: string; l
     'vertical-saccades': {
       title: 'Vertical saccades',
       steps: 'The dot jumps up and down each second.',
-      look: 'Look quickly at the new position.',
+      look: 'Look at the new dot as soon as it appears. Keep your head still.',
     },
     'anti-saccade': {
       title: 'Anti-saccade',
       steps:
         'Keep the head still. The yellow dot starts in the middle, then jumps left or right each second for 10 seconds.',
-      look: 'As soon as the dot jumps, look the opposite way. Do not look at the dot.',
+      look: 'When the dot jumps right, look left, and vice versa.',
     },
     'gaze-nystagmus': {
       title: 'Eccentric gaze',

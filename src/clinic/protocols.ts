@@ -9,7 +9,7 @@ import {
   signedPhaseVelocity,
   stepAccuracy,
 } from './rules';
-import type { ClinicTestId, EyeTrace, MetricRow, NormGroup } from './types';
+import type { ClinicTestId, EyeTrace, MetricRow, NormGroup, TracePoint } from './types';
 
 export const RECORD_MS = 10_000;
 
@@ -132,18 +132,11 @@ export function extendedRows(
   boardWidth?: number,
 ): MetricRow[] {
   const axis = testId === 'vertical-saccades' ? 'y' : 'x';
-  const changes = presented?.flatMap((item, index) => {
-    const before = presented[index - 1];
-    return before && before[axis] !== item[axis]
-      ? [{ tMs: item.tMs, from: before[axis], to: item[axis] }]
-      : [];
-  });
+  const changes = presented ? presentedSteps(presented, axis) : undefined;
   const velocityUnit = aligned ? 'viewport/s' : 'eye-region/s';
   if (testId === 'vertical-saccades') {
     const steps = changes ?? verticalJumpSteps();
-    const responses = presented
-      ? traces.flatMap((trace) => shiftResponses(trace, axis, steps, false, aligned))
-      : [];
+    const responses = presented ? observedResponses(traces, axis, steps, false, aligned) : [];
     const accuracy = aligned
       ? meanOrNull(traces.map((trace) => stepAccuracy(trace, 'y', steps).accuracy))
       : null;
@@ -156,20 +149,24 @@ export function extendedRows(
   }
   if (testId === 'anti-saccade') {
     const steps = changes ?? antiJumpSteps();
-    const responses = presented
-      ? traces.flatMap((trace) => shiftResponses(trace, axis, steps, true, aligned))
-      : [];
+    const responses = presented ? observedResponses(traces, axis, steps, true, aligned) : [];
     const errorRate =
       responses.length > 0
         ? responses.filter((response) => !response.correct).length / responses.length
         : aligned && !presented
           ? meanOrNull(traces.map((trace) => antiSaccadeScore(trace, steps).errorRate))
           : null;
-    return protocolRows(testId, group, {
+    const antiRows = protocolRows(testId, group, {
       errorRate,
       latency: median(responses.map((response) => response.latency)),
       correctionLatency: median(responses.flatMap((response) => response.correction ?? [])),
-    }).map((row) => (aligned ? row : { ...row, flag: 'unscored' }));
+    }).map((row) => (aligned ? row : { ...row, flag: 'unscored' as const }));
+    return responses.length === 0
+      ? antiRows
+      : [
+          ...antiRows,
+          reading('anti-support', 'Observed responses', responses.length, 'count', 'relative', 0),
+        ];
   }
   if (testId === 'gaze-nystagmus') {
     const holds: PresentedPosition[] = presented
@@ -180,7 +177,7 @@ export function extendedRows(
       const end = holds[index + 1]?.tMs ?? RECORD_MS;
       const holdAxis = hold.y !== 0.5 ? 'y' : 'x';
       return traces.flatMap((trace) => {
-        const velocity = signedPhaseVelocity(trace, start, end, holdAxis);
+        const velocity = signedPhaseVelocity(trace, start, end, holdAxis, presented ? 260 : 0);
         if (velocity === null) return [];
         return [
           {
@@ -210,7 +207,13 @@ export function extendedRows(
       !presented || (leftStart !== undefined && rightStart !== undefined)
         ? meanOrNull(
             traces.map((trace) =>
-              signedPhaseVelocity(trace, (leftStart ?? 0) + 800, (rightStart ?? 5000) - 500),
+              signedPhaseVelocity(
+                trace,
+                (leftStart ?? 0) + 800,
+                (rightStart ?? 5000) - 500,
+                'x',
+                presented ? 300 : 0,
+              ),
             ),
           )
         : null;
@@ -218,7 +221,13 @@ export function extendedRows(
       !presented || rightStart !== undefined
         ? meanOrNull(
             traces.map((trace) =>
-              signedPhaseVelocity(trace, (rightStart ?? 5000) + 800, RECORD_MS - 500),
+              signedPhaseVelocity(
+                trace,
+                (rightStart ?? 5000) + 800,
+                RECORD_MS - 500,
+                'x',
+                presented ? 300 : 0,
+              ),
             ),
           )
         : null;
@@ -231,9 +240,39 @@ export function extendedRows(
       aligned && boardWidth && slowVelocity !== null
         ? slowVelocity / (48 / 0.7 / boardWidth)
         : null;
-    return protocolRows(testId, group, { asymmetry, slowVelocity, oknGain, velocityUnit }).map(
-      (row) => (aligned ? row : { ...row, flag: 'unscored' }),
-    );
+    const rows = protocolRows(testId, group, {
+      asymmetry,
+      slowVelocity,
+      oknGain,
+      velocityUnit,
+    }).map((row) => (aligned ? row : { ...row, flag: 'unscored' as const }));
+    return presented && !aligned
+      ? [
+          ...rows,
+          ...(leftVelocity === null
+            ? []
+            : [
+                reading(
+                  'okn-left',
+                  'Eye velocity while stripes move left',
+                  Math.abs(leftVelocity),
+                  velocityUnit,
+                  'relative',
+                ),
+              ]),
+          ...(rightVelocity === null
+            ? []
+            : [
+                reading(
+                  'okn-right',
+                  'Eye velocity while stripes move right',
+                  Math.abs(rightVelocity),
+                  velocityUnit,
+                  'relative',
+                ),
+              ]),
+        ]
+      : rows;
   }
   if (testId === 'npc') {
     const left = traces.find((trace) => trace.eyeSide === 'left');
@@ -311,7 +350,17 @@ function shiftResponses(
     const base = median(
       available.flatMap((point) => (point.tMs < step.tMs ? (point[axis] ?? []) : [])),
     );
-    if (base === null) continue;
+    const before = available.filter((point) => point.tMs < step.tMs);
+    const tail = continuousSegments(before, axis).at(-1);
+    if (
+      base === null ||
+      !tail ||
+      tail.length < 4 ||
+      tail.at(-1)!.tMs - tail[0].tMs < 55 ||
+      step.tMs - tail.at(-1)!.tMs > 45
+    )
+      continue;
+    const baseline = median(tail.map((point) => point[axis]!)) ?? base;
     const detected = available.findIndex((point, index) => {
       const a = point[axis];
       const b = available[index + 1]?.[axis];
@@ -320,20 +369,24 @@ function shiftResponses(
         a !== null &&
         b != null &&
         available[index + 1].tMs - point.tMs <= 40 &&
-        Math.abs(a - base) >= threshold &&
-        Math.sign(a - base) === Math.sign(b - base)
+        Math.abs(a - baseline) >= threshold &&
+        Math.sign(a - baseline) === Math.sign(b - baseline)
       );
     });
     if (detected < 0) continue;
     const onset = available[detected];
-    const moved = Math.sign(onset[axis]! - base);
+    const bridge = available.filter(
+      (point) => point.tMs >= tail.at(-1)!.tMs && point.tMs <= onset.tMs,
+    );
+    if (continuousSegments(bridge, axis)[0]?.length !== bridge.length) continue;
+    const moved = Math.sign(onset[axis]! - baseline);
     const direction = Math.sign(step.to - step.from) * (anti ? -1 : 1);
     const earlier = available[detected - 1];
     if (
       !earlier ||
       earlier[axis] === null ||
       onset.tMs - earlier.tMs > 65 ||
-      Math.abs(earlier[axis] - base) >= threshold
+      Math.abs(earlier[axis] - baseline) >= threshold
     )
       continue;
     let peak = 0;
@@ -355,7 +408,9 @@ function shiftResponses(
       ? null
       : available
           .slice(detected + 1)
-          .find((point) => point[axis] !== null && (point[axis]! - base) * direction >= threshold);
+          .find(
+            (point) => point[axis] !== null && (point[axis]! - baseline) * direction >= threshold,
+          );
     responses.push({
       latency: onset.tMs - step.tMs,
       peak,
@@ -364,4 +419,133 @@ function shiftResponses(
     });
   }
   return responses;
+}
+
+function presentedSteps(presented: readonly PresentedPosition[], axis: 'x' | 'y'): Step[] {
+  return presented.flatMap((item, index) => {
+    const before = presented[index - 1];
+    return before &&
+      before[axis] !== item[axis] &&
+      Number.isFinite(item.tMs) &&
+      item.tMs > before.tMs
+      ? [{ tMs: item.tMs, from: before[axis], to: item[axis] }]
+      : [];
+  });
+}
+
+function continuousSegments(points: readonly TracePoint[], axis: 'x' | 'y'): TracePoint[][] {
+  const segments: TracePoint[][] = [];
+  let current: TracePoint[] = [];
+  for (const point of points) {
+    const previous = current.at(-1);
+    if (
+      point[axis] === null ||
+      !Number.isFinite(point[axis]) ||
+      !Number.isFinite(point.tMs) ||
+      (previous && (point.tMs <= previous.tMs || point.tMs - previous.tMs > 45))
+    ) {
+      if (current.length > 0) segments.push(current);
+      current = [];
+    }
+    if (point[axis] !== null && Number.isFinite(point[axis]) && Number.isFinite(point.tMs))
+      current.push(point);
+  }
+  if (current.length > 0) segments.push(current);
+  return segments;
+}
+
+function observedResponses(
+  traces: readonly EyeTrace[],
+  axis: 'x' | 'y',
+  steps: readonly Step[],
+  anti: boolean,
+  aligned: boolean,
+) {
+  // Pick the eye with the most supported trials. Never count a binocular response twice.
+  return (
+    traces
+      .map((trace) => shiftResponses(trace, axis, steps, anti, aligned))
+      .sort((a, b) => b.length - a.length)[0] ?? []
+  );
+}
+
+function reading(
+  id: string,
+  label: string,
+  value: number,
+  unit: string,
+  source: 'relative' | 'estimated',
+  digits = 2,
+): MetricRow {
+  return { id, label, value: value.toFixed(digits), unit, source, flag: 'unscored' };
+}
+
+/** Relative front-camera results, intentionally separate from calibrated results. */
+export function relativeCoreRows(
+  testId: 'smooth-pursuit' | 'horizontal-saccades',
+  traces: readonly EyeTrace[],
+  displayed: readonly PresentedPosition[],
+): MetricRow[] {
+  if (displayed.length < 2) return [];
+  if (testId === 'horizontal-saccades') {
+    const responses = observedResponses(traces, 'x', presentedSteps(displayed, 'x'), false, false);
+    const latency = median(responses.map((response) => response.latency));
+    const peak = median(responses.map((response) => response.peak));
+    return latency === null || peak === null
+      ? []
+      : [
+          reading('relative-latency', 'Estimated response latency', latency, 'ms', 'estimated', 0),
+          reading('relative-peak', 'Relative peak eye velocity', peak, 'eye-width/s', 'relative'),
+          reading('relative-steps', 'Observed responses', responses.length, 'count', 'relative', 0),
+        ];
+  }
+  const candidates = traces
+    .flatMap((trace) => continuousSegments(trace.points, 'x'))
+    .map((segment) => {
+      const pairs: [eye: number, target: number, time: number][] = [];
+      let targetIndex = 0;
+      for (const point of segment) {
+        if (point.tMs < displayed[0].tMs || point.tMs > displayed[displayed.length - 1].tMs)
+          continue;
+        while (targetIndex + 1 < displayed.length && displayed[targetIndex + 1].tMs <= point.tMs)
+          targetIndex++;
+        const target = displayed[targetIndex];
+        if (point.tMs - target.tMs <= 75 && Number.isFinite(target.x)) {
+          pairs.push([point.x!, target.x, point.tMs]);
+        }
+      }
+      return pairs;
+    })
+    .filter((pairs) => pairs.length > 10 && pairs.at(-1)![2] - pairs[0][2] >= 1800)
+    .sort((a, b) => b.at(-1)![2] - b[0][2] - (a.at(-1)![2] - a[0][2]));
+  for (const pairs of candidates) {
+    const xs = pairs.map(([eye]) => eye);
+    const ys = pairs.map(([, target]) => target);
+    if (Math.max(...xs) - Math.min(...xs) < 0.012 || Math.max(...ys) - Math.min(...ys) < 0.25)
+      continue;
+    const x0 = meanOrNull(xs)!;
+    const y0 = meanOrNull(ys)!;
+    let xx = 0;
+    let yy = 0;
+    let xy = 0;
+    for (const [eye, target] of pairs) {
+      const x = eye - x0;
+      const y = target - y0;
+      xx += x * x;
+      yy += y * y;
+      xy += x * y;
+    }
+    if (xx > 0 && yy > 0) {
+      return [
+        reading(
+          'relative-follow',
+          'Eye and target correlation',
+          xy / Math.sqrt(xx * yy),
+          'ratio',
+          'relative',
+        ),
+      ];
+    }
+  }
+  return [];
 }

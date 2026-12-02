@@ -12,6 +12,10 @@ Android sharing.
   checks. Only a valid mapping for the same camera and viewport can be used.
   Missing values are shown as unavailable. The technical replay tools remain
   separate from routine recordings.
+- Clinical framing uses eyelid contours and only shows current pupil markers.
+  When calibrated metrics are unavailable, recorded eye signals can produce
+  labeled relative metrics and timing estimates. The six-test summary opens
+  after the last test and supports retaking a test and exporting the set.
 - Clinical recordings use the front camera and report measured encoded FPS. The
   Redmi front mode is nominally 120 fps. Earlier hardware probing found a
   nominal rear 720p240 mode with about 227 encoded fps. Stimulus timing uses
@@ -37,7 +41,8 @@ full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
 The owner tests on Redmi Note 13 Pro 5G with the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.3.0-beta.1).
-Priorities are camera permission and playback alignment, all six tests and NPC,
-email and biometrics, offline reopen and save, Android PDF destinations and
-cleanup. No phone connection or remote device control is used for delivery.
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.3.1-beta.1).
+Priorities are time to acquire both pupils, recovery after a blink or movement,
+results and retakes across all six tests, and the six-section PDF. Physical
+acquisition time and measurement accuracy are pending. No phone connection or
+remote device control is used for delivery.

@@ -8,7 +8,8 @@ import type { StimulusRun } from './engine';
 import { clockBridge, matchFrame, type ClockBridge } from './synchronization';
 import type { CalibrationContext, CalibrationResult } from '../../eyetracking/calibration/types';
 import { calibrationUsable } from '../../eyetracking/calibration/calibration';
-import { tracesFromProcessed } from '../../clinic/trace';
+import { relativeCoreRows } from '../../clinic/protocols';
+import { summarizeEyeSignal, tracesFromProcessed } from '../../clinic/trace';
 import { analyzeEyeRecording } from '../eyeAnalysis';
 import { analyzeEyeTest } from '../metrics/analysis';
 import type { EyeTestResult } from '../metrics/types';
@@ -155,5 +156,48 @@ export async function completeEyeTestRecording(args: {
       samples: (signal.calibrated ?? signal.pupil).samples,
     })),
   );
-  return { result, timeline, signal: eye.summary, trace, tracked: eye.replay.tracked };
+  let clinician:
+    | {
+        rows: ReturnType<typeof relativeCoreRows>;
+        signal: ReturnType<typeof summarizeEyeSignal>;
+        trace: typeof trace;
+      }
+    | undefined;
+  if (args.keepArtifacts === false) {
+    const mediaStart = firstPts ?? undefined;
+    const relative = eye.signals.map((signal) => ({
+      eyeSide: signal.eyeSide,
+      samples: signal.relative?.samples ?? [],
+    }));
+    const displayed =
+      anchor && args.session.outcome === 'completed' && args.bridge.roundTripUs <= 100_000
+        ? args.session.presentations.map((point) => ({
+            x: point.x,
+            y: point.y,
+            stripe: null,
+            tMs:
+              (args.session.startJsUs +
+                point.elapsedUs +
+                args.bridge.nativeMinusJsUs -
+                anchor.nativeElapsedUs) /
+              1000,
+          }))
+        : [];
+    clinician = {
+      rows: relativeCoreRows(
+        args.session.config.testId,
+        tracesFromProcessed(relative, Number.POSITIVE_INFINITY, mediaStart),
+        displayed,
+      ),
+      signal: summarizeEyeSignal(
+        tracesFromProcessed(
+          eye.signals.map((signal) => ({ eyeSide: signal.eyeSide, samples: signal.pupil.samples })),
+          Number.POSITIVE_INFINITY,
+          mediaStart,
+        ),
+      ),
+      trace: tracesFromProcessed(relative, 80, mediaStart),
+    };
+  }
+  return { result, timeline, signal: eye.summary, trace, tracked: eye.replay.tracked, clinician };
 }
