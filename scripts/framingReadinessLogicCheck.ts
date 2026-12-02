@@ -115,3 +115,11 @@ assert.equal(CALIBRATION_POLICY.maxValidationRmse, 0.08);
 console.log(
   JSON.stringify({ framingReadinessChecks: 'PASS', simulationOnly: true, aspectSweeps: sweeps }),
 );
+
+const onlyOneContour = { ...wide, leftEyeLandmark: false, leftEyeOpenProb: null };
+assert.equal(classifyFramingState(onlyOneContour, CALIBRATION_FRAMING_GATES), 'EYES_NOT_VISIBLE');
+assert.equal(classifyFramingState(onlyOneContour, CALIBRATION_FRAMING_GATES, false), 'READY');
+assert.equal(
+  classifyFramingState({ ...onlyOneContour, faceLeft: 0 }, CALIBRATION_FRAMING_GATES, false),
+  'FACE_PARTIAL',
+);

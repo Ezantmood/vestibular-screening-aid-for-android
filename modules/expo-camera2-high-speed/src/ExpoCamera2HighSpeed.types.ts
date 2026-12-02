@@ -77,6 +77,8 @@ export interface NativeFramingSample {
   dark?: boolean;
   sampleStatus?: string;
   sampleAgeMs?: number;
+  /** Monotonic ID of a new TextureView image within this native view. */
+  frameSequence?: number;
   leftPupilStatus?: string;
   rightPupilStatus?: string;
   leftPupilX?: number | null;

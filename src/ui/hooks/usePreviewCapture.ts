@@ -2,8 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import { deleteTemporaryFile } from '../../camera/temporaryRecording';
 import type { FixedMode } from '../../camera/fixedModes';
-import type { PreviewRecordingReport } from '../../camera/livePreview';
-import { CaptureCancelled, prepareRecording } from '../../camera/recordingPreparation';
+import type { NativeFramingSample, PreviewRecordingReport } from '../../camera/livePreview';
+import {
+  LivePupils,
+  permitsEyeCapture,
+  type EyeDiagnostics,
+  type EyeMinimum,
+  type LivePupilStatus,
+} from '../../eyetracking/livePupils';
+import {
+  CaptureCancelled,
+  EyeTrackingNotReady,
+  prepareRecording,
+} from '../../camera/recordingPreparation';
 import {
   closePreviewCamera,
   openPreviewCamera,
@@ -14,9 +25,11 @@ import {
 } from '../../camera/livePreview';
 
 type Stage = 'closed' | 'opening' | 'preview' | 'countdown' | 'recording' | 'finishing' | 'closing';
-export { CaptureCancelled } from '../../camera/recordingPreparation';
+export { CaptureCancelled, EyeTrackingNotReady } from '../../camera/recordingPreparation';
 
-export function usePreviewCapture(clinicianTemporary = false) {
+type PreviewCaptureResult = PreviewRecordingReport & { eyeDiagnostics?: EyeDiagnostics };
+
+export function usePreviewCapture(clinicianTemporary = false, diagnostics = false) {
   const [stage, setStage] = useState<Stage>('closed');
   const [error, setError] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(0);
@@ -27,9 +40,37 @@ export function usePreviewCapture(clinicianTemporary = false) {
   const activeMode = useRef<string | null>(null);
   const startTime = useRef(0);
   const recording = useRef(false);
+  const [eyes] = useState(() => new LivePupils(diagnostics));
+  const [eyeStatus, setEyeStatus] = useState<LivePupilStatus>('waiting');
+  const [eyeReady, setEyeReady] = useState<EyeMinimum | null>(null);
+  const [lastEyeDiagnostics, setLastEyeDiagnostics] = useState<EyeDiagnostics>();
+
+  const clearEyes = useCallback(
+    (newView = false) => {
+      eyes.reset(newView);
+      if (mounted.current) {
+        setEyeStatus('waiting');
+        setEyeReady(null);
+      }
+    },
+    [eyes],
+  );
+
+  function observeEyes(sample: NativeFramingSample) {
+    const now = performance.now();
+    if (!eyes.observe(sample, now)) return false;
+    setEyeStatus(eyes.status(now));
+    setEyeReady(eyes.readiness(now));
+    return true;
+  }
+
+  function eyeReadiness() {
+    return eyes.readiness(performance.now());
+  }
 
   const close = useCallback(async () => {
     cancelled.current = true;
+    clearEyes(true);
     activeMode.current = null;
     if (mounted.current) setStage('closing');
     await stopPreviewRecording();
@@ -37,7 +78,7 @@ export function usePreviewCapture(clinicianTemporary = false) {
     await closePreviewCamera();
     activeMode.current = null;
     if (mounted.current) setStage('closed');
-  }, []);
+  }, [clearEyes]);
 
   useEffect(() => {
     mounted.current = true;
@@ -65,6 +106,9 @@ export function usePreviewCapture(clinicianTemporary = false) {
     operation.current = true;
     cancelled.current = false;
     setError(null);
+    clearEyes(true);
+    eyes.beginPhase('preview', performance.now());
+    setLastEyeDiagnostics(undefined);
     setStage('opening');
     try {
       await openPreviewCamera(
@@ -99,8 +143,8 @@ export function usePreviewCapture(clinicianTemporary = false) {
     mode: FixedMode,
     duration: number,
     onRecording?: (cancelled: () => boolean) => void | Promise<void>,
-    options?: { countdownSeconds?: number },
-  ): Promise<PreviewRecordingReport> {
+    options?: { countdownSeconds?: number; eyes?: EyeMinimum },
+  ): Promise<PreviewCaptureResult> {
     if (operation.current || stage !== 'preview' || activeMode.current !== mode.label) {
       throw new Error('Mở camera và căn mặt trước khi ghi hình.');
     }
@@ -108,13 +152,18 @@ export function usePreviewCapture(clinicianTemporary = false) {
     cancelled.current = false;
     setError(null);
     try {
+      const minimum = options?.eyes;
+      const eyesReady = minimum ? () => permitsEyeCapture(eyeReadiness(), minimum) : undefined;
+      if (eyesReady && !eyesReady()) throw new EyeTrackingNotReady();
+      eyes.beginPhase('countdown', performance.now());
       setStage('countdown');
       for (let remaining = options?.countdownSeconds ?? 3; remaining > 0; remaining -= 1) {
         if (cancelled.current || !mounted.current) throw new CaptureCancelled('Đã hủy đếm ngược.');
         setCountdown(remaining);
         await new Promise((resolve) => setTimeout(resolve, 1000));
       }
-      await prepareRecording(() => cancelled.current || !mounted.current, onRecording);
+      await prepareRecording(() => cancelled.current || !mounted.current, onRecording, eyesReady);
+      eyes.beginPhase('recording', performance.now());
       setCountdown(0);
       setElapsed(0);
       startTime.current = Date.now();
@@ -136,11 +185,13 @@ export function usePreviewCapture(clinicianTemporary = false) {
         deleteTemporaryFile(result.filePath);
         throw new Error('Cần cài bản Android mới để dùng luồng ghi hình này.');
       }
-      return { ...result, sessionState: result.sessionState };
+      return { ...result, eyeDiagnostics: eyes.diagnostics() };
     } finally {
       recording.current = false;
       operation.current = false;
       if (mounted.current) {
+        if (diagnostics) setLastEyeDiagnostics(eyes.diagnostics());
+        eyes.resumePreview(performance.now());
         setCountdown(0);
         if (activeMode.current !== null) setStage('preview');
         else setStage('closed');
@@ -162,6 +213,22 @@ export function usePreviewCapture(clinicianTemporary = false) {
     await stop();
   }
 
-  return { stage, error, countdown, elapsed, open, close, capture, stop, pause };
+  return {
+    stage,
+    error,
+    countdown,
+    elapsed,
+    open,
+    close,
+    capture,
+    stop,
+    pause,
+    eyeStatus,
+    eyeReady,
+    eyeReadiness,
+    observeEyes,
+    clearEyes,
+    lastEyeDiagnostics,
+  };
 }
 export type PreviewCaptureController = ReturnType<typeof usePreviewCapture>;

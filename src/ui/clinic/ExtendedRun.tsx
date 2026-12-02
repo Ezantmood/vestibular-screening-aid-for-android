@@ -13,7 +13,7 @@ import { collectFixedModes, portraitFaceRotation, type FixedMode } from '../../c
 import { isLivePreviewAvailable } from '../../camera/livePreview';
 import { assertCurrentPupilDetector } from '../../camera/pupilDetector';
 import { recordingStats, reviewClip, type ReviewClip } from '../../camera/temporaryRecording';
-import { t, testInfo } from '../../clinic/copy';
+import { pupilStatusLabel, t, testInfo } from '../../clinic/copy';
 import {
   extendedQuality,
   extendedRows,
@@ -42,13 +42,22 @@ import {
   type CalibrationContext,
   type CalibrationResult,
 } from '../../eyetracking/calibration/types';
+import {
+  CALIBRATION_FRAMING_GATES,
+  CALIBRATION_PREVIEW_ASPECT,
+} from '../../eyetracking/calibration/geometry';
+import type { EyeDiagnostics, EyeMinimum } from '../../eyetracking/livePupils';
 import { analyzeEyeRecording } from '../../tests/eyeAnalysis';
 import { sampleStimulusClock } from '../../tests/stimulus/sessionAnalysis';
 import type { ClockBridge } from '../../tests/stimulus/synchronization';
 import CameraCapturePanel from '../components/CameraCapturePanel';
 import { CameraButton, cameraColors } from '../components/CameraUI';
 import TargetStage from '../components/TargetStage';
-import { CaptureCancelled, usePreviewCapture } from '../hooks/usePreviewCapture';
+import {
+  CaptureCancelled,
+  EyeTrackingNotReady,
+  usePreviewCapture,
+} from '../hooks/usePreviewCapture';
 import { useEyeAnalysisAwake } from '../hooks/useEyeAnalysisAwake';
 import { measureTargetViewport } from '../hooks/measureTargetViewport';
 
@@ -65,6 +74,7 @@ export type ExtendedDraft = {
   signal?: EyeSignalSummary;
   issue?: ResultIssue;
   clip?: ReviewClip;
+  eyeDiagnostics?: EyeDiagnostics;
 };
 
 export default function ExtendedRun({
@@ -86,14 +96,13 @@ export default function ExtendedRun({
   keepReview: boolean;
   diagnostics?: boolean;
 }) {
-  const camera = usePreviewCapture(true);
+  const camera = usePreviewCapture(true, diagnostics);
   const [modes, setModes] = useState<FixedMode[]>([]);
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [quality, setQuality] = useState('');
   const [mark, setMark] = useState(positionAt(testId, 0));
   const [size, setSize] = useState({ width: 0, height: 0 });
   const board = useRef<View>(null);
@@ -107,6 +116,7 @@ export default function ExtendedRun({
     commits: PresentedPosition[];
   } | null>(null);
   const lock = useRef(false);
+  const lockedSize = useRef<{ width: number; height: number } | null>(null);
   useEyeAnalysisAwake(busy);
 
   useEffect(() => {
@@ -163,7 +173,7 @@ export default function ExtendedRun({
     void camera.pause();
   }
 
-  async function capture() {
+  async function capture(eyes?: EyeMinimum) {
     const mode = modes[index];
     if (!mode || lock.current) return;
     lock.current = true;
@@ -174,7 +184,7 @@ export default function ExtendedRun({
     setMark(positionAt(testId, 0));
     setFullscreen(true);
     let filePath: string | null = null;
-    let captureStats: { fps: number | null; durationMs: number | null } = {
+    let captureStats: ReturnType<typeof recordingStats> & { eyeDiagnostics?: EyeDiagnostics } = {
       fps: null,
       durationMs: null,
     };
@@ -184,6 +194,7 @@ export default function ExtendedRun({
         { cancelled: () => interrupted.current },
         bounds,
       );
+      lockedSize.current = { width: display.width, height: display.height };
       const context: CalibrationContext = {
         cameraId: mode.cameraId,
         width: mode.width,
@@ -199,38 +210,43 @@ export default function ExtendedRun({
       };
       const calibration = testCalibration;
       let recordedAt = Date.now();
-      const report = await camera.capture(mode, RECORD_MS / 1000, async (cancelled) => {
-        const current = await measureTargetViewport(board, { cancelled }, bounds);
-        if (
-          !sameCalibrationContext(context, {
-            ...context,
-            viewportWidth: current.width,
-            viewportHeight: current.height,
-            viewportLeft: current.left,
-            viewportTop: current.top,
-          })
-        )
-          throw new CaptureCancelled();
-        const clock = await sampleStimulusClock();
-        if (cancelled() || interrupted.current) throw new CaptureCancelled();
-        recordedAt = Date.now();
-        const startMs = performance.now();
-        timing.current = {
-          clock,
-          startMs,
-          commits: [{ ...positionAt(testId, 0), tMs: startMs + clock.nativeMinusJsUs / 1000 }],
-        };
-        const tick = () => {
-          const elapsed = performance.now() - startMs;
-          const next = positionAt(testId, elapsed);
-          setMark((previous) => (stimulusMoved(previous, next) ? next : previous));
-          if (elapsed < RECORD_MS && !interrupted.current)
-            frame.current = requestAnimationFrame(tick);
-        };
-        tick();
-      });
+      const report = await camera.capture(
+        mode,
+        RECORD_MS / 1000,
+        async (cancelled) => {
+          const current = await measureTargetViewport(board, { cancelled }, bounds);
+          if (
+            !sameCalibrationContext(context, {
+              ...context,
+              viewportWidth: current.width,
+              viewportHeight: current.height,
+              viewportLeft: current.left,
+              viewportTop: current.top,
+            })
+          )
+            throw new CaptureCancelled();
+          const clock = await sampleStimulusClock();
+          if (cancelled() || interrupted.current) throw new CaptureCancelled();
+          recordedAt = Date.now();
+          const startMs = performance.now();
+          timing.current = {
+            clock,
+            startMs,
+            commits: [{ ...positionAt(testId, 0), tMs: startMs + clock.nativeMinusJsUs / 1000 }],
+          };
+          const tick = () => {
+            const elapsed = performance.now() - startMs;
+            const next = positionAt(testId, elapsed);
+            setMark((previous) => (stimulusMoved(previous, next) ? next : previous));
+            if (elapsed < RECORD_MS && !interrupted.current)
+              frame.current = requestAnimationFrame(tick);
+          };
+          tick();
+        },
+        { eyes },
+      );
       filePath = report.filePath;
-      captureStats = recordingStats(report);
+      captureStats = { ...recordingStats(report), eyeDiagnostics: report.eyeDiagnostics };
       const run = timing.current;
       timing.current = null;
       if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -322,7 +338,9 @@ export default function ExtendedRun({
       });
       if (clip) filePath = null;
     } catch (cause) {
-      if (!mounted.current || interrupted.current || cause instanceof CaptureCancelled) return;
+      if (!mounted.current || interrupted.current) return;
+      if (cause instanceof EyeTrackingNotReady) setError(t(lang, 'trackingRecheck'));
+      if (cause instanceof CaptureCancelled) return;
       if (filePath) {
         const npcCm = null;
         onDone({
@@ -347,6 +365,7 @@ export default function ExtendedRun({
     } finally {
       await deleteRecordingFile(filePath);
       timing.current = null;
+      lockedSize.current = null;
       lock.current = false;
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       if (mounted.current) {
@@ -369,21 +388,29 @@ export default function ExtendedRun({
           ? 'Từ từ đưa mục tiêu ra xa.'
           : 'Move the target slowly away.';
   }
-  const status =
-    camera.stage === 'countdown'
-      ? String(camera.countdown)
-      : running
-        ? [quality, Math.floor(camera.elapsed) + ' s'].filter(Boolean).join(', ')
-        : instruction;
+  const status = [
+    camera.stage === 'countdown' ? String(camera.countdown) : null,
+    pupilStatusLabel(lang, camera.eyeStatus),
+    running ? Math.floor(camera.elapsed) + ' s' : null,
+  ]
+    .filter(Boolean)
+    .join(', ');
   return (
     <>
       <TargetStage
         visible={fullscreen}
+        keepCameraVisible
         boardRef={board}
         boundsRef={bounds}
         target={testId === 'npc' || testId === 'okn' ? null : mark}
         size={size}
-        onLayout={setSize}
+        onLayout={(layout) => {
+          const expected = lockedSize.current;
+          if (expected && (layout.width !== expected.width || layout.height !== expected.height)) {
+            stop(false);
+          }
+          setSize(layout);
+        }}
         lang={lang}
         message={status}
         onCancel={() => stop(false)}
@@ -416,6 +443,7 @@ export default function ExtendedRun({
         ) : undefined}
       </TargetStage>
       <ScrollView
+        removeClippedSubviews={false}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         testID="extended-run-screen"
@@ -431,7 +459,7 @@ export default function ExtendedRun({
             modes={modes}
             selectedIndex={index}
             onSelect={setIndex}
-            onCapture={() => void capture()}
+            onCapture={(eyes) => void capture(eyes)}
             busy={busy}
             phase={busy && camera.stage === 'closed' ? 'analyzing' : 'ready'}
             duration={RECORD_MS / 1000}
@@ -440,7 +468,9 @@ export default function ExtendedRun({
             stopTitle={t(lang, 'cancelTest')}
             paused={paused}
             onPause={() => stop(true)}
-            onTracking={setQuality}
+            framingGates={CALIBRATION_FRAMING_GATES}
+            previewAspect={CALIBRATION_PREVIEW_ASPECT}
+            confirmSingleEye={testId !== 'npc'}
             diagnostics={diagnostics}
           />
         )}

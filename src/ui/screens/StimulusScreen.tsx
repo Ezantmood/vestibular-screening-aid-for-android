@@ -1,3 +1,4 @@
+import type { EyeDiagnostics, EyeMinimum } from '../../eyetracking/livePupils';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AppState,
@@ -39,7 +40,7 @@ import {
   type CalibrationResult,
 } from '../../eyetracking/calibration/types';
 import type { EyeSignalSummary, EyeTrace, Lang, MetricRow } from '../../clinic/types';
-import { t, testInfo } from '../../clinic/copy';
+import { pupilStatusLabel, t, testInfo } from '../../clinic/copy';
 import { recordingStats, reviewClip, type ReviewClip } from '../../camera/temporaryRecording';
 import { deleteRecordingFile } from '../../clinic/vault';
 import type { EyeTestResult } from '../../tests/metrics/types';
@@ -53,7 +54,11 @@ import {
 } from '../../eyetracking/calibration/geometry';
 import TargetStage from '../components/TargetStage';
 import { CameraButton, CameraDetails } from '../components/CameraUI';
-import { CaptureCancelled, usePreviewCapture } from '../hooks/usePreviewCapture';
+import {
+  CaptureCancelled,
+  EyeTrackingNotReady,
+  usePreviewCapture,
+} from '../hooks/usePreviewCapture';
 import { measureTargetViewport } from '../hooks/measureTargetViewport';
 import { useEyeAnalysisAwake } from '../hooks/useEyeAnalysisAwake';
 
@@ -78,11 +83,14 @@ export default function StimulusScreen({
       fps: number | null;
       durationMs: number | null;
       clip?: ReviewClip;
+      eyeDiagnostics?: EyeDiagnostics;
       relative?: { rows: MetricRow[]; trace: EyeTrace[]; signal: EyeSignalSummary };
     },
   ) => void;
   onFailure?: (code: ValidationFailureCode) => void;
-  onAnalysisFailure?: (capture: ReturnType<typeof recordingStats>) => void;
+  onAnalysisFailure?: (
+    capture: ReturnType<typeof recordingStats> & { eyeDiagnostics?: EyeDiagnostics },
+  ) => void;
   diagnostics?: boolean;
   clinicMode?: boolean;
   discardRecording?: boolean;
@@ -90,7 +98,7 @@ export default function StimulusScreen({
   keepReview?: boolean;
   lang?: Lang;
 } = {}) {
-  const camera = usePreviewCapture(clinicMode);
+  const camera = usePreviewCapture(clinicMode, diagnostics && clinicMode);
   const [testId, setTestId] = useState<MvpTestId>(fixedTestId ?? 'smooth-pursuit');
   const [modes, setModes] = useState<FixedMode[]>([]);
   const [index, setIndex] = useState(0);
@@ -99,7 +107,6 @@ export default function StimulusScreen({
   useEyeAnalysisAwake(busy);
   const [running, setRunning] = useState(false);
   const [paused, setPaused] = useState(false);
-  const [trackingStatus, setTrackingStatus] = useState('');
   const [target, setTarget] = useState<(TargetPosition & { requestedElapsedUs: number }) | null>(
     null,
   );
@@ -189,7 +196,7 @@ export default function StimulusScreen({
       }
     }
   }
-  async function capture(diagnostic = false) {
+  async function capture(diagnostic = false, eyes?: EyeMinimum) {
     if (lock.current || !modes[index]) return;
     lock.current = true;
     cancelled.current = false;
@@ -202,7 +209,8 @@ export default function StimulusScreen({
     setPaused(false);
     setMessage(clinicMode ? '' : 'Kiểm tra hiệu chỉnh và chuẩn bị ghi hình.');
     let recordedPath: string | null = null;
-    let evidence: ReturnType<typeof recordingStats> | undefined;
+    let evidence:
+      (ReturnType<typeof recordingStats> & { eyeDiagnostics?: EyeDiagnostics }) | undefined;
     try {
       const mode = modes[index];
       const display = await measureTargetViewport(
@@ -238,35 +246,40 @@ export default function StimulusScreen({
         );
       let bridge: ClockBridge | null = null;
       let recordedAtMs = Date.now();
-      const captureReport = await camera.capture(mode, 10, async (isCancelled) => {
-        const currentDisplay = await measureTargetViewport(
-          board,
-          {
-            cancelled: () => isCancelled() || cancelled.current || !mounted.current,
-          },
-          bounds,
-        );
-        if (isCancelled() || cancelled.current) throw new CaptureCancelled('Đã hủy test.');
-        const currentContext: CalibrationContext = {
-          ...context,
-          viewportWidth: currentDisplay.width,
-          viewportHeight: currentDisplay.height,
-          viewportLeft: currentDisplay.left,
-          viewportTop: currentDisplay.top,
-        };
-        if (!sameCalibrationContext(context, currentContext))
-          throw new Error('Vùng target đã thay đổi khi đếm ngược. Căn lại màn hình và thử lại.');
-        bridge = await sampleStimulusClock();
-        if (isCancelled() || cancelled.current) throw new CaptureCancelled('Đã hủy test.');
-        recordedAtMs = Date.now();
-        if (
-          !diagnostic &&
-          !clinicMode &&
-          (!calibration || !calibrationUsable(calibration, context, recordedAtMs))
-        )
-          throw new Error('Calibration đã hết hạn. Hãy hiệu chỉnh lại.');
-        start(currentDisplay);
-      });
+      const captureReport = await camera.capture(
+        mode,
+        10,
+        async (isCancelled) => {
+          const currentDisplay = await measureTargetViewport(
+            board,
+            {
+              cancelled: () => isCancelled() || cancelled.current || !mounted.current,
+            },
+            bounds,
+          );
+          if (isCancelled() || cancelled.current) throw new CaptureCancelled('Đã hủy test.');
+          const currentContext: CalibrationContext = {
+            ...context,
+            viewportWidth: currentDisplay.width,
+            viewportHeight: currentDisplay.height,
+            viewportLeft: currentDisplay.left,
+            viewportTop: currentDisplay.top,
+          };
+          if (!sameCalibrationContext(context, currentContext))
+            throw new Error('Vùng target đã thay đổi khi đếm ngược. Căn lại màn hình và thử lại.');
+          bridge = await sampleStimulusClock();
+          if (isCancelled() || cancelled.current) throw new CaptureCancelled('Đã hủy test.');
+          recordedAtMs = Date.now();
+          if (
+            !diagnostic &&
+            !clinicMode &&
+            (!calibration || !calibrationUsable(calibration, context, recordedAtMs))
+          )
+            throw new Error('Calibration đã hết hạn. Hãy hiệu chỉnh lại.');
+          start(currentDisplay);
+        },
+        { eyes },
+      );
       const session = run.current;
       recordedPath = captureReport.filePath ?? null;
       stop(captureReport.manualStop);
@@ -289,7 +302,7 @@ export default function StimulusScreen({
         if (discardRecording) await deleteRecordingFile(captureReport.filePath);
         return;
       }
-      evidence = recordingStats(captureReport);
+      evidence = { ...recordingStats(captureReport), eyeDiagnostics: captureReport.eyeDiagnostics };
       setMessage(clinicMode ? '' : 'Đang xử lý tín hiệu và tính chỉ số.');
       const analysis = await completeEyeTestRecording({
         session,
@@ -336,7 +349,9 @@ export default function StimulusScreen({
         setMessage(
           e instanceof CaptureCancelled ? 'Đã hủy test.' : 'Test chưa hoàn thành / không hợp lệ.',
         );
-        if (!(e instanceof CaptureCancelled)) setError(clinicMode ? t(lang, 'failed') : String(e));
+        if (e instanceof EyeTrackingNotReady) setError(t(lang, 'trackingRecheck'));
+        else if (!(e instanceof CaptureCancelled))
+          setError(clinicMode ? t(lang, 'failed') : String(e));
       }
     } finally {
       layoutLocked.current = false;
@@ -378,15 +393,22 @@ export default function StimulusScreen({
     <>
       <TargetStage
         visible={scrollLocked || running}
+        keepCameraVisible={clinicMode}
         boardRef={board}
         boundsRef={bounds}
         target={target}
         size={size}
         message={
-          camera.stage === 'countdown'
-            ? String(camera.countdown)
-            : clinicMode
-              ? [trackingStatus, Math.floor(camera.elapsed) + ' s'].filter(Boolean).join(', ')
+          clinicMode
+            ? [
+                camera.stage === 'countdown' ? String(camera.countdown) : null,
+                pupilStatusLabel(lang, camera.eyeStatus),
+                camera.stage === 'recording' ? Math.floor(camera.elapsed) + ' s' : null,
+              ]
+                .filter(Boolean)
+                .join(', ')
+            : camera.stage === 'countdown'
+              ? String(camera.countdown)
               : 'Giữ đầu yên, nhìn theo chấm vàng.'
         }
         onCancel={() => cancel()}
@@ -403,6 +425,7 @@ export default function StimulusScreen({
       />
       <ScrollView
         ref={scroll}
+        removeClippedSubviews={false}
         style={styles.screen}
         scrollEnabled={!running && !scrollLocked}
         contentContainerStyle={styles.content}
@@ -464,7 +487,7 @@ export default function StimulusScreen({
             modes={modes}
             selectedIndex={index}
             onSelect={setIndex}
-            onCapture={() => void capture()}
+            onCapture={(eyes) => void capture(false, eyes)}
             busy={busy || running}
             phase={busy ? 'analyzing' : 'ready'}
             framingGates={CALIBRATION_FRAMING_GATES}
@@ -479,7 +502,7 @@ export default function StimulusScreen({
             startTitle={clinicMode ? t(lang, 'startRecording') : undefined}
             stopTitle={clinicMode ? t(lang, 'cancelTest') : undefined}
             paused={paused}
-            onTracking={clinicMode ? setTrackingStatus : undefined}
+            confirmSingleEye={clinicMode}
             diagnostics={diagnostics}
             onPause={clinicMode ? () => cancel(true) : undefined}
           />

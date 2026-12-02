@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Alert, StyleSheet, Text, View } from 'react-native';
 import type { FixedMode } from '../../camera/fixedModes';
-import { t } from '../../clinic/copy';
+import { pupilStatusLabel, t } from '../../clinic/copy';
 import type { Lang } from '../../clinic/types';
 import type { NativeFramingSample } from '../../camera/livePreview';
 import {
@@ -10,8 +10,10 @@ import {
   initialFramingReadiness,
 } from '../../eyetracking/framing';
 import type { FramingGateSet, FramingState } from '../../eyetracking/framing';
+import { LIVE_PUPIL_EXPIRY_MS, pupilPoint, type EyeMinimum } from '../../eyetracking/livePupils';
 import type { PreviewCaptureController } from '../hooks/usePreviewCapture';
 import LiveCameraPreviewView from './LiveCameraPreviewView';
+import EyeSignalDetails from './EyeSignalDetails';
 import CameraModePicker from './CameraModePicker';
 import { CameraButton, CameraDetails, CameraProgress, cameraColors } from './CameraUI';
 
@@ -42,7 +44,7 @@ export default function CameraCapturePanel({
   framingHints,
   previewAspect,
   lang,
-  onTracking,
+  confirmSingleEye = false,
   onPause,
   paused = false,
   diagnostics = false,
@@ -51,7 +53,7 @@ export default function CameraCapturePanel({
   modes: FixedMode[];
   selectedIndex: number;
   onSelect: (index: number) => void;
-  onCapture: () => void;
+  onCapture: (eyes?: EyeMinimum) => void;
   busy: boolean;
   phase: string;
   instruction?: string;
@@ -64,7 +66,7 @@ export default function CameraCapturePanel({
   /** Width/height of the preview. Calibration uses the recorded frame so the lamp is not a cover crop. */
   previewAspect?: number;
   lang?: Lang;
-  onTracking?: (label: string, sample: NativeFramingSample | null) => void;
+  confirmSingleEye?: boolean;
   onPause?: () => void;
   paused?: boolean;
   diagnostics?: boolean;
@@ -72,24 +74,24 @@ export default function CameraCapturePanel({
   const mode = modes[selectedIndex];
   const readiness = useRef(new FramingReadiness(3));
   const [framing, setFraming] = useState(initialFramingReadiness);
-  const lastSample = useRef<NativeFramingSample | null>(null);
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [tracking, setTracking] = useState({ label: '', color: '#E6F4FE' });
   const [sample, setSample] = useState<NativeFramingSample | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const visible = !['closed', 'closing'].includes(camera.stage);
   const recording = ['countdown', 'recording', 'finishing'].includes(camera.stage);
   const processing = busy && camera.stage === 'closed';
   const front = mode?.lensFacing === 'FRONT';
-  const ready = !requireFace || !front || framing.ready;
+  const faceReady = !requireFace || !front || framing.ready;
+  const needsPupils = front && confirmSingleEye;
+  const ready = faceReady && (!needsPupils || camera.eyeReady !== null);
+  const tracking = lang && front ? pupilStatusLabel(lang, camera.eyeStatus) : null;
+  const clearEyes = camera.clearEyes;
   const resetPreview = useCallback(() => {
     clearTimeout(expiry.current);
     setFraming(readiness.current.reset());
-    lastSample.current = null;
     setSample(null);
-    setTracking({ label: '', color: '#E6F4FE' });
-    onTracking?.('', null);
-  }, [onTracking]);
+    clearEyes();
+  }, [clearEyes]);
 
   useEffect(() => {
     if (!visible) resetPreview();
@@ -97,40 +99,27 @@ export default function CameraCapturePanel({
   }, [visible, resetPreview]);
 
   function receiveSample(next: NativeFramingSample) {
-    if (!visible) return;
-    if (lang && (next.sampleAgeMs ?? 0) > 950) {
-      resetPreview();
+    if (!visible || (lang && !camera.observeEyes(next))) return;
+    clearTimeout(expiry.current);
+    const expiresIn = lang ? LIVE_PUPIL_EXPIRY_MS - (next.sampleAgeMs ?? 0) : 2000;
+    expiry.current = setTimeout(resetPreview, expiresIn);
+    setSample(next);
+    setFraming(readiness.current.push(next, framingGates, !needsPupils));
+  }
+
+  function beginCapture() {
+    if (!needsPupils || !lang) {
+      onCapture();
       return;
     }
-    clearTimeout(expiry.current);
-    // Three normal samples are less than a second in the clinician sampler.
-    // Lose readiness and pupil dots if the camera stops delivering fresh frames.
-    expiry.current = setTimeout(resetPreview, lang ? 1300 : 2000);
-    const previous = lastSample.current;
-    lastSample.current = next;
-    setSample(next);
-    setFraming(readiness.current.push(next, framingGates));
-    if (!lang) return;
-    const moved =
-      previous?.faceFound &&
-      next.faceFound &&
-      Math.hypot(
-        (next.faceLeft ?? 0) - (previous.faceLeft ?? 0),
-        (next.faceTop ?? 0) - (previous.faceTop ?? 0),
-      ) > 0.065;
-    const eyes =
-      Number(next.leftPupilX != null && next.leftPupilY != null) +
-      Number(next.rightPupilX != null && next.rightPupilY != null);
-    const warning = next.dark ? 'weakLight' : moved ? 'headMoved' : null;
-    const label = t(
-      lang,
-      warning ?? (eyes === 2 ? 'trackingGood' : eyes === 1 ? 'trackingPartial' : 'trackingLost'),
-    );
-    setTracking({
-      label,
-      color: warning || eyes === 1 ? '#FDE68A' : eyes === 2 ? '#A7F3D0' : '#FECACA',
-    });
-    onTracking?.(label, next);
+    const eyes = camera.eyeReadiness();
+    if (eyes === 'both') onCapture('both');
+    else if (eyes === 'one') {
+      Alert.alert(t(lang, 'trackingPartial'), t(lang, 'trackingOneEyePrompt'), [
+        { text: t(lang, 'trackingReframe'), style: 'cancel' },
+        { text: t(lang, 'trackingContinue'), onPress: () => onCapture('one') },
+      ]);
+    }
   }
 
   const hint = front
@@ -151,21 +140,18 @@ export default function CameraCapturePanel({
     READY: vi ? 'Giữ nguyên vị trí.' : 'Hold this position.',
   };
   const liveHint =
-    !sample || sample.sampleStatus === 'no-image' || sample.sampleStatus === 'detector-error'
-      ? vi
-        ? 'Đang cập nhật hình camera.'
-        : 'Waiting for a fresh camera image.'
+    lang &&
+    (!sample
+      ? t(lang, 'trackingWaiting')
       : sample.dark
-        ? t(lang ?? 'vi', 'weakLight')
-        : !ready
+        ? t(lang, 'weakLight')
+        : !faceReady
           ? framing.settling
             ? clinicHints.READY
             : clinicHints[framing.observed]
-          : tracking.label === t(lang ?? 'vi', 'trackingGood')
+          : camera.eyeStatus === 'two'
             ? clinicHints.READY
-            : vi
-              ? 'Nhìn thẳng. Chỉnh ánh sáng nếu mắt bị lóa.'
-              : 'Look straight ahead. Adjust the light if there is glare.';
+            : t(lang, 'trackingAlignAgain'));
 
   return (
     <View testID="camera-capture-panel">
@@ -236,7 +222,10 @@ export default function CameraCapturePanel({
                       top: sample.faceTop * size.height,
                       width: Math.max(0, sample.faceRight - sample.faceLeft) * size.width,
                       height: Math.max(0, sample.faceBottom - sample.faceTop) * size.height,
-                      borderColor: framing.ready ? '#82E5BE' : '#FFD78A',
+                      borderColor:
+                        framing.ready && (!lang || camera.eyeReady === 'both')
+                          ? '#82E5BE'
+                          : '#FFD78A',
                     },
                   ]}
                 />
@@ -246,15 +235,19 @@ export default function CameraCapturePanel({
               [
                 [sample.leftPupilX, sample.leftPupilY],
                 [sample.rightPupilX, sample.rightPupilY],
-              ].map(([x, y], eye) =>
-                x != null && y != null ? (
+              ].map(([x, y], eye) => {
+                const point = pupilPoint(x, y);
+                return point ? (
                   <View
                     key={eye}
                     pointerEvents="none"
-                    style={[styles.pupil, { left: size.width * x - 4, top: size.height * y - 4 }]}
+                    style={[
+                      styles.pupil,
+                      { left: size.width * point[0] - 4, top: size.height * point[1] - 4 },
+                    ]}
                   />
-                ) : null,
-              )}
+                ) : null;
+              })}
             <View style={styles.badge}>
               <Text style={styles.badgeText}>
                 {camera.stage === 'recording'
@@ -270,18 +263,29 @@ export default function CameraCapturePanel({
                       ? 'ĐANG LƯU VIDEO'
                       : camera.stage === 'countdown'
                         ? 'CHUẨN BỊ'
-                        : ready
-                          ? 'SẴN SÀNG'
-                          : framing.settling
-                            ? 'GIỮ NGUYÊN VỊ TRÍ'
-                            : 'CĂN KHUÔN MẶT'}
+                        : lang && front
+                          ? faceReady
+                            ? vi
+                              ? 'Mặt đúng vị trí'
+                              : 'Face aligned'
+                            : vi
+                              ? 'Căn khuôn mặt'
+                              : 'Align your face'
+                          : ready
+                            ? 'SẴN SÀNG'
+                            : framing.settling
+                              ? 'GIỮ NGUYÊN VỊ TRÍ'
+                              : 'CĂN KHUÔN MẶT'}
               </Text>
-              {lang && tracking.label !== '' && (
+              {tracking && (
                 <Text
                   accessibilityLiveRegion="polite"
-                  style={[styles.badgeText, { color: tracking.color }]}
+                  style={[
+                    styles.badgeText,
+                    { color: camera.eyeReady === 'both' ? '#A7F3D0' : '#FDE68A' },
+                  ]}
                 >
-                  {tracking.label}
+                  {tracking}
                 </Text>
               )}
             </View>
@@ -312,6 +316,9 @@ export default function CameraCapturePanel({
             {vi ? 'Mắt phải' : 'Right eye'}: {sample.rightPupilStatus ?? '-'}
           </Text>
         </CameraDetails>
+      )}
+      {diagnostics && lang && camera.stage === 'preview' && camera.lastEyeDiagnostics && (
+        <EyeSignalDetails audit={camera.lastEyeDiagnostics} lang={lang} />
       )}
       {camera.error && (
         <View>
@@ -390,7 +397,7 @@ export default function CameraCapturePanel({
               (paused && lang ? t(lang, 'resumeTest') : startTitle) ??
               'Bắt đầu quay ' + duration + ' giây'
             }
-            onPress={onCapture}
+            onPress={beginCapture}
             disabled={busy || !ready}
             testID="capture-start"
           />

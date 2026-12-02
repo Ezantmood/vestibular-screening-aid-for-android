@@ -12,8 +12,12 @@ Android sharing.
   checks. Only a valid mapping for the same camera and viewport can be used.
   Missing values are shown as unavailable. The technical replay tools remain
   separate from routine recordings.
-- Clinical framing uses eyelid contours and only shows current pupil markers.
-  When calibrated metrics are unavailable, recorded eye signals can produce
+- All six tests use the same 9:16 framing as calibration. Face alignment and
+  pupil tracking have separate indicators. One-eye recording requires explicit
+  confirmation in the six-test set. Before recording, the app checks that the
+  accepted eye signal is still current. Admins can review counts and gaps for
+  framing, countdown and recording within the current attempt.
+- When calibrated metrics are unavailable, recorded eye signals can produce
   labeled relative metrics and timing estimates. The six-test summary opens
   after the last test and supports retaking a test and exporting the set.
 - Clinical recordings use the front camera and report measured encoded FPS. The
@@ -41,8 +45,8 @@ full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
 The owner tests on Redmi Note 13 Pro 5G with the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.3.1-beta.1).
-Priorities are time to acquire both pupils, recovery after a blink or movement,
-results and retakes across all six tests, and the six-section PDF. Physical
-acquisition time and measurement accuracy are pending. No phone connection or
-remote device control is used for delivery.
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.3.2-beta.1).
+Check each test independently before running the full set. Compare each test
+with its own v0.3.1 run, including image continuity at countdown, reacquisition,
+recorded signal and result. Confirm one-eye consent, pause, retakes and NPC.
+Physical tracking and measurement accuracy are pending.

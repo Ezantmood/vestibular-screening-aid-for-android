@@ -1,3 +1,4 @@
+import type { LivePupilStatus } from '../eyetracking/livePupils';
 import type { ClinicTestId, Flag, Lang } from './types';
 
 const vi = {
@@ -23,9 +24,16 @@ const vi = {
   wipeConfirm: 'Xóa hồ sơ, kết quả và cài đặt của tài khoản này trên máy khi đăng xuất?',
   weakLight: 'Ánh sáng yếu. Tăng ánh sáng chiếu đều vào mặt.',
   headMoved: 'Giữ đầu yên.',
-  trackingGood: 'Theo dõi được hai mắt',
-  trackingPartial: 'Cần căn lại mắt',
+  trackingGood: 'Bắt được hai mắt',
+  trackingPartial: 'Chỉ bắt được một mắt',
   trackingLost: 'Chưa thấy đồng tử',
+  trackingWaiting: 'Đang chờ ảnh mới',
+  trackingAlignAgain: 'Đưa mắt về giữa khung rồi thử lại.',
+  trackingRecheck: 'Tín hiệu mắt thay đổi. Căn mắt và thử lại.',
+  trackingOneEyePrompt:
+    'Bài này có thể dùng tín hiệu từ một mắt. Có thể căn lại để bắt đủ hai mắt.',
+  trackingReframe: 'Căn lại',
+  trackingContinue: 'Quay tiếp',
   testInProgress: 'Đang ghi',
   openCamera: 'Mở camera',
   closeCamera: 'Đóng camera',
@@ -230,8 +238,14 @@ const en: { [K in keyof typeof vi]: string } = {
   weakLight: 'Low light. Light the face evenly.',
   headMoved: 'Keep your head still.',
   trackingGood: 'Both pupils tracked',
-  trackingPartial: 'Adjust eye position',
+  trackingPartial: 'One pupil tracked',
   trackingLost: 'Pupils not detected',
+  trackingWaiting: 'Waiting for a fresh image',
+  trackingAlignAgain: 'Center your eyes in the frame and try again.',
+  trackingRecheck: 'Eye tracking changed. Align your eyes and try again.',
+  trackingOneEyePrompt: 'This test can use one eye. You can realign to track both eyes.',
+  trackingReframe: 'Realign',
+  trackingContinue: 'Record anyway',
   testInProgress: 'Recording',
   openCamera: 'Open camera',
   closeCamera: 'Close camera',
@@ -422,6 +436,16 @@ export type CopyKey = keyof typeof vi;
 
 export function t(lang: Lang, key: CopyKey): string {
   return (lang === 'en' ? en : vi)[key];
+}
+
+export function pupilStatusLabel(lang: Lang, status: LivePupilStatus): string {
+  const key = {
+    two: 'trackingGood',
+    one: 'trackingPartial',
+    none: 'trackingLost',
+    waiting: 'trackingWaiting',
+  } as const;
+  return t(lang, key[status]);
 }
 
 export function fill(template: string, value: string): string {

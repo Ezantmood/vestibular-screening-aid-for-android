@@ -1,3 +1,4 @@
+import type { EyeDiagnostics } from '../../eyetracking/livePupils';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -79,6 +80,7 @@ import type { CalibrationResult } from '../../eyetracking/calibration/types';
 import type { EyeTestResult } from '../../tests/metrics/types';
 import type { MvpTestId } from '../../tests/types';
 import { CameraButton, cameraColors } from '../components/CameraUI';
+import EyeSignalDetails from '../components/EyeSignalDetails';
 import CalibrationScreen from '../screens/CalibrationScreen';
 import StimulusScreen from '../screens/StimulusScreen';
 import { Chip, Field, flagColor, HoldSketch, TargetSketch, TraceChart, TrendChart } from './bits';
@@ -127,6 +129,7 @@ type Pending = {
   npcCm: number | null;
   npcMarked: boolean;
   clip?: ReviewClip;
+  eyeDiagnostics?: EyeDiagnostics;
   notice?: string;
   savedId: string | null;
   capturedAt?: string;
@@ -573,6 +576,7 @@ export default function ClinicApp() {
       fps: number | null;
       durationMs: number | null;
       clip?: ReviewClip;
+      eyeDiagnostics?: EyeDiagnostics;
       relative?: { rows: MetricRow[]; trace: EyeTrace[]; signal: EyeSignalSummary };
     },
   ) {
@@ -593,10 +597,15 @@ export default function ClinicApp() {
       npcMarked: false,
       savedId: null,
       clip: capture.clip,
+      eyeDiagnostics: capture.eyeDiagnostics,
     });
   }
 
-  function onAnalysisFailure(capture: { fps: number | null; durationMs: number | null }) {
+  function onAnalysisFailure(capture: {
+    fps: number | null;
+    durationMs: number | null;
+    eyeDiagnostics?: EyeDiagnostics;
+  }) {
     const testId = draft?.tests[draft.index];
     if (!testId) return;
     acceptResult({
@@ -1376,6 +1385,9 @@ export default function ClinicApp() {
         {session && <ResultDetails session={session} lang={lang} patientName={patient?.name} />}
         {pending.notice && <Text style={styles.warn}>{pending.notice}</Text>}
         {recordingReview()}
+        {role === 'admin' && pending.eyeDiagnostics && (
+          <EyeSignalDetails audit={pending.eyeDiagnostics} lang={lang} />
+        )}
         {!settings.demoMode && (
           <>
             {pending.testId === 'npc' && !pending.savedId && (
@@ -1494,6 +1506,9 @@ export default function ClinicApp() {
       <View style={styles.stack}>
         {session && <ResultDetails session={session} lang={lang} patientName={patient?.name} />}
         {pending?.testId === screen.testId && recordingReview()}
+        {role === 'admin' && pending?.testId === screen.testId && pending.eyeDiagnostics && (
+          <EyeSignalDetails audit={pending.eyeDiagnostics} lang={lang} />
+        )}
         {session &&
           !settings.demoMode &&
           session.issue !== 'skipped' &&

@@ -102,6 +102,9 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
   private var contourDetector: FaceDetector? = null
   @Volatile private var clinicianFraming = false
   private val framingGeneration = AtomicInteger()
+  // Accessed only from the UI thread; the detector receives the captured ID.
+  private var lastImageTimestampNs = 0L
+  private var frameSequence = 0
   private val pupilDetector = PupilImageDetector()
   private val destroyed = AtomicBoolean(false)
 
@@ -127,6 +130,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     }
     textureView.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
       override fun onSurfaceTextureAvailable(st: SurfaceTexture, width: Int, height: Int) {
+        invalidateFramingSurface()
         st.setDefaultBufferSize(bufferWidth, bufferHeight)
         val surface = Surface(st)
         PreviewSurfaceRegistry.register(surface)
@@ -138,12 +142,14 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
       override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, width: Int, height: Int) {
         // TextureView resets the default buffer to its view size on resize.
         // The constrained session still needs the configured high-speed size.
+        framingGeneration.incrementAndGet()
         st.setDefaultBufferSize(bufferWidth, bufferHeight)
         applyTransform()
         emitStatus("surfaceChanged", width, height)
       }
 
       override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean {
+        invalidateFramingSurface()
         PreviewSurfaceRegistry.unregister()
         emitStatus("surfaceDestroyed", 0, 0)
         // Tell the module to release the camera promptly: RN unmount does not
@@ -156,6 +162,11 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
 
       override fun onSurfaceTextureUpdated(st: SurfaceTexture) = Unit
     }
+  }
+
+  private fun invalidateFramingSurface() {
+    lastImageTimestampNs = 0L
+    framingGeneration.incrementAndGet()
   }
 
   /** Apply actual camera metadata before opening its preview session (UI thread). */
@@ -294,14 +305,26 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
       emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "no-image")
       return
     }
+    // TextureView can return its last bitmap even when its surface still exists.
+    // Read the timestamp after getBitmap, which updates the texture layer.
+    val sequence = if (clinician) {
+      val timestamp = textureView.surfaceTexture?.timestamp ?: 0L
+      if (timestamp <= lastImageTimestampNs) {
+        finishFramingSample(snapshot)
+        emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "repeated-frame")
+        return
+      }
+      lastImageTimestampNs = timestamp
+      ++frameSequence
+    } else null
     try {
       detectorExecutor.execute {
         // ML Kit reads asynchronously; its terminal callback owns the bitmap.
         try {
-          detectFaces(snapshot, clinician, generation, started)
+          detectFaces(snapshot, clinician, generation, started, sequence)
         } catch (_: Exception) {
           try {
-            emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "detector-error")
+            emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "detector-error", sequence)
           } finally {
             finishFramingSample(snapshot)
           }
@@ -316,7 +339,9 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
    * Runs one ML Kit pass on a DISPLAY snapshot. Each terminal path releases
    * the bitmap exactly once; its normalized box aligns directly with RN.
    */
-  private fun detectFaces(bitmap: Bitmap, clinician: Boolean, generation: Int, started: Long) {
+  private fun detectFaces(
+    bitmap: Bitmap, clinician: Boolean, generation: Int, started: Long, sequence: Int?,
+  ) {
     val detector = (if (clinician) contourDetector else faceDetector) ?: run {
       finishFramingSample(bitmap)
       return
@@ -327,7 +352,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
         try {
           val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
           if (face == null) {
-            emitFramingSample(null, bitmap.width, bitmap.height, darkFrame(bitmap), generation, started, "no-face")
+            emitFramingSample(null, bitmap.width, bitmap.height, darkFrame(bitmap), generation, started, "no-face", sequence)
           } else {
             val left = face.getContour(FaceContour.LEFT_EYE)
             val right = face.getContour(FaceContour.RIGHT_EYE)
@@ -345,7 +370,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
               ),
               bitmap.width,
               bitmap.height,
-              darkFrame(bitmap, face.boundingBox), generation, started, "face",
+              darkFrame(bitmap, face.boundingBox), generation, started, "face", sequence,
             )
           }
         } finally {
@@ -354,7 +379,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
       }
       .addOnFailureListener(detectorExecutor) {
         try {
-          emitFramingSample(null, bitmap.width, bitmap.height, false, generation, started, "detector-error")
+          emitFramingSample(null, bitmap.width, bitmap.height, false, generation, started, "detector-error", sequence)
         } finally {
           finishFramingSample(bitmap)
         }
@@ -459,7 +484,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
   /** Convert the ML Kit box to DISPLAY view fractions [0,1]. */
   private fun emitFramingSample(
     face: FramingFace?, bitmapW: Int, bitmapH: Int, dark: Boolean,
-    generation: Int, started: Long, status: String,
+    generation: Int, started: Long, status: String, sequence: Int? = null,
   ) {
     if (destroyed.get() || !framingActive.get() || framingGeneration.get() != generation) {
       return
@@ -467,7 +492,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     val vw = textureView.width.takeIf { it > 0 } ?: width
     val vh = textureView.height.takeIf { it > 0 } ?: height
     if (face == null || vw <= 0 || vh <= 0) {
-      emitNoFace(bitmapW, bitmapH, dark, status, SystemClock.elapsedRealtime() - started)
+      emitNoFace(bitmapW, bitmapH, dark, status, SystemClock.elapsedRealtime() - started, sequence)
       return
     }
     val l = face.box.left.toFloat() / bitmapW.toFloat()
@@ -485,6 +510,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
         "leftPupilStatus" to face.leftPupil.status,
         "rightPupilStatus" to face.rightPupil.status,
         "sampleStatus" to status,
+        "frameSequence" to sequence,
         "sampleAgeMs" to (SystemClock.elapsedRealtime() - started),
         "faceLeft" to l.toDouble(),
         "faceTop" to t.toDouble(),
@@ -500,12 +526,15 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     )
   }
 
-  private fun emitNoFace(bitmapW: Int, bitmapH: Int, dark: Boolean, status: String, ageMs: Long) {
+  private fun emitNoFace(
+    bitmapW: Int, bitmapH: Int, dark: Boolean, status: String, ageMs: Long, sequence: Int?,
+  ) {
     try {
       onFramingSample(
         mapOf(
           "faceFound" to false,
           "sampleStatus" to status,
+          "frameSequence" to sequence,
           "sampleAgeMs" to ageMs,
           "dark" to dark,
           "faceLeft" to null,

@@ -8,6 +8,7 @@ import { Modal, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'r
  * mounted underneath; headers, banners and scroll offsets cannot cover targets. */
 export default function TargetStage({
   visible,
+  keepCameraVisible = false,
   boardRef,
   boundsRef,
   target,
@@ -21,6 +22,7 @@ export default function TargetStage({
   extraControls,
 }: {
   visible: boolean;
+  keepCameraVisible?: boolean;
   boardRef: RefObject<View | null>;
   boundsRef: RefObject<View | null>;
   target: { x: number; y: number } | null;
@@ -34,11 +36,15 @@ export default function TargetStage({
   extraControls?: ReactNode;
 }) {
   const { fontScale } = useWindowDimensions();
+  const stacked = keepCameraVisible && fontScale > 1.25;
   return (
     <Modal
       visible={visible}
       animationType="none"
-      presentationStyle="fullScreen"
+      // Leave the activity window available to the live TextureView. The stage
+      // itself stays opaque so the participant only sees the stimulus.
+      transparent={keepCameraVisible}
+      presentationStyle={keepCameraVisible ? 'overFullScreen' : 'fullScreen'}
       onRequestClose={onCancel}
       supportedOrientations={['portrait']}
     >
@@ -68,28 +74,35 @@ export default function TargetStage({
                 ))}
             </View>
             {extraControls}
-            <View style={styles.controls}>
+            <View style={stacked ? styles.stacked : styles.controls}>
               <Text
-                style={[styles.text, { flex: 1, height: Math.max(48, 44 * fontScale) }]}
+                style={[
+                  styles.text,
+                  stacked
+                    ? styles.stackedStatus
+                    : { flex: 1, height: Math.max(48, 44 * fontScale) },
+                ]}
                 numberOfLines={2}
                 accessibilityLiveRegion="polite"
               >
                 {message || 'Giữ đầu yên, chỉ nhìn theo chấm vàng.'}
               </Text>
-              {onPause && lang && (
-                <Pressable accessibilityRole="button" onPress={onPause} style={styles.cancel}>
-                  <Text style={styles.text}>{t(lang, 'pauseTest')}</Text>
+              <View style={styles.actions}>
+                {onPause && lang && (
+                  <Pressable accessibilityRole="button" onPress={onPause} style={styles.cancel}>
+                    <Text style={styles.text}>{t(lang, 'pauseTest')}</Text>
+                  </Pressable>
+                )}
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={lang ? t(lang, 'cancelTest') : 'Hủy bài đo'}
+                  onPress={onCancel}
+                  style={styles.cancel}
+                  testID="target-stage-cancel"
+                >
+                  <Text style={styles.text}>{lang ? t(lang, 'cancelTest') : 'Hủy'}</Text>
                 </Pressable>
-              )}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={lang ? t(lang, 'cancelTest') : 'Hủy bài đo'}
-                onPress={onCancel}
-                style={styles.cancel}
-                testID="target-stage-cancel"
-              >
-                <Text style={styles.text}>{lang ? t(lang, 'cancelTest') : 'Hủy'}</Text>
-              </Pressable>
+              </View>
             </View>
           </View>
         </SafeAreaView>
@@ -110,6 +123,9 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFE066',
   },
   controls: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 48 },
+  stacked: { gap: 8 },
+  stackedStatus: { minHeight: 48 },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 12 },
   text: { flexShrink: 1, color: '#FFF', fontSize: 16, lineHeight: 22 },
   cancel: { padding: 12, borderWidth: 1, borderColor: '#FFF', borderRadius: 8 },
 });

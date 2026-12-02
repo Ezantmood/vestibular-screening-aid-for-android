@@ -65,6 +65,7 @@ export type FramingGateSet = {
 export function classifyFramingState(
   obs: FramingObservation,
   gates: FramingGateSet = FRAMING_GATES,
+  checkEyeVisibility = true,
 ): FramingState {
   if (
     !obs.faceFound ||
@@ -98,8 +99,7 @@ export function classifyFramingState(
   if (h < gates.TOO_FAR_HEIGHT_FRAC && !wideEnough) {
     return 'TOO_FAR';
   }
-  const eyesVisible = eyesVisibleForFraming(obs, gates.EYE_OPEN_PROB);
-  if (!eyesVisible) {
+  if (checkEyeVisibility && !eyesVisibleForFraming(obs, gates.EYE_OPEN_PROB)) {
     return 'EYES_NOT_VISIBLE';
   }
   const cx = (l + r) / 2;
@@ -236,8 +236,9 @@ export class FramingReadiness {
   push(
     sample: FramingObservation,
     gates: FramingGateSet = FRAMING_GATES,
+    checkEyeVisibility = true,
   ): FramingReadinessSnapshot {
-    const observed = classifyFramingState(sample, gates);
+    const observed = classifyFramingState(sample, gates, checkEyeVisibility);
     const stable = this.stabilizer.push(observed);
     return {
       observed,
