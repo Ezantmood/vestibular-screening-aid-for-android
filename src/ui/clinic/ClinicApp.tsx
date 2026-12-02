@@ -1,10 +1,10 @@
+import FeedbackDialog from './FeedbackDialog';
 import type { EyeDiagnostics } from '../../eyetracking/livePupils';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppState,
-  Linking,
   Image,
   Platform,
   Pressable,
@@ -185,6 +185,7 @@ function sketchKind(
 
 export default function ClinicApp() {
   const auth = useAuth();
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
   const uid = auth.uid;
   const email = auth.email ?? '';
   const startedAt = auth.startedAtMs;
@@ -1813,13 +1814,12 @@ export default function ClinicApp() {
         <CameraButton
           title={t(lang, 'feedback')}
           tone="secondary"
-          onPress={() =>
-            void Linking.openURL(
-              'https://github.com/Ezantmood/vestibular-screening-aid-for-android/issues/new',
-            ).catch(() => setBanner(t(lang, 'failed')))
-          }
+          onPress={() => setFeedbackOpen(true)}
+          testID="open-feedback"
         />
-        <Text style={styles.body}>{t(lang, 'feedbackHint')}</Text>
+        {feedbackOpen && uid && (
+          <FeedbackDialog key={uid} uid={uid} lang={lang} onClose={() => setFeedbackOpen(false)} />
+        )}
         <Text style={styles.body}>{t(lang, 'offlineNote')}</Text>
         {role === 'admin' && !settings.demoMode && (
           <CameraButton

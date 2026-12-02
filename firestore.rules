@@ -10,5 +10,31 @@ service cloud.firestore {
       allow create, update: if owner() &&
         request.resource.data == { "schema": 1, "pursuit": 92, "saccade": 185 };
     }
+    match /clinicFeedback/{reportId} {
+      function signedByReporter() {
+        return request.auth != null &&
+          request.auth.token.email_verified == true &&
+          request.resource.data.submittedBy == request.auth.uid;
+      }
+      function validReport() {
+        let report = request.resource.data;
+        return reportId.matches('^[a-f0-9-]{36}$') &&
+          report.keys().hasOnly(['schema', 'submittedBy', 'createdAtMs', 'appVersion',
+            'kind', 'message', 'screen', 'steps']) &&
+          report.schema == 1 &&
+          report.createdAtMs is int && report.createdAtMs > 0 &&
+          report.appVersion is string && report.appVersion.size() > 0 &&
+          report.appVersion.size() <= 32 &&
+          report.kind in ['feedback', 'bug'] &&
+          report.message is string && report.message.size() <= 2000 &&
+          report.message.matches('(?s).*[^\\s].*') &&
+          report.screen is string && report.screen.size() <= 100 &&
+          report.steps is string && report.steps.size() <= 1200 &&
+          (report.kind == 'bug' || (report.screen == '' && report.steps == ''));
+      }
+      allow create: if signedByReporter() && validReport();
+      // A retry can acknowledge the same report without changing its content.
+      allow update: if signedByReporter() && request.resource.data == resource.data;
+    }
   }
 }

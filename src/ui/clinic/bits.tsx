@@ -28,6 +28,8 @@ export function Field({
   placeholder,
   multiline = false,
   testID,
+  maxLength,
+  editable,
   keyboardType = 'default',
 }: {
   label: string;
@@ -36,6 +38,8 @@ export function Field({
   placeholder?: string;
   multiline?: boolean;
   testID?: string;
+  maxLength?: number;
+  editable?: boolean;
   keyboardType?: 'default' | 'decimal-pad';
 }) {
   const auth = useAuth();
@@ -44,6 +48,8 @@ export function Field({
       <Text style={styles.label}>{label}</Text>
       <TextInput
         value={value}
+        maxLength={maxLength}
+        editable={editable}
         keyboardType={keyboardType}
         onChangeText={(next) => {
           auth.markActivity();

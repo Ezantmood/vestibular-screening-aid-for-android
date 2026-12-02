@@ -28,11 +28,15 @@ Android sharing.
   video is removed on leaving review. The saved chart retains processed trace
   and metrics. The encrypted vault uses AES-256-GCM, a SecureStore key and
   atomic Android writes. Android OS backup is disabled.
-- FR-32 is off by default. Firestore stores only the fixed synthetic sample,
+- FR-32 is off by default. The backup collection stores only the fixed synthetic sample,
   scoped to each verified account. Actual patient records and test results stay
   on the device. A hosted smoke test verified backup, restore, cross-account
   denial, verification and the sample payload rules. Demo measurements do not
   enter the vault.
+- FR-41 sends text feedback from Settings to a separate, private Firestore
+  inbox. Project maintainers can read `clinicFeedback` in Firebase Console.
+  Verified app users can submit or retry an identical report. The app retains
+  the open form after a failed send and shows success after acknowledgment.
 
 ## Evidence and next acceptance
 
@@ -45,7 +49,7 @@ full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
 The owner tests on Redmi Note 13 Pro 5G with the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.3.2-beta.1).
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.3.3-beta.1).
 Check each test independently before running the full set. Compare each test
 with its own v0.3.1 run, including image continuity at countdown, reacquisition,
 recorded signal and result. Confirm one-eye consent, pause, retakes and NPC.

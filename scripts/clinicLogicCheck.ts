@@ -1,6 +1,7 @@
 import assert from './assert';
 import { decryptJson, encryptJson, newVaultKey } from '../src/clinic/crypto';
 import { readingFor, t } from '../src/clinic/copy';
+import { feedbackContent, FEEDBACK_LIMITS } from '../src/clinic/feedback';
 import {
   extendedQuality,
   extendedRows,
@@ -80,6 +81,29 @@ function trace(points: EyeTrace['points'], eyeSide: 'left' | 'right' = 'left'): 
 }
 
 function checks() {
+  const feedback = {
+    kind: 'feedback' as const,
+    message: '   ',
+    screen: 'Cài đặt',
+    steps: 'Mở app',
+  };
+  assert.equal(feedbackContent(feedback), null);
+  assert.equal(
+    feedbackContent({ ...feedback, message: 'a'.repeat(FEEDBACK_LIMITS.message + 1) }),
+    null,
+  );
+  const idea = feedbackContent({ ...feedback, message: '  Góp ý thử  ' });
+  assert.equal(idea?.message, 'Góp ý thử');
+  assert.equal(idea?.screen, '');
+  assert.equal(idea?.steps, '');
+  const bug = feedbackContent({ ...feedback, kind: 'bug', message: 'Lỗi thử' });
+  assert.equal(bug?.screen, 'Cài đặt');
+  assert.equal(bug?.steps, 'Mở app');
+  assert.equal(
+    feedbackContent({ ...feedback, kind: 'bug', message: 'Lỗi', screen: 'a'.repeat(101) }),
+    null,
+  );
+
   const key = newVaultKey();
   const text = '{"name":"Nguyễn Văn A"}';
   const sealed = encryptJson(key, text);
