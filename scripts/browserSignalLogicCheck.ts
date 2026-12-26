@@ -1,4 +1,5 @@
 import assert from './assert';
+import { plotTrace, tracePath } from '../src/clinic/design';
 import { FrameRateMeter, WEB_CAMERA_TARGET_FPS } from '../src/camera/frameRate';
 import { simulateTrial } from '../src/clinic/simulation';
 import { stimulusAt } from '../src/clinic/assessment';
@@ -47,3 +48,13 @@ for (const scenario of ['complete', 'gap', 'lost'] as const) {
   }
 }
 console.log('Browser camera timing and pursuit reference checks passed (synthetic only).');
+
+{
+  const times = [10, 20, 30, 40, 50, 300, 310, 320];
+  const series = times.map((tMs, i) => ({ x: i === 2 ? null : i / 8, y: 0.3, tMs }));
+  const parts = plotTrace(series, 'x', 320);
+  assert.equal(parts.length, 3);
+  assert.equal(parts[1].length, 2);
+  assert.equal(tracePath(parts, 300, 130).split('M').length, 4);
+  assert.equal(plotTrace(series, 'y', 320).length, 2);
+}

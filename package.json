@@ -8,6 +8,7 @@
     "@pdf-lib/fontkit": "^1.1.1",
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~57.0.27",
+    "expo-audio": "~57.0.5",
     "expo-constants": "~57.0.22",
     "expo-crypto": "~57.0.4",
     "expo-dev-client": "~57.0.19",
@@ -21,16 +22,19 @@
     "expo-video": "~57.0.5",
     "firebase": "^13.0.0",
     "lucide-react": "^1.96.0",
+    "lucide-react-native": "^1.96.0",
     "pdf-lib": "^1.17.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.86.3",
     "react-native-safe-area-context": "~5.7.0",
+    "react-native-svg": "^15.15.4",
     "react-native-web": "^0.21.2"
   },
   "devDependencies": {
     "@types/react": "~19.2.2",
     "@types/react-dom": "19.2",
+    "axe-core": "^4.14.1",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-config-expo": "^57.0.2",
@@ -63,6 +67,9 @@
   "overrides": {
     "@expo/fingerprint": {
       "minimatch": "11.0.27"
+    },
+    "react-native-svg": {
+      "css-select": "7.0.0"
     }
   }
 }

@@ -2,15 +2,8 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { ReactNode } from 'react';
 
-export const cameraColors = {
-  ink: '#142D3D',
-  muted: '#526A78',
-  primary: '#087E8B',
-  soft: '#E8F5F4',
-  border: '#D8E5E9',
-  background: '#F4F8FA',
-  danger: '#B42335',
-};
+import { colours as cameraColors } from '../../clinic/design';
+export { cameraColors };
 
 const actionLabels: Record<string, string> = {
   'Request camera permission': 'Cho phép dùng camera',
@@ -201,12 +194,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginVertical: 4,
   },
-  buttonText: { color: '#FFF', fontSize: 15, fontWeight: '700', textAlign: 'center' },
+  buttonText: { color: '#FFF', fontSize: 15, fontFamily: 'VietnamSemiBold', textAlign: 'center' },
   secondary: { backgroundColor: '#FFF', borderWidth: 1, borderColor: cameraColors.border },
   secondaryText: { color: cameraColors.ink },
   danger: { backgroundColor: cameraColors.danger },
   disabled: { opacity: 0.45 },
-  pressed: { opacity: 0.8 },
+  pressed: { opacity: 0.79 },
   details: {
     backgroundColor: '#FFF',
     borderRadius: 16,

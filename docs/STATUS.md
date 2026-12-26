@@ -18,6 +18,12 @@ deterministic pursuit case runs the Android metric engine. Run
 synthetic camera check. A 20 fps fake track was below the 120 fps web target.
 No hardware rate or clinical accuracy has been established.
 
+Android and the browser share the test illustrations, labels, trace colours
+and missing-signal breaks. The native sign-in, test list, results and chart
+layouts have been checked with simulated records in a browser harness. The
+Android device, TalkBack and VoiceOver checks remain open. A short local
+confirmation sound is opt-in. It does not play during eye alignment or recording.
+
 ## Android clinician build
 
 The clinician app includes a six-test set, individual tests and a separate NPC

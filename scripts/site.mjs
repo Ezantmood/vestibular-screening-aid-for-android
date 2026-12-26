@@ -40,6 +40,7 @@ export async function buildSite(target = output) {
     );
   for (const name of ['index.html', 'theme.css', 'symbol.svg'])
     await copyFile('web/' + name, target + '/' + name);
+  await copyFile('assets/confirm.wav', target + '/confirm.wav');
   const records = await Promise.all(
     [
       '@expo-google-fonts/be-vietnam-pro/LICENSE_FONT',
@@ -68,6 +69,7 @@ const mime = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.ttf': 'font/ttf',
+  '.wav': 'audio/wav',
   '.txt': 'text/plain; charset=utf-8',
   '.wasm': 'application/wasm',
 };

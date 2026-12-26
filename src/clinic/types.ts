@@ -101,6 +101,7 @@ export type ClinicSettings = {
   language: Lang;
   normGroup: NormGroup;
   demoMode: boolean;
+  confirmationSound?: boolean;
   wipeOnLogout: boolean;
   cloudBackup: boolean;
   tutorialSeen: boolean;
@@ -124,6 +125,7 @@ export function defaultSettings(): ClinicSettings {
     language: 'vi',
     normGroup: 'adult',
     demoMode: false,
+    confirmationSound: false,
     wipeOnLogout: false,
     cloudBackup: false,
     tutorialSeen: false,

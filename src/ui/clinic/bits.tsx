@@ -11,8 +11,8 @@ import {
 } from 'react-native';
 import { useAuth } from '../../auth/AuthProvider';
 import { cameraColors } from '../components/CameraUI';
-import type { ClinicTestId, EyeTrace, Flag, Lang } from '../../clinic/types';
-import { traceAxes } from '../../clinic/reportValues';
+import type { Flag, Lang } from '../../clinic/types';
+export { SignalChart as TraceChart } from './Visual';
 
 export const flagColor: Record<Flag, string> = {
   green: '#0E7C4A',
@@ -85,74 +85,6 @@ export function Chip({
     >
       <Text style={[styles.chipText, active && styles.chipTextOn]}>{label}</Text>
     </Pressable>
-  );
-}
-
-export function TraceChart({
-  traces,
-  testId,
-  lang,
-}: {
-  traces: EyeTrace[];
-  testId: ClinicTestId;
-  lang: Lang;
-}) {
-  return (
-    <View>
-      {traceAxes(testId).map((axis) => {
-        const values = traces.flatMap((trace) =>
-          trace.points.flatMap((point) => point[axis] ?? []),
-        );
-        if (values.length < 2) return null;
-        const min = Math.min(...values);
-        const span = Math.max(0.001, Math.max(...values) - min);
-        const last = Math.max(1, ...traces.map((trace) => trace.points.at(-1)?.tMs ?? 0));
-        const axisName =
-          lang === 'vi'
-            ? axis === 'x'
-              ? 'Ngang'
-              : 'Dọc'
-            : axis === 'x'
-              ? 'Horizontal'
-              : 'Vertical';
-        return (
-          <View key={axis}>
-            <View style={styles.chart} accessibilityLabel={axisName}>
-              <Text style={styles.eye}>{axisName}</Text>
-              {traces.flatMap((trace) =>
-                trace.points.map((point, index) => {
-                  const value = point[axis];
-                  return value === null ? null : (
-                    <View
-                      key={`${trace.eyeSide}-${index}`}
-                      style={[
-                        styles.dot,
-                        {
-                          backgroundColor: trace.eyeSide === 'left' ? '#087E8B' : '#B45309',
-                          left: `${6 + (point.tMs / last) * 88}%`,
-                          bottom: `${12 + ((value - min) / span) * 72}%`,
-                        },
-                      ]}
-                    />
-                  );
-                }),
-              )}
-            </View>
-            <Text style={styles.axis}>0 s - {(last / 1000).toFixed(1)} s</Text>
-          </View>
-        );
-      })}
-      {traceAxes(testId).some(
-        (axis) =>
-          traces.flatMap((trace) => trace.points.filter((point) => point[axis] !== null)).length >=
-          2,
-      ) && (
-        <Text style={styles.axis}>
-          <Text style={{ color: '#087E8B' }}>{lang === 'vi' ? 'Mắt trái' : 'Left eye'}</Text>,{' '}
-          <Text style={{ color: '#B45309' }}>{lang === 'vi' ? 'Mắt phải' : 'Right eye'}</Text>
-        </Text>
-      )}
-    </View>
   );
 }
 
@@ -363,6 +295,8 @@ const styles = StyleSheet.create({
   },
   multiline: { minHeight: 80, textAlignVertical: 'top' },
   chip: {
+    minHeight: 46,
+    justifyContent: 'center',
     borderWidth: 1,
     borderColor: cameraColors.border,
     borderRadius: 999,

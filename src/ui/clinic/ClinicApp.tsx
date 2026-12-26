@@ -1,3 +1,5 @@
+import { useAudioPlayer } from 'expo-audio';
+import { BrandIcon, Hero, HomeAction, LocalNotice, TestTile, faces } from './Visual';
 import FeedbackDialog from './FeedbackDialog';
 import type { EyeDiagnostics } from '../../eyetracking/livePupils';
 import { useEffect, useRef, useState } from 'react';
@@ -293,6 +295,15 @@ export default function ClinicApp() {
   const role: Role = profile?.role ?? 'clinician';
   const settings = (uid && vault.settingsByUid[uid]) || defaultSettings();
   const lang = settings.language;
+  const vi = lang === 'vi';
+  const player = useAudioPlayer(require('../../../assets/confirm.wav'));
+  function confirmSave() {
+    if (!settings.confirmationSound || fullScreen) return;
+    void player
+      .seekTo(0)
+      .then(() => player.play())
+      .catch(() => undefined);
+  }
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 60_000);
     const subscription = AppState.addEventListener('change', (state) => {
@@ -641,6 +652,7 @@ export default function ClinicApp() {
       });
       setPending({ ...measured, savedId: id });
       setBanner(t(lang, 'saved'));
+      confirmSave();
     } catch {
       setBanner(t(lang, 'failed'));
     } finally {
@@ -661,6 +673,7 @@ export default function ClinicApp() {
         session.clinicianNote = note;
     });
     setBanner(t(lang, 'saved'));
+    confirmSave();
   }
 
   function buildPreview(): ExamSession | null {
@@ -721,6 +734,7 @@ export default function ClinicApp() {
         }
         const file = await Print.printToFileAsync({ html });
         temporaryPdf = file.uri;
+        confirmSave();
         await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
       }
       await commit((data) =>
@@ -835,6 +849,7 @@ export default function ClinicApp() {
         }
       });
       setBanner(t(lang, 'saved'));
+      confirmSave();
     } catch {
       setBanner(t(lang, 'failed'));
     } finally {
@@ -884,6 +899,7 @@ export default function ClinicApp() {
       current.workplace = profileDraft.workplace.trim();
     });
     setBanner(t(lang, 'saved'));
+    confirmSave();
   }
 
   async function chooseLogo() {
@@ -955,26 +971,45 @@ export default function ClinicApp() {
   } else if (screen.id === 'home') {
     body = (
       <View style={styles.stack}>
-        <Text style={styles.title}>{t(lang, 'home')}</Text>
-        <Text style={styles.body}>{t(lang, 'screening')}</Text>
+        <Hero
+          kicker={
+            settings.demoMode
+              ? vi
+                ? 'CHẾ ĐỘ TẬP'
+                : 'TRAINING'
+              : vi
+                ? 'PHÒNG KHÁM'
+                : 'CLINIC WORKSPACE'
+          }
+          title={vi ? 'Khám vận nhãn' : 'Eye movement tests'}
+          detail={t(lang, 'screening')}
+        />
         {settings.demoMode && <Text style={styles.warn}>{t(lang, 'demoOn')}</Text>}
-        <Text style={styles.body}>{t(lang, 'nothingUploaded')}</Text>
+        {!settings.demoMode && <LocalNotice>{t(lang, 'nothingUploaded')}</LocalNotice>}
         {!settings.demoMode && (
-          <CameraButton title={t(lang, 'patients')} onPress={() => setScreen({ id: 'patients' })} />
+          <HomeAction
+            type="patient"
+            title={t(lang, 'patients')}
+            detail={vi ? 'Chọn hồ sơ hoặc tạo mới' : 'Choose or create a record'}
+            onPress={() => setScreen({ id: 'patients' })}
+          />
         )}
-        <CameraButton
+        <HomeAction
+          type="anonymous"
           title={t(lang, 'anonymous')}
-          tone="secondary"
+          detail={vi ? 'Bắt đầu không cần hồ sơ' : 'Start without a patient record'}
           onPress={() => openSetup(null, true)}
         />
-        <CameraButton
+        <HomeAction
+          type="guide"
           title={t(lang, 'tutorial')}
-          tone="secondary"
+          detail={vi ? 'Tư thế và khoảng cách camera' : 'Position and camera distance'}
           onPress={() => setScreen({ id: 'tutorial' })}
         />
-        <CameraButton
+        <HomeAction
+          type="settings"
           title={t(lang, 'settings')}
-          tone="secondary"
+          detail={vi ? 'Tài khoản, ngôn ngữ và quyền riêng tư' : 'Account, language and privacy'}
           onPress={() => {
             setProfileDraft({
               name: profile?.name ?? '',
@@ -991,7 +1026,9 @@ export default function ClinicApp() {
           </Text>
         )}
         {!settings.demoMode && sessionsFor(sessions, null).length === 0 && (
-          <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>
+          <View style={styles.card}>
+            <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>
+          </View>
         )}
         {!settings.demoMode &&
           sessionsFor(sessions, null).map((session) => (
@@ -1129,7 +1166,11 @@ export default function ClinicApp() {
           onPress={() => patient && setScreen({ id: 'compare', patientId: patient.id })}
         />
         <Text style={styles.section}>{t(lang, 'history')}</Text>
-        {history.length === 0 && <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>}
+        {history.length === 0 && (
+          <View style={styles.card}>
+            <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>
+          </View>
+        )}
         {history.map((session) => (
           <SessionLine
             key={session.id}
@@ -1192,38 +1233,33 @@ export default function ClinicApp() {
         <Text style={styles.body}>{t(lang, 'durationNote')}</Text>
         <Text style={styles.body}>{t(lang, 'limit120')}</Text>
         {settings.demoMode && <Text style={styles.warn}>{t(lang, 'demoOn')}</Text>}
-        <CameraButton
+        <HomeAction
+          type="set"
           title={t(lang, 'battery')}
-          tone={picked.length === BATTERY.length ? 'primary' : 'secondary'}
+          detail={vi ? 'NPC được thực hiện riêng' : 'NPC is a separate protocol'}
+          selected={picked.length === BATTERY.length && BATTERY.every((id) => picked.includes(id))}
           onPress={() => setPicked([...BATTERY])}
         />
-        <View style={styles.row}>
+        <Text style={styles.section}>{vi ? 'Chọn từng bài' : 'Individual tests'}</Text>
+        <View style={{ gap: 9 }}>
           {TEST_ORDER.map((id) => (
-            <Chip
+            <TestTile
               key={id}
-              label={testInfo(lang, id).title}
-              active={picked.includes(id)}
+              lang={lang}
+              test={id}
+              selected={picked.includes(id)}
               onPress={() =>
                 setPicked((current) => {
+                  if (id === 'npc') return current.includes(id) ? [] : ['npc'];
                   const next = current.includes(id)
                     ? current.filter((item) => item !== id)
                     : [...current, id];
-                  return TEST_ORDER.filter((item) => next.includes(item));
+                  return BATTERY.filter((item) => next.includes(item));
                 })
               }
             />
           ))}
         </View>
-        <CameraButton title={t(lang, 'instructions')} onPress={beginInstructions} />
-        <CameraButton
-          title={t(lang, 'back')}
-          tone="secondary"
-          onPress={() =>
-            setScreen(
-              screen.patientId ? { id: 'patient', patientId: screen.patientId } : { id: 'home' },
-            )
-          }
-        />
       </View>
     );
   } else if (screen.id === 'instructions' && info && currentTest) {
@@ -1748,6 +1784,11 @@ export default function ClinicApp() {
         </View>
         <Text style={styles.body}>{t(lang, 'normLegend')}</Text>
         <RowSwitch
+          label={vi ? 'Âm xác nhận khi lưu' : 'Save confirmation sound'}
+          value={Boolean(settings.confirmationSound)}
+          onChange={(confirmationSound) => void patchSettings({ confirmationSound })}
+        />
+        <RowSwitch
           label={t(lang, 'training')}
           value={settings.demoMode}
           onChange={(demoMode) => void patchSettings({ demoMode })}
@@ -1861,9 +1902,13 @@ export default function ClinicApp() {
   return (
     <View style={styles.root}>
       <View style={styles.bar}>
-        <Text style={styles.email} numberOfLines={1}>
-          {email}
-        </Text>
+        {!fullScreen && <BrandIcon size={34} />}
+        <View style={styles.flex}>
+          {!fullScreen && <Text style={styles.brand}>Vestibular Screening Aid</Text>}
+          <Text style={styles.email} numberOfLines={1}>
+            {email}
+          </Text>
+        </View>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={t(lang, 'signOut')}
@@ -1886,13 +1931,48 @@ export default function ClinicApp() {
           />
         </View>
       )}
-      {banner && <Text style={styles.warn}>{banner}</Text>}
+      {banner && (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={banner === t(lang, 'saved') ? styles.success : styles.warn}
+        >
+          {banner}
+        </Text>
+      )}
       {fullScreen ? (
         <View style={styles.flex}>{body}</View>
       ) : (
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <ScrollView
+          key={screen.id}
+          contentContainerStyle={styles.content}
+          keyboardShouldPersistTaps="handled"
+        >
           {body}
         </ScrollView>
+      )}
+      {screen.id === 'setup' && (
+        <View style={styles.bottomActions}>
+          <View style={{ flex: 1, minWidth: 104 }}>
+            <CameraButton
+              title={t(lang, 'back')}
+              tone="secondary"
+              onPress={() =>
+                setScreen(
+                  screen.patientId
+                    ? { id: 'patient', patientId: screen.patientId }
+                    : { id: 'home' },
+                )
+              }
+            />
+          </View>
+          <View style={{ flex: 2, minWidth: 155 }}>
+            <CameraButton
+              title={t(lang, 'instructions') + (picked.length ? ' (' + picked.length + ')' : '')}
+              disabled={picked.length === 0}
+              onPress={beginInstructions}
+            />
+          </View>
+        </View>
       )}
     </View>
   );
@@ -1945,17 +2025,24 @@ function ResultDetails({
           .filter(Boolean)
           .join(', ')}
       </Text>
+      {session.quality === 'INVALID' && (
+        <Text style={styles.warn}>
+          {lang === 'vi'
+            ? 'Kiểm tra ánh sáng, căn mắt và làm lại trước khi xem chỉ số.'
+            : 'Check lighting and eye alignment, then repeat the test.'}
+        </Text>
+      )}
       {rows.map((row) => (
         <View key={row.id} style={styles.card}>
           <Text style={styles.cardTitle}>{resultMetricLabel(lang, row)}</Text>
-          <Text style={{ color: flagColor[row.flag] }}>
+          <Text style={{ color: flagColor[row.flag], fontFamily: faces.bold, fontSize: 19 }}>
             {metricText(lang, row)}
             {row.flag === 'unscored' ? '' : ', ' + flagLabel(lang, row.flag)}
           </Text>
         </View>
       ))}
       <TraceChart traces={session.trace} testId={session.testId} lang={lang} />
-      {session.signal?.observedFrames && rows.length === 0 ? (
+      {Boolean(session.signal?.observedFrames) && rows.length === 0 ? (
         <Text style={styles.body}>
           {lang === 'vi'
             ? 'Đã có tín hiệu. Có thể ghi lại để lấy chỉ số của bài này.'
@@ -2004,8 +2091,13 @@ function RowSwitch({
 }) {
   return (
     <View style={styles.switchRow}>
-      <Text style={styles.body}>{label}</Text>
-      <Switch value={value} onValueChange={onChange} />
+      <Text style={[styles.body, styles.flex]}>{label}</Text>
+      <Switch
+        accessibilityLabel={label}
+        trackColor={{ false: '#9BB2B4', true: cameraColors.primary }}
+        value={value}
+        onValueChange={onChange}
+      />
     </View>
   );
 }
@@ -2013,6 +2105,17 @@ function RowSwitch({
 const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 28) : 48;
 
 const styles = StyleSheet.create({
+  bottomActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 9,
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 24,
+    backgroundColor: 'white',
+    borderTopWidth: 1,
+    borderTopColor: cameraColors.border,
+  },
   root: { flex: 1, backgroundColor: cameraColors.background },
   boot: {
     flex: 1,
@@ -2022,16 +2125,31 @@ const styles = StyleSheet.create({
     padding: 24,
     backgroundColor: cameraColors.background,
   },
+  brand: { fontFamily: faces.bold, fontSize: 14, color: cameraColors.ink },
+  success: {
+    padding: 12,
+    color: cameraColors.primary,
+    backgroundColor: cameraColors.soft,
+    fontFamily: faces.semi,
+  },
   bar: {
-    paddingTop: topInset,
+    paddingTop: topInset + 6,
+    backgroundColor: 'white',
+    borderBottomWidth: 1,
+    borderBottomColor: cameraColors.border,
     paddingHorizontal: 16,
     paddingBottom: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
   },
-  email: { flex: 1, color: cameraColors.muted, fontSize: 14 },
-  signOut: { color: cameraColors.primary, fontSize: 15, fontWeight: '700' },
+  email: { color: cameraColors.muted, fontSize: 12, marginTop: 2 },
+  signOut: {
+    color: cameraColors.primary,
+    fontSize: 14,
+    fontFamily: faces.semi,
+    paddingVertical: 14,
+  },
   offer: {
     marginHorizontal: 16,
     marginBottom: 8,
@@ -2040,22 +2158,22 @@ const styles = StyleSheet.create({
     backgroundColor: cameraColors.soft,
     gap: 8,
   },
-  content: { padding: 16, paddingBottom: 48 },
+  content: { padding: 17, paddingBottom: 54, width: '100%', maxWidth: 740, alignSelf: 'center' },
   flex: { flex: 1 },
   stack: { gap: 12 },
-  title: { fontSize: 28, fontWeight: '800', color: cameraColors.ink },
-  section: { marginTop: 8, color: cameraColors.ink, fontSize: 16, fontWeight: '800' },
-  body: { color: cameraColors.muted, fontSize: 15, lineHeight: 22 },
+  title: { fontFamily: faces.bold, fontSize: 27, lineHeight: 38, color: cameraColors.ink },
+  section: { marginTop: 9, color: cameraColors.ink, fontSize: 18, fontFamily: faces.bold },
+  body: { fontFamily: faces.regular, color: cameraColors.muted, fontSize: 15, lineHeight: 23 },
   warn: { color: cameraColors.danger, fontSize: 15, lineHeight: 22, marginHorizontal: 16 },
   card: {
     backgroundColor: '#FFF',
-    borderRadius: 16,
-    padding: 12,
-    gap: 4,
+    borderRadius: 17,
+    padding: 16,
+    gap: 7,
     borderWidth: 1,
     borderColor: cameraColors.border,
   },
-  cardTitle: { color: cameraColors.ink, fontSize: 16, fontWeight: '800' },
+  cardTitle: { color: cameraColors.ink, fontSize: 16, fontFamily: faces.semi },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   logo: {
     width: 180,

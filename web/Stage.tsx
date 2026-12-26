@@ -143,7 +143,7 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
   const ready = elapsed < 0;
   const visible = sampleSignalAvailable(scenario, Math.max(0, elapsed));
   return (
-    <main className="stage" aria-label={testInfo(lang, test).title}>
+    <main tabIndex={-1} className="stage" aria-label={testInfo(lang, test).title}>
       <header>
         <strong>{testInfo(lang, test).title}</strong>
         <span>{live ? txt('Camera', 'Camera') : txt('Simulation', 'Mô phỏng')}</span>
@@ -190,9 +190,12 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
       />
       <footer>
         <output aria-live="off">
-          {!live && !ready && !visible
-            ? txt('Sample signal lost', 'Mất tín hiệu mẫu')
-            : Math.ceil((RECORD_MS - Math.max(elapsed, 0)) / 1000) + ' s'}
+          <span className="timer">{Math.ceil((RECORD_MS - Math.max(elapsed, 0)) / 1000)} s</span>
+          {!live && scenario !== 'complete' && (
+            <span style={{ visibility: ready || visible ? 'hidden' : 'visible' }}>
+              {txt('No signal', 'Mất tín hiệu')}
+            </span>
+          )}
         </output>
         {paused && (
           <button onClick={retry} data-testid="restart">
