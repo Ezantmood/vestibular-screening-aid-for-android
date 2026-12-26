@@ -8,7 +8,7 @@ import type { CalibrationMapper } from '../../src/eyetracking/calibration/calibr
 import { processTrajectory } from '../../src/signals/processing';
 import { TEST_POLICY } from '../../src/tests/metrics/quality';
 import type { Result } from '../records';
-import type { Selection, Tape } from './liveStream';
+import { STALE_ANALYSIS_MS, type Selection, type Tape } from './liveStream';
 import { readEye, selectedSides, type Check } from './calibration';
 
 type Request = {
@@ -25,6 +25,8 @@ type Request = {
   batteryId?: string;
   facing: 'user' | 'environment' | 'unknown';
 };
+// The analysis requirement is independent of the requested 120 FPS input.
+const MIN_ANALYSED_PER_SECOND = 30;
 const neutral = (rows: MetricRow[]) => rows.map((row) => ({ ...row, flag: 'unscored' as const }));
 export function noteRuler(entry: Result, value: string): Result {
   const cm = parseNpcCm(value);
@@ -51,17 +53,52 @@ export function analyseRecording(req: Request): Result {
   const drift = timed.some(
     ({ f, tMs }, i) =>
       !Number.isFinite(tMs) ||
+      !Number.isFinite(f.receivedMs) ||
       (i > 0 &&
         (f.decodedPtsUs <= frames[i - 1].decodedPtsUs ||
           f.receivedMs < frames[i - 1].receivedMs)) ||
       Math.abs(f.receivedMs - start - tMs) > 100,
   );
-  const observed = timed.filter((p) => p.f.eyes && p.tMs >= 0 && p.tMs < RECORD_MS);
+  const observed = timed
+    .filter((p) => p.f.eyes && p.tMs >= 0 && p.tMs < RECORD_MS)
+    .map(({ f, tMs }) => {
+      const arrival = f.receivedMs - start;
+      const fresh =
+        !f.repeated &&
+        f.hint !== 'STALE' &&
+        f.latencyMs !== undefined &&
+        f.latencyMs >= 0 &&
+        f.latencyMs <= STALE_ANALYSIS_MS &&
+        arrival >= 0 &&
+        arrival < RECORD_MS;
+      return { f, tMs, arrival, fresh };
+    });
+  // The live watchdog may fire after the ten-second take has already ended.
+  // Check the leading and trailing intervals as well as the gaps between
+  // analyses on both clocks. A blink on a fresh frame is handled separately
+  // by the eye-signal coverage checks.
+  let previousPts = 0;
+  let previousArrival = 0;
+  let freshCount = 0;
+  let interrupted = false;
+  for (const { fresh, tMs, arrival } of observed) {
+    if (!fresh) continue;
+    if (tMs - previousPts > STALE_ANALYSIS_MS || arrival - previousArrival > STALE_ANALYSIS_MS)
+      interrupted = true;
+    previousPts = tMs;
+    previousArrival = arrival;
+    freshCount++;
+  }
+  if (RECORD_MS - Math.min(previousPts, previousArrival) > STALE_ANALYSIS_MS) interrupted = true;
   const latencies = observed.flatMap(({ f }) => f.latencyMs ?? []).sort((a, b) => a - b);
   const traces = selectedSides(selection.mode).map((eyeSide) => {
-    const samples = observed.map(({ f, tMs }, frameIndex) => {
+    const samples = observed.map(({ f, tMs, fresh }, frameIndex) => {
       const eye = readEye(f, eyeSide);
-      const measured = mapper ? mapper(eye) : relativeFeature(eye, selection.inputMirrored);
+      const measured = !fresh
+        ? null
+        : mapper
+          ? mapper(eye)
+          : relativeFeature(eye, selection.inputMirrored);
       return {
         eyeSide,
         frameIndex,
@@ -114,7 +151,8 @@ export function analyseRecording(req: Request): Result {
     maxDisplayGapMs > TEST_POLICY.maxPresentationGapMs
   )
     invalidReason = 'display';
-  else if (observed.length < RECORD_MS / 45) invalidReason = 'slow';
+  else if (interrupted) invalidReason = 'interruption';
+  else if (freshCount * 1000 < MIN_ANALYSED_PER_SECOND * RECORD_MS) invalidReason = 'slow';
   else if (tooLittle) invalidReason = mapped ? 'calibration' : 'signal';
   let rows: MetricRow[] = [];
   let trace = eyes;
@@ -153,7 +191,7 @@ export function analyseRecording(req: Request): Result {
     evidence.result === 'candidate' &&
     !sameImages &&
     evidence.path === 'track-processor' &&
-    observed.length === frames.length;
+    freshCount === frames.length;
   if (invalidReason) quality = 'INVALID';
   else if (
     !fpsEligible ||
@@ -185,7 +223,7 @@ export function analyseRecording(req: Request): Result {
     clinicianNote: '',
     npcCm: null,
     calibration: check.observation,
-    analysedFrames: observed.length,
+    analysedFrames: freshCount,
     processingMs: performance.now() - begin,
     evidence:
       evidence.result === 'candidate' && !fpsEligible

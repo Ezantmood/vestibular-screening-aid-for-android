@@ -34,6 +34,11 @@ export async function cameraFixture(t) {
       const history = [];
       function tick() {
         if (!stream.active) return;
+        if (test.mode === 'frozen') {
+          // Keep this track live. It emits no new drawing after the freeze.
+          requestAnimationFrame(tick);
+          return;
+        }
         ctx.fillStyle = test.mode === 'dark' ? '#080808' : '#bcdce3';
         ctx.fillRect(0, 0, 640, 480);
         const target = document.querySelector('.stage-board .dot');

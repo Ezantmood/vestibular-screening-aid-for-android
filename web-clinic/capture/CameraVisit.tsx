@@ -214,13 +214,17 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
         group: view.settings.normGroup,
         facing: actual === 'user' || actual === 'environment' ? actual : 'unknown',
       });
+      if (result.quality === 'INVALID') clip.current?.discard();
       const file = await videoDone;
       if (!active.current) return;
       if (document.hidden) {
         leave('interrupted');
         return;
       }
-      const playback = file ? replayData(file, tape, size.width, size.height, mirror) : null;
+      const playback =
+        file && result.quality !== 'INVALID'
+          ? replayData(file, tape, size.width, size.height, mirror)
+          : null;
       result.processingMs = performance.now() - time;
       clip.current = null;
       active.current = false;

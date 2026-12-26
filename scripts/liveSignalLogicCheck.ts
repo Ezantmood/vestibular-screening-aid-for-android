@@ -228,14 +228,76 @@ for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
   assert.equal(loss.rows.length, 0);
   const gap = analyseRecording(reference(id, 'gap').request);
   assert.ok(gap.signal!.observedMs < 8500);
+  assert.notEqual(gap.capture?.invalidReason, 'interruption');
   assert.ok(gap.trace.every((t) => t.points.some((p) => p.x === null)));
   const interrupted = analyseRecording({ ...request, display: request.display.slice(9) });
   assert.equal(interrupted.capture?.invalidReason, 'display');
   assert.equal(interrupted.rows.length, 0);
+  // A result may finish before the live watchdog notices a stopped source.
+  // Exercise both the media clock and the arrival clock without changing the
+  // display, the configured mode, or the eye positions in the remaining frames.
+  function recorded(frames: Visit[]) {
+    const meter = new FrameRateMeter();
+    for (const f of frames) meter.add(f.decodedPtsUs, f.receivedMs);
+    const evidence = meter.report(
+      'track-processor',
+      120,
+      request.start + 10000,
+      frames.filter((f) => f.repeated).length,
+    );
+    return analyseRecording({ ...request, mapper: null, tape: { frames, evidence } });
+  }
+  const raw = request.tape.frames;
+  const middle = (i: number) => i >= 610 && i < 690;
+  for (const frames of [
+    raw.slice(84),
+    raw.slice(0, 894),
+    raw.filter((_, i) => !middle(i)),
+    raw.map((v, i) => (middle(i) ? { ...v, eyes: undefined } : v)),
+    raw.map((v, i) => (middle(i) ? { ...v, repeated: true } : v)),
+    raw.map((v, i) => (middle(i) ? { ...v, latencyMs: 500 } : v)),
+    raw.map((v, i) => (middle(i) ? { ...v, latencyMs: undefined } : v)),
+    raw.map((v, i) => (middle(i) ? { ...v, hint: 'STALE' as const } : v)),
+  ]) {
+    const dropped = recorded(frames);
+    assert.equal(
+      dropped.capture?.invalidReason,
+      'interruption',
+      id + ' accepted an interrupted camera or detector',
+    );
+    assert.equal(dropped.quality, 'INVALID');
+    assert.equal(dropped.rows.length, 0);
+    assert.equal(dropped.npcCm, null);
+    if (id === 'npc') assert.throws(() => noteRuler(dropped, '4.7'));
+  }
+  const mappedStop = analyseRecording({
+    ...request,
+    tape: { ...request.tape, frames: raw.slice(0, 900) },
+  });
+  assert.equal(mappedStop.quality, 'INVALID');
+  assert.equal(mappedStop.rows.length, 0);
+  // The input remains at 120 Hz. Only one frame in four receives a fresh
+  // analysis. One fewer than 300 over ten seconds misses the analysis floor.
+  const exact = raw.map((v, i) => (i % 4 === 0 ? v : { ...v, eyes: undefined }));
+  const atFloor = recorded(exact);
+  assert.equal(atFloor.analysedFrames, 300);
+  assert.ok(atFloor.quality !== 'INVALID');
+  for (const sample of [
+    { ...exact[200], eyes: undefined },
+    { ...exact[200], repeated: true },
+  ]) {
+    const below = [...exact];
+    below[200] = sample;
+    const slow = recorded(below);
+    assert.equal(slow.capture?.invalidReason, 'slow');
+    assert.equal(slow.quality, 'INVALID');
+    assert.equal(slow.rows.length, 0);
+  }
   const late = structuredClone(request.tape);
   late.frames[200].receivedMs += 200;
   assert.equal(analyseRecording({ ...request, tape: late }).capture?.invalidReason, 'clock');
 }
 console.log(
   'Browser alignment, eye identity, direct pixels, all seven replayed protocols and loss gates passed. Synthetic only.',
+  'Camera and detector interruptions, duplicate frames and 299 versus 300 fresh analyses verified.',
 );

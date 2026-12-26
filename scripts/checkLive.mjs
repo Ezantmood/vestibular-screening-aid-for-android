@@ -10,10 +10,13 @@ import {
 const offline = process.argv.includes('--offline');
 if (offline && !process.argv.includes('--model'))
   throw Error('Offline checks must use the unmodified model');
-const t = await setup({ context: { serviceWorkers: offline ? 'allow' : 'block' } });
-const { page, click, get, shot } = t;
 const actualModel = process.argv.includes('--model');
 const strict = process.argv.includes('--strict');
+const freezeEnd = process.argv.includes('--freeze-end');
+if (freezeEnd && process.argv.includes('--failed-retake'))
+  throw Error('Test an interrupted first attempt separately from a failed retake');
+const t = await setup({ context: { serviceWorkers: offline ? 'allow' : 'block' } });
+const { page, click, get, shot } = t;
 const npc = process.argv.includes('--npc');
 const full = process.argv.includes('--full');
 const id = npc ? 'npc' : 'smooth-pursuit';
@@ -85,6 +88,12 @@ try {
     document.querySelector('.stage .timer')?.textContent?.startsWith('8 '),
   );
   if (process.argv.includes('--visual')) await shot('trial');
+  if (freezeEnd) {
+    await page.waitForFunction(() =>
+      document.querySelector('.stage .timer')?.textContent?.startsWith('1 '),
+    );
+    await setInput(t, 'frozen');
+  }
   await get('lab-result').waitFor({ timeout: 23000 });
   assert.ok(await stopped(t));
   assert.match(await get('rate-result').innerText(), /Below 120|unverified/);
@@ -96,7 +105,13 @@ try {
     assert.equal(await get('ruler').count(), 0);
     console.log('Signal withheld. No metric or NPC input offered.');
   }
-  if (strict) {
+  if (freezeEnd) {
+    assert.equal(withheld, true, 'The video stopped during the final second');
+    assert.match(await get('lab-result').innerText(), /No fresh camera analysis/);
+    assert.equal(await get('replay').count(), 0);
+    assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 0);
+    console.log('Interrupted final second withheld, no metric, manual entry or replay.');
+  } else if (strict) {
     assert.equal(withheld, false, 'Hardware or display timing invalidated this take');
     if (full) assert.match(report, /Checked screen mapping/);
     if (!npc) assert.ok(await page.locator('[data-metric]').count());
@@ -105,7 +120,7 @@ try {
   await page.locator('.diagnostics summary').click();
   console.log(await page.locator('.diagnostics').innerText());
   await shot('trial-report');
-  if (replay) {
+  if (replay && !withheld) {
     await get('replay').waitFor();
     await get('speed').selectOption('0.5');
     await click('play-clip');
@@ -194,6 +209,10 @@ try {
   await get('lab-result').waitFor();
   assert.equal(await get('replay').count(), 0);
   assert.equal(await page.locator('.camera-frame').count(), 0);
+  if (freezeEnd) {
+    assert.match(await get('lab-result').innerText(), /No fresh camera analysis/);
+    assert.equal(await page.locator('[data-metric]').count(), 0);
+  }
   if (offline) console.log('Saved and reopened without network');
   t.assertClean();
   console.log('Synthetic live flow passed', t.name, { npc, full, replay, actualModel });

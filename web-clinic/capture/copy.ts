@@ -116,9 +116,13 @@ export function retryCopy(lang: Lang, reason: NonNullable<Result['capture']>['in
       'Check both the light and the selected eye. Keep the head centred throughout.',
       'Kiểm tra ánh sáng và bên mắt đã chọn. Giữ đầu ở giữa suốt bài.',
     ),
+    interruption: tx(
+      'No fresh camera analysis for over 400 ms. Check the camera and repeat with other apps closed.',
+      'Quá 400 ms không có khung hình mới được phân tích. Kiểm tra camera, đóng bớt ứng dụng rồi đo lại.',
+    ),
     slow: tx(
-      'Too few frames were analysed. Try a faster camera or device and close other apps.',
-      'Quá ít khung được phân tích. Hãy thử camera hoặc thiết bị nhanh hơn và đóng bớt ứng dụng.',
+      'Fewer than 30 new frames were analysed per second. Close other apps or try a faster device.',
+      'Phân tích được dưới 30 khung hình mới mỗi giây. Đóng bớt ứng dụng hoặc thử thiết bị nhanh hơn.',
     ),
     display: tx(
       'Target animation was interrupted. Close other apps and repeat without changing tabs.',

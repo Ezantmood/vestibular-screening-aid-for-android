@@ -12,6 +12,9 @@ import {
 } from '../../src/camera/landmarkFrame';
 import type { EyeObservation } from '../../src/eyetracking/calibration/types';
 
+// A result must not rely on frames older than the preview accepts.
+export const STALE_ANALYSIS_MS = 400;
+
 export type LiveFailure =
   | 'permission'
   | 'engine'
@@ -325,7 +328,10 @@ export class LiveStream {
     const latency = this.lastAnalysis - time;
     // A repeated thumbnail is a warning, never proof of a new eye position.
     if (repeated) this.repeatedImages++;
-    if ((repeated && (frame.hint === 'READY' || frame.hint === 'ONE_EYE')) || latency > 400)
+    if (
+      (repeated && (frame.hint === 'READY' || frame.hint === 'ONE_EYE')) ||
+      latency > STALE_ANALYSIS_MS
+    )
       frame.hint = 'STALE';
     item.latencyMs = latency;
     item.repeated = repeated;
@@ -344,7 +350,7 @@ export class LiveStream {
   status(): Status {
     const now = performance.now();
     const latest = this.recent;
-    const stale = !latest || now - latest.receivedMs > 400;
+    const stale = !latest || now - latest.receivedMs > STALE_ANALYSIS_MS;
     return {
       stable: !stale && this.stableCount >= 4 && latest.receivedMs - this.stableSince >= 350,
       hint: stale ? 'STALE' : (latest.hint ?? 'STALE'),

@@ -89,7 +89,17 @@ setting changes to the initial alignment with a tolerance below 0.01 fps only
 for identifying the same configuration. A larger change, new camera, change
 of facing direction or viewport requires realignment. The measured-rate gate
 still compares unrounded timestamps against 120 fps. No tolerance applies
-to it.
+to it. When a generated source fluctuated by more than this amount Chrome
+required realignment. Hardware behaviour is still unverified.
+
+For the ten-second session, check the camera and detector through the end
+of the trial, including before the first fresh analysis and after the last.
+A gap over 400 ms on either the media or arrival clock invalidates the take,
+even if the live watchdog has not yet fired. The 30 fresh analyses per second
+minimum is separate from 120 received FPS. A new frame with a blink still
+has to pass the existing eye-signal rules. Do not count repeated images or
+late results as fresh. An invalid take has no metrics, manual NPC entry
+or temporary video replay. The prior result survives a failed repeat.
 
 The camera worker runs a pinned, local Face Landmarker model for eye boundaries.
 Dark-pixel detection uses the original resolution. Nine points check observation
@@ -114,6 +124,9 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 - `npm run test:live -- --strict --lost-countdown --failed-retake` also checks
   tracking loss before and after capture starts. A failed repeat preserves
   the previous result and note without keeping the failed clip.
+- `npm run test:live -- --strict --freeze-end` stops the synthetic image
+  source in the final second while keeping its track live. Repeat with
+  `--npc --webkit` to check manual entry, history and replay suppression.
 
 ## Android clinician build
 
