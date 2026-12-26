@@ -2,8 +2,10 @@
 
 ## Purpose
 
-Smartphone-based **central vestibular screening** through eye-movement tracking.
-Screening aid — supports triage/referral decisions. **Not a diagnostic device.**
+Explore whether smartphone eye tracking can support future vestibular screening.
+The prototype is for technical evaluation with fictional records only. Do not
+use its output for triage, referral, diagnosis or treatment. See the
+[hospital evaluation plan](ROADMAP.md#hospital-evaluation).
 
 ## Target
 

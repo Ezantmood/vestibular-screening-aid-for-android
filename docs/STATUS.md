@@ -6,6 +6,8 @@ The source baseline is Android 0.3.3 (39dc418). The browser target is 120 receiv
 frames per second. Keep the original Android FR-17 target (240 fps) separate.
 Neither configured frame rates nor simulation prove camera performance.
 The evaluation build is for synthetic data and must not accept real patient records.
+Phases 09 and 10 remain open. See the [hospital evaluation plan](ROADMAP.md#hospital-evaluation)
+for the evidence and review needed before any patient use.
 
 On Android 0.4.0, a locked chart can be retried without deleting the vault.
 Missing encryption keys and invalid collections block updates. The manifest
@@ -43,6 +45,11 @@ Use `--webkit --mobile` for the mobile layout. Never publish a code or a key.
 
 ## Clinician browser preview
 
+The hosted camera preview runs client `3223dfa836e7be14` (Worker
+`cf7483c63a324820`). It includes the alignment and interrupted-recording
+fixes through `992c5c54`. Check the web build in Settings after reopening
+online. The separate simulation and Android 0.4.0 beta are unchanged.
+
 The separate hosted preview has its own 30-minute code and a verified account
 step. All 20 assets pass through the server gate. The code, signed cookie and
 session key stay out of the URL and offline files. Only a verified login
@@ -76,6 +83,11 @@ for the JS storage adapter. The latter also accepts the old source directory
 after `--` to use its writer. These tests do not exercise a physical upgrade.
 
 ## Browser camera checks
+
+Under load, synthetic trials have lost alignment samples or exceeded the
+display timing limit. The app blocked those attempts. Keep failed runs in
+the evaluation and measure completion rates on the target devices. A successful
+retry does not establish reliability under sustained load.
 
 Start a test with a consenting tester and fictional details only. A secure
 origin and explicit video permission are required. Select Frame timing in the

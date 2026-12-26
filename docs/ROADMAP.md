@@ -1,5 +1,27 @@
 # Roadmap
 
+## Hospital evaluation
+
+The teacher is considering a hospital review of vestibular measurements.
+Clinical use and diagnostic claims remain out of scope. Use fictional records
+only. Keep identifiable data out of logs, feedback, exports shared for review
+and automated tests.
+
+- **Phase 09 remains open.** Test each protocol and NPC on target hardware
+  under normal and sustained load. Record build, device, browser, received FPS,
+  fresh analyses, latency, gaps and failed attempts. Verify that interruptions,
+  wrong-eye selection and failed retakes cannot produce misleading values in
+  the interface, saved chart or PDF. Check chart isolation and Redmi upgrades.
+- **Phase 10 awaits feedback from the teacher and Australian reviewers.**
+  Agree with clinical reviewers on intended use, reference methods, units,
+  acceptable error and repeatability for each measurement before validation.
+  Include missing results, failure rates and disagreements in the review.
+- **Before any patient use**, document clinical validation against those criteria,
+  review remaining hazards, privacy, consent and applicable approvals with the
+  hospital, and record the responsible reviewers' decisions for the exact build.
+  Keep patient use blocked while evidence or approval is missing. A successful
+  demo or software test cannot close this step.
+
 ## Browser delivery
 
 The protected simulation covers the six-test set and separate NPC. The

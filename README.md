@@ -5,6 +5,9 @@ camera. Cả ba có sáu bài vận nhãn và NPC riêng. Các phiên bản dùn
 xử lý tín hiệu. Đây là nguyên mẫu kiểm chứng kỹ thuật. Độ chính xác lâm sàng và
 khả năng thay thế thiết bị đo chuyên dụng chưa được xác minh.
 
+**Chỉ thử với hồ sơ giả.** Không dùng kết quả để chẩn đoán, phân luồng hoặc
+quyết định điều trị. Xem [kế hoạch đánh giá trước khi dùng tại bệnh viện](docs/ROADMAP.md#hospital-evaluation).
+
 ## Chọn đúng bản
 
 - **Đánh giá qua web** tại [Vestibular Screening Aid](https://vestibular-review.little-crater.workers.dev/).

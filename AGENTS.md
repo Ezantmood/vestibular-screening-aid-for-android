@@ -2,6 +2,20 @@
 
 Working agreement for AI/human contributors. Details live in `docs/` — don't duplicate, link.
 
+## Patient safety comes first
+
+The teacher may propose this project for hospital evaluation. A wrong value,
+wrong eye or wrong chart could affect patient care. All builds remain technical
+previews for fictional records only. Never use them for diagnosis or treatment
+decisions. Read the [hospital evaluation plan](docs/ROADMAP.md#hospital-evaluation)
+before changing measurement, storage or reporting.
+
+- Identify what could go wrong and add a regression test for each affected failure
+  path. Check the live view, saved history and PDF. Preserve failed runs.
+- If signal quality, timing, units, laterality or chart identity is uncertain,
+  withhold the affected result and explain why. Never substitute zero or a prior
+  value. Report unresolved risks and stop clinical handoff until reviewed.
+
 ## Stack & target
 
 - Android-first. React Native + TypeScript + Expo SDK 57. Test device: Xiaomi Redmi Note 13 Pro 5G.
