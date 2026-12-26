@@ -22,9 +22,18 @@ import { ClinicProblem, type Change, type ChartView, type Identity } from './rec
 import { messageFor } from './strings';
 import { reopen } from './unlock';
 import { Workspace } from './Workspace';
+import { registerAssets } from './OfflineFiles';
+import { closePreview, gated, PreviewGate } from './PreviewGate';
 
-const auth = openAccount();
-
+let activeAccount: Auth | null = null;
+function lockPreview() {
+  try {
+    sessionStorage.removeItem(clockKey);
+  } catch {
+    /* No persistent session to restore. */
+  }
+  if (activeAccount) void signOut(activeAccount).catch(() => undefined);
+}
 function activeSince() {
   try {
     return Number(sessionStorage.getItem(clockKey));
@@ -46,7 +55,13 @@ function keepClock() {
   return stamp;
 }
 function Root() {
-  const [lang, setLang] = useState<Lang>('en');
+  const [auth] = useState(() => {
+    activeAccount = openAccount();
+    return activeAccount;
+  });
+  const [lang, setLang] = useState<Lang>(() =>
+    new URLSearchParams(location.search).get('lang') === 'vi' ? 'vi' : 'en',
+  );
   const [opening, setOpening] = useState(Boolean(auth));
   const [notice, setNotice] = useState('');
   const [session, setSession] = useState<{ who: Identity; fresh: boolean } | null>(null);
@@ -85,7 +100,10 @@ function Root() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [auth]);
+  useEffect(() => {
+    if (gated && session) registerAssets();
+  }, [session]);
   useEffect(() => {
     document.documentElement.lang = lang === 'vi' ? 'vi' : 'en-AU';
     document.title =
@@ -96,7 +114,7 @@ function Root() {
   if (opening)
     return (
       <p className="loading" role="status">
-        Opening…
+        {tr(lang)('Opening…', 'Đang mở…')}
       </p>
     );
   if (!session || !auth)
@@ -180,12 +198,13 @@ function SignedIn({
             'Tab đã khóa. Hãy đóng tab trước khi rời đi.',
           );
         }
-        exit(
+        const message =
           warning ||
-            (expired
-              ? tr(lang)('Session expired. Sign in again.', 'Phiên hết hạn. Đăng nhập lại.')
-              : ''),
-        );
+          (expired
+            ? tr(lang)('Session expired. Sign in again.', 'Phiên hết hạn. Đăng nhập lại.')
+            : '');
+        exit(message);
+        if (gated) closePreview(message);
       }
     },
     [auth, who, lang, exit],
@@ -427,9 +446,10 @@ function SignedIn({
   );
 }
 
-createRoot(document.getElementById('root')!).render(<Root />);
+createRoot(document.getElementById('root')!).render(
+  <PreviewGate lock={lockPreview}>
+    <Root />
+  </PreviewGate>,
+);
 
-if ('serviceWorker' in navigator)
-  void navigator.serviceWorker
-    .register('/offline.js', { scope: '/', updateViaCache: 'none' })
-    .catch(() => undefined);
+if (!gated) registerAssets();

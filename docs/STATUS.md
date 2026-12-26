@@ -43,6 +43,18 @@ Use `--webkit --mobile` for the mobile layout. Never publish a code or a key.
 
 ## Clinician browser preview
 
+The separate hosted preview has its own 30-minute code and a verified account
+step. All 20 assets pass through the server gate. The code, signed cookie and
+session key stay out of the URL and offline files. Only a verified login
+installs the hosted offline cache. Settings shows its availability. A mismatched
+asset blocks installation. Explicit logout clears the preview files and locks
+the account. Only a confirmed local wipe is allowed to delete the charts.
+
+Use `npm run test:preview -- --stale` with Chromium and add `--webkit` for WebKit.
+For a deployed build, `node scripts/verifyHosted.mjs preview` checks every file
+with and without a session. Supply the code on stdin. The `review` and `stage`
+checks compare with the latest local `npm run build:web` output. Never log stdin.
+
 `npm run web:clinic` serves the separate clinician preview on localhost.
 It reads only the six public Firebase fields from the Android setup. Use test
 accounts and fictional records only. The first verified user of this browser
@@ -147,7 +159,7 @@ full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
 The owner tests on Redmi Note 13 Pro 5G with the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.3.3-beta.1).
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.0-beta.1).
 Check each test independently before running the full set. Compare each test
 with its own v0.3.1 run, including image continuity at countdown, reacquisition,
 recorded signal and result. Confirm one-eye consent, pause, retakes and NPC.

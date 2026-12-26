@@ -873,3 +873,32 @@ html[lang] .clinic .workspace:has(.findings)::before {
 .camera-timing small {
   color: #d0e5e3;
 }
+
+.sign-in .exit-preview {
+  display: flex;
+  margin: 0 auto;
+}
+.preview-expiry {
+  margin: 8px auto;
+  max-width: 72rem;
+}
+body:has(.recording-layout) .preview-expiry {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  margin: 0;
+  padding: 0;
+}
+
+.clinic .offline-files {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.clinic .offline-files small:last-child {
+  font-variant-numeric: tabular-nums;
+}

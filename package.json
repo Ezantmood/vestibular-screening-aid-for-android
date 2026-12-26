@@ -75,7 +75,9 @@
     "test:vision": "node scripts/checkVision.mjs",
     "test:live": "node scripts/checkLive.mjs",
     "test:live-set": "node scripts/checkLiveSet.mjs",
-    "test:camera-layout": "node scripts/checkCameraLayout.mjs"
+    "test:camera-layout": "node scripts/checkCameraLayout.mjs",
+    "build:preview": "node scripts/clinicWorker.mjs build",
+    "test:preview": "node scripts/checkPreview.mjs"
   },
   "private": true,
   "overrides": {

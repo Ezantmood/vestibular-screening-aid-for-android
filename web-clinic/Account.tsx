@@ -19,6 +19,7 @@ import {
 import { normalizeEmail, emailError, passwordError } from '../src/auth/policy';
 import type { Lang } from '../src/clinic/types';
 import { Mark, Iris, tr } from '../web/ui';
+import { gated, closePreview } from './PreviewGate';
 import { messageFor } from './strings';
 import { identity, setAccountLanguage } from './services';
 import type { Identity } from './records';
@@ -67,6 +68,16 @@ export function AccessFrame({
         </div>
         <div className="account-card stack">{children}</div>
       </section>
+      {gated && change && (
+        <button
+          type="button"
+          className="plain exit-preview"
+          data-testid="exit-preview"
+          onClick={() => closePreview()}
+        >
+          {tx('Close technical preview', 'Đóng bản thử kỹ thuật')}
+        </button>
+      )}
       <p className="footnote">
         {tx(
           'For testing workflows only. Do not use for clinical decisions.',

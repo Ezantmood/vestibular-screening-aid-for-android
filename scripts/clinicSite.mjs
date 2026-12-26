@@ -6,19 +6,10 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseEnv } from 'node:util';
 import { listen, copyCommon, staticFile } from './site.mjs';
+import { clinicHeaders } from '../web-server/clinicHeaders.mjs';
 
 export const clinicOutput = resolve('dist/clinic');
-export const clinicHeaders = {
-  'Content-Security-Policy':
-    "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; media-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://firestore.googleapis.com; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'",
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'no-referrer',
-  'Cross-Origin-Resource-Policy': 'same-origin',
-  'X-Content-Type-Options': 'nosniff',
-  'X-Robots-Tag': 'noindex, nofollow, noarchive',
-  'Permissions-Policy': 'camera=(self), microphone=(), geolocation=(), payment=()',
-  'Cache-Control': 'private, no-store',
-};
+export { clinicHeaders };
 const keys = [
   'API_KEY',
   'AUTH_DOMAIN',
@@ -41,8 +32,10 @@ async function publicConfig() {
     }),
   );
 }
-export async function buildClinic(target = clinicOutput, config = undefined) {
+export async function buildClinic(target = clinicOutput, config = undefined, gated = false) {
   const values = config ?? (await publicConfig());
+  if (gated && !config && keys.some((k) => !values['EXPO_PUBLIC_FIREBASE_' + k]?.trim()))
+    throw Error('Complete public Firebase configuration required.');
   if (config && target === clinicOutput)
     throw Error('Test builds require a separate output directory.');
   await rm(target, { recursive: true, force: true });
@@ -77,6 +70,15 @@ export async function buildClinic(target = clinicOutput, config = undefined) {
   await copyCommon(target);
   for (const path of ['index.html', 'clinic.css'])
     await copyFile('web-clinic/' + path, target + '/' + path);
+  if (gated) {
+    const file = target + '/index.html';
+    const site = await readFile(file, 'utf8');
+    if (!site.includes('<head>')) throw Error('Preview marker missing');
+    await writeFile(
+      file,
+      site.replace('<head>', '<head><meta name="private-preview" content="1">'),
+    );
+  }
   await appendFile(
     target + '/licences.txt',
     '\n\nFirebase Web SDK\n' +
@@ -90,12 +92,28 @@ export async function buildClinic(target = clinicOutput, config = undefined) {
     .map((f) => resolve(f.parentPath, f.name).slice(target.length).replaceAll('\\', '/'))
     .sort();
   const hash = createHash('sha256');
-  for (const path of files) hash.update(path).update(await readFile(target + path));
+  const digests = {};
+  for (const path of files) {
+    const data = await readFile(target + path);
+    hash.update(path).update(data);
+    digests[path] = 'sha256-' + createHash('sha256').update(data).digest('base64');
+  }
   const handler = await readFile('web-clinic/offline.js', 'utf8');
   const version = hash.update(handler).digest('hex').slice(0, 16);
+  const index = (await readFile(target + '/index.html', 'utf8')).replace(
+    '<head>',
+    '<head><meta name="clinic-build" content="' +
+      version +
+      '"><meta name="file-count" content="' +
+      files.length +
+      '">',
+  );
+  await writeFile(target + '/index.html', index);
+  digests['/index.html'] = 'sha256-' + createHash('sha256').update(index).digest('base64');
   const worker = handler
     .replace("'BUILD_ID'", JSON.stringify(version))
-    .replace("'STATIC_PATHS'", JSON.stringify(files));
+    .replace("'GATED'", JSON.stringify(gated))
+    .replace("'STATIC_PATHS'", JSON.stringify(digests));
   if (!worker.includes(JSON.stringify(version)) || !worker.includes('"/index.html"'))
     throw Error('Offline manifest missing');
   await writeFile(target + '/offline.js', worker);

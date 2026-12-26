@@ -1,5 +1,5 @@
 import { strict as assert } from 'node:assert';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { setup } from './clinicHarness.mjs';
 import { cameraFixture, setInput, stopped } from './cameraFixture.mjs';
 const t = await setup({ context: { serviceWorkers: 'block' } });
@@ -51,6 +51,7 @@ try {
     raw,
     /local-test-only|@example|blob:|data:|test-app|landmarks|clinician|patient|deviceId|trackId|ownerUid/i,
   );
+  await writeFile(t.output + '/synthetic-timing.json', raw);
   console.log('Preview timing export', stats.source, stats.targetStatus);
   await t.shot('camera-timing');
   await setInput(t, 'dark');

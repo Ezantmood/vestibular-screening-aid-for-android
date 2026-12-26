@@ -1,3 +1,4 @@
+import { deployWorker, credentials } from './workerService.mjs';
 import { build } from 'esbuild';
 import { readdir, readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
@@ -68,81 +69,6 @@ export async function reviewWorker() {
   return { files, main, source, bytes, version };
 }
 
-export async function deploy({ account, token, stage, code, key, replace, instance }) {
-  const app = 'vestibular-review' + (stage ? '-stage' : '');
-  const marker = 'vestibular-simulation';
-  if (!/^[a-f0-9]{32}$/.test(account) || !token)
-    throw Error('Cloudflare account and Worker permissions required');
-  if (!/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}$/.test(code) || !/^[a-f0-9]{64}$/.test(key))
-    throw Error('Invalid review credentials');
-  const base =
-    'https://api.cloudflare.com/client/v4/accounts/' + account + '/workers/scripts/' + app;
-  const api = async (path, method = 'GET', body, headers = {}) => {
-    const response = await fetch(base + path, {
-      method,
-      body,
-      headers: { ...headers, Authorization: 'Bearer ' + token },
-    });
-    const result = await response.json();
-    if (
-      method === 'GET' &&
-      path === '/settings' &&
-      response.status === 404 &&
-      result.errors?.[0]?.code === 10007
-    )
-      return null;
-    if (!response.ok || !result.success) {
-      const reasons = result.errors?.map((e) => [
-        e.code,
-        String(e.message)
-          .replaceAll(code, '[redacted]')
-          .replaceAll(key, '[redacted]')
-          .slice(0, 320),
-      ]);
-      throw Error(
-        'Cloudflare ' + method + ' ' + path + ' ' + response.status + ' ' + JSON.stringify(reasons),
-      );
-    }
-    return result.result;
-  };
-  const prior = await api('/settings');
-  if (!replace && prior !== null) throw Error('Worker already exists. Refusing to overwrite.');
-  if (replace && (!prior?.tags?.includes(marker) || !prior.tags.includes('build-' + replace)))
-    throw Error('Previous version did not match. Check the deployment before replacing.');
-  const { version, main, bytes, files } = instance;
-  const form = new FormData();
-  const metadata = {
-    main_module: 'worker.mjs',
-    compatibility_date: '2026-12-01',
-    tags: [marker, 'build-' + version],
-    observability: { enabled: false },
-    bindings: [
-      { type: 'secret_text', name: 'ACCESS_CODE', text: code },
-      { type: 'secret_text', name: 'SESSION_KEY', text: key },
-      {
-        type: 'ratelimit',
-        name: 'ACCESS_LIMIT',
-        namespace_id: stage ? '3819061' : '3819062',
-        simple: { limit: 8, period: 60 },
-      },
-    ],
-  };
-  form.set('metadata', JSON.stringify(metadata));
-  form.set('worker.mjs', new Blob([main], { type: 'application/javascript+module' }), 'worker.mjs');
-  for (const { data, name } of files.values())
-    form.set(name, new Blob([data], { type: 'application/octet-stream' }), name);
-  await api('', 'PUT', form);
-  const address = await api(
-    '/subdomain',
-    'POST',
-    JSON.stringify({ enabled: true, previews_enabled: false }),
-    { 'Content-Type': 'application/json' },
-  );
-  if (!address.enabled || address.previews_enabled) throw Error('Unexpected workers.dev settings');
-  console.log('Published', app, version, bytes, 'compressed bytes. Preview URLs disabled.');
-  return version;
-}
-
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const action = process.argv[2];
   if (!['build', 'stage', 'review'].includes(action)) throw Error('Choose build, stage or review.');
@@ -150,17 +76,15 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const instance = await reviewWorker();
   console.log('Packed simulation', instance.version, instance.bytes, 'compressed bytes');
   if (action !== 'build') {
-    let input = '';
-    for await (const chunk of process.stdin) input += chunk;
-    const [code, key] = input.trim().split(/\s+/);
-    await deploy({
-      account: process.env.CLOUDFLARE_ACCOUNT_ID,
-      token: process.env.CLOUDFLARE_API_TOKEN,
-      stage: action === 'stage',
-      code,
-      key,
-      replace: process.env.REVIEW_PREVIOUS_BUILD,
-      instance,
+    const stage = action === 'stage';
+    await deployWorker({
+      ...(await credentials(process.env.REVIEW_PREVIOUS_BUILD)),
+      app: stage ? 'vestibular-review-stage' : 'vestibular-review',
+      marker: 'vestibular-simulation',
+      namespaceId: stage ? '3819061' : '3819062',
+      version: instance.version,
+      main: instance.main,
+      modules: instance.files.values(),
     });
   }
 }

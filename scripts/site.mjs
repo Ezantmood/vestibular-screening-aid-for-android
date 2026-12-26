@@ -105,7 +105,10 @@ export async function listen(handler, port = 0) {
         ...(method === 'GET' || method === 'HEAD' ? {} : { body: req, duplex: 'half' }),
       });
       const answer = await handler(request);
-      res.writeHead(answer.status, Object.fromEntries(answer.headers));
+      const headers = Object.fromEntries(answer.headers);
+      const set = answer.headers.getSetCookie();
+      if (set.length) headers['set-cookie'] = set;
+      res.writeHead(answer.status, headers);
       res.end(new Uint8Array(await answer.arrayBuffer()));
     } catch {
       res.writeHead(500);

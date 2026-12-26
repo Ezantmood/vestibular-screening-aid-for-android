@@ -23,8 +23,10 @@ export async function setup(options = {}) {
   const root = await mkdtemp(base + '/' + profile + '-');
   const output = resolve('artifacts/browser/clinic-' + profile);
   await mkdir(output, { recursive: true });
-  await buildClinic(root, fixtureConfig);
-  const server = await serveClinic(root, 0, true);
+  if (!options.prepare) await buildClinic(root, fixtureConfig);
+  const server = options.prepare
+    ? await options.prepare(root, fixtureConfig)
+    : await serveClinic(root, 0, true);
   const browser = await engine.launch({ timeout: 120000, ...options.launch });
   const context = await browser.newContext({
     viewport: name === 'webkit' ? { width: 390, height: 844 } : { width: 1380, height: 920 },

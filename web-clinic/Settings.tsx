@@ -16,6 +16,7 @@ import { resultDate } from '../src/clinic/reportValues';
 import { useClinic } from './context';
 import { tr } from '../web/ui';
 import { actionLabel, messageFor } from './strings';
+import { OfflineFiles } from './OfflineFiles';
 import { Feedback } from './Feedback';
 import { hasPlatformLock, setUpLocalLock } from './unlock';
 
@@ -258,6 +259,7 @@ export function Settings({ guide }: { guide: () => void }) {
                 'Tự đăng xuất sau 15 phút không hoạt động. Xóa dữ liệu trang có thể làm mất vĩnh viễn các hồ sơ tại trình duyệt này.',
               )}
             </p>
+            <OfflineFiles lang={lang} />
             <label className="check">
               <input
                 type="checkbox"

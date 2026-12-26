@@ -6,7 +6,7 @@ import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
 // Binary inspection only: no install, emulator, ADB, or network operation.
-const apk = resolve(process.argv[2] ?? 'artifacts/phone/vestibular-clinic.apk');
+const apk = resolve(process.argv[2] ?? 'artifacts/clinician/vestibular-clinic.apk');
 const sdk =
   process.env.ANDROID_HOME ??
   process.env.ANDROID_SDK_ROOT ??
@@ -21,9 +21,12 @@ const tools = resolve(root, version);
 const badging = execFileSync(resolve(tools, 'aapt'), ['dump', 'badging', apk], {
   encoding: 'utf8',
 });
-const versionCode = JSON.parse(readFileSync(new URL('../app.json', import.meta.url), 'utf8')).expo
-  .android.versionCode;
-assert.ok(badging.includes(`name='com.vestibular.screeningaid' versionCode='${versionCode}'`));
+const app = JSON.parse(readFileSync(new URL('../app.json', import.meta.url), 'utf8')).expo;
+assert.ok(
+  badging.includes(
+    `name='com.vestibular.screeningaid' versionCode='${app.android.versionCode}' versionName='${app.version}'`,
+  ),
+);
 const manifest = execFileSync(
   resolve(tools, 'aapt'),
   ['dump', 'xmltree', apk, 'AndroidManifest.xml'],
@@ -56,14 +59,13 @@ assert.ok(
   entries.split('\n').includes('assets/index.android.bundle'),
   'Embedded JS bundle missing',
 );
-const bundle = execFileSync('unzip', ['-p', apk, 'assets/index.android.bundle'], {
-  encoding: 'utf8',
-  maxBuffer: 64 * 1024 * 1024,
-});
-assert.ok(bundle.includes('vestibular-screening-aid'), 'Firebase project was not inlined');
 const measurementBundle = execFileSync('unzip', ['-p', apk, 'assets/index.android.bundle'], {
   maxBuffer: 64 * 1024 * 1024,
 });
+assert.ok(
+  measurementBundle.includes(Buffer.from('vestibular-screening-aid')),
+  'Firebase project was not inlined',
+);
 assert.ok(
   measurementBundle.includes(Buffer.from('eye-contour-pupil-v11')),
   'Current JS coordinate contract missing',

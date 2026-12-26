@@ -1,7 +1,7 @@
 import template from './access.html';
 import symbol from '../web/symbol.svg';
 
-export function signInPage(vi, status) {
+export function signInPage(vi, status, preview = false) {
   const tx = (en, vn) => (vi ? vn : en);
   const invalid = tx(
     'That code did not match. Check your invitation and try again.',
@@ -38,5 +38,24 @@ export function signInPage(vi, status) {
     described: message ? 'hint error' : 'hint',
     error: message ? '<p id="error" role="alert">' + message + '</p>' : '',
   };
+  if (preview)
+    Object.assign(fields, {
+      mode: tx('Technical preview', 'Bản thử kỹ thuật'),
+      title: tx('Technical preview access', 'Mở bản thử kỹ thuật'),
+      heading: tx('Camera and clinician workspace', 'Camera và hồ sơ thử nghiệm'),
+      description: tx(
+        'Use fictional records only. Camera access is optional and requires permission.',
+        'Chỉ dùng hồ sơ giả lập. Camera chỉ hoạt động khi bạn cấp quyền.',
+      ),
+      instruction: tx(
+        'Enter the technical access code for 30 minutes, then sign in with a verified test account.',
+        'Nhập mã thử kỹ thuật để mở phiên 30 phút, sau đó đăng nhập bằng tài khoản thử đã xác minh.',
+      ),
+      button: tx('Continue to sign in', 'Tiếp tục đăng nhập'),
+      footer: tx(
+        'For technical evaluation only. No patient data or clinical use.',
+        'Chỉ kiểm tra kỹ thuật. Không nhập dữ liệu bệnh nhân hoặc dùng trong khám chữa bệnh.',
+      ),
+    });
   return template.replace(/\{\{(\w+)\}\}/g, (_, field) => fields[field]);
 }
