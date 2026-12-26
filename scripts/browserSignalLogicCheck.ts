@@ -14,7 +14,13 @@ for (const hz of [30, 60, 119, 120, 240]) {
   assert.equal(report.received, hz);
   assert.equal(report.result, hz < 120 ? 'below-target' : 'candidate');
   assert.ok(meter.report('video-presentation', 240).result !== 'candidate');
-  if (hz === 120) assert.equal(meter.report('track-processor', 120, 4500).result, 'below-target');
+  if (hz === 120) {
+    assert.equal(meter.report('track-processor', 120, 4500).result, 'below-target');
+    const repeated = meter.report('track-processor', 120, undefined, 8);
+    assert.equal(repeated.result, 'below-target');
+    assert.equal(repeated.received, 118);
+    assert.equal(repeated.duplicates, 8);
+  }
   assert.equal(meter.add(4e6, 4000), false);
   assert.ok(meter.report('track-processor', 240).result !== 'candidate');
 }
@@ -62,8 +68,8 @@ console.log('Browser camera timing and pursuit reference checks passed (syntheti
 
 const fixtureValues: Record<ClinicTestId, [string, string]> = {
   'smooth-pursuit': ['0.95 0 0.86 0', '0.94 0 0.86 0'],
-  'horizontal-saccades': ['183 0.99 13.79 200 0.94 13.23', '183 0.99 13.79 200 0.94 13.23'],
-  'vertical-saccades': ['0.96 200 11.03', '0.96 200 11.03'],
+  'horizontal-saccades': ['183 0.99 13.79 200 0.95 13.23', '183 0.99 13.79 200 0.95 13.23'],
+  'vertical-saccades': ['0.97 200 11.03', '0.97 200 11.03'],
   'anti-saccade': ['0.11 89 200 133 9', '0.14 86 200 133 7'],
   'gaze-nystagmus': ['0.11 2.32 up', '0.11 2.32 up'],
   okn: ['0.07 0.14 0.75', '0.07 0.14 0.75'],

@@ -576,3 +576,300 @@
 .lab-meta .save-confirm:empty {
   display: none;
 }
+
+/* The narrow review layout uses a simulation badge. This origin never does. */
+html[lang] .clinic .workspace:has(.prep)::before,
+html[lang] .clinic .workspace:has(.findings)::before {
+  content: none;
+}
+.clinic .exam .lab-meta strong {
+  overflow-wrap: anywhere;
+}
+.clinic .exam .action-line a,
+.clinic .review-link {
+  color: var(--primary);
+  font-weight: 600;
+  line-height: 1.55;
+  text-underline-offset: 3px;
+}
+.clinic .exam .prep-main {
+  min-width: 0;
+}
+.clinic .exam .entry-list .entry {
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
+}
+.clinic .align-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: clamp(18px, 3vw, 42px);
+  align-items: start;
+  max-width: 1160px;
+}
+.align-layout > main h1 {
+  font-size: clamp(1.55rem, 3vw, 2.1rem);
+  line-height: 1.18;
+}
+.align-layout > main p,
+.align-layout .check {
+  font-size: 0.96rem;
+  line-height: 1.52;
+}
+.align-layout main .overline {
+  color: var(--primary);
+}
+.sensor-panel {
+  position: sticky;
+  top: 18px;
+  display: grid;
+  gap: 16px;
+  background: #0b353b;
+  color: white;
+  border-radius: 22px;
+  overflow: hidden;
+  padding: clamp(14px, 2vw, 24px);
+}
+.sensor-panel .line strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.sensor-panel .line .plain {
+  color: white;
+  border: 1px solid #8fb3b6;
+  background: transparent;
+}
+.sensor-panel .line .plain:hover {
+  background: #155257;
+}
+.sensor-panel .line .plain:focus-visible {
+  outline-color: #ffe066;
+}
+.sensor-panel .line .plain svg {
+  width: 18px;
+  height: 18px;
+}
+.camera-frame,
+.review-video {
+  width: fit-content;
+  max-width: 100%;
+  margin: auto;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #071d20;
+}
+.camera-frame video,
+.review-video video {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 50vh;
+  margin-inline: auto;
+}
+.review-video video {
+  max-height: 54vh;
+}
+.trail {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+.mirror {
+  transform: scaleX(-1);
+}
+.eye-mark {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid #83f4df;
+  box-shadow: 0 0 0 1px #052c2c;
+  color: #83f4df;
+  pointer-events: none;
+}
+.eye-mark.right {
+  color: #ffe066;
+  border-color: #ffe066;
+}
+.eye-mark b {
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 13px;
+  line-height: 20px;
+  min-width: 20px;
+  border-radius: 6px;
+  text-align: center;
+  background: #102b34;
+}
+.fps-box {
+  display: grid;
+  border-top: 1px solid #416366;
+  padding-top: 14px;
+  gap: 6px;
+}
+.camera-size,
+.fps-box small {
+  color: #d0e5e3;
+}
+.fps-box .line strong {
+  font-size: 1.24rem;
+  font-variant-numeric: tabular-nums;
+}
+.sensor-frame-only {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0.01;
+  pointer-events: none;
+}
+.signal-state,
+.live-status {
+  color: #ffdb8e;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 600;
+}
+.signal-state::before,
+.live-status::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: currentColor;
+}
+.steady {
+  color: #93efcf;
+}
+.clinic .stage {
+  z-index: 3;
+}
+.clinic .stage header {
+  height: 50px;
+  flex: none;
+  display: flex;
+  flex-wrap: nowrap;
+}
+.clinic .stage header strong {
+  width: 50%;
+  overflow-wrap: anywhere;
+  font-size: clamp(0.85rem, 2vw, 1rem);
+  line-height: 1.36;
+}
+.clinic .stage header span {
+  visibility: hidden;
+}
+.clinic .stage footer {
+  min-height: 48px;
+  flex: none;
+}
+.live-status {
+  position: fixed;
+  z-index: 4;
+  max-width: 43vw;
+  text-align: right;
+  right: max(16px, env(safe-area-inset-right));
+  top: max(16px, env(safe-area-inset-top));
+  height: 50px;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  pointer-events: none;
+}
+@media (max-width: 800px) {
+  .clinic .align-layout {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 580px;
+  }
+  .sensor-panel {
+    position: relative;
+    top: 0;
+    gap: 12px;
+  }
+  .camera-frame video {
+    max-height: 36vh;
+  }
+  .clinic .align-layout main {
+    gap: 14px;
+  }
+  .live-status {
+    font-size: 0.81rem;
+    gap: 6px;
+  }
+  .clinic .exam .prep {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-height: 440px) {
+  .live-status {
+    top: 8px;
+    height: 42px;
+  }
+  .clinic .stage header {
+    height: 42px;
+  }
+  .sensor-panel {
+    position: relative;
+    top: 0;
+  }
+}
+
+.clinic select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 38px;
+  background:
+    linear-gradient(45deg, transparent 50%, #285556 50%) right 20px center / 6px 6px no-repeat,
+    linear-gradient(135deg, #285556 50%, transparent 50%) right 14px center / 6px 6px no-repeat,
+    white;
+}
+.replay-control output {
+  font-variant-numeric: tabular-nums;
+}
+.replay-control input[type='range'] {
+  flex: 1 1 155px;
+  accent-color: var(--primary);
+  padding: 0;
+  cursor: pointer;
+}
+
+.resume-list {
+  margin-bottom: 22px;
+}
+.resume-list h2 {
+  margin-bottom: 7px;
+}
+
+.camera-timing {
+  font-size: 0.925rem;
+  font-variant-numeric: tabular-nums;
+}
+.camera-timing summary {
+  display: list-item;
+  cursor: pointer;
+  color: #d0e5e3;
+  padding-block: 9px;
+  min-height: 44px;
+}
+.camera-timing summary:focus-visible,
+.camera-timing button:focus-visible {
+  outline-color: #ffe066;
+}
+.camera-timing > div {
+  display: grid;
+  gap: 10px;
+}
+.camera-timing small {
+  color: #d0e5e3;
+}

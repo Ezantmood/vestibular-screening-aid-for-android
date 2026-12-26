@@ -1,3 +1,4 @@
+import { visionAssets } from './visionAssets.mjs';
 import { build } from 'esbuild';
 import { createHash } from 'node:crypto';
 import { appendFile, copyFile, readFile, writeFile, mkdir, rm, readdir } from 'node:fs/promises';
@@ -83,6 +84,7 @@ export async function buildClinic(target = clinicOutput, config = undefined) {
       '\n\nidb\n' +
       (await readFile('node_modules/idb/LICENSE', 'utf8')),
   );
+  await visionAssets(target);
   const files = (await readdir(target, { recursive: true, withFileTypes: true }))
     .filter((f) => f.isFile())
     .map((f) => resolve(f.parentPath, f.name).slice(target.length).replaceAll('\\', '/'))

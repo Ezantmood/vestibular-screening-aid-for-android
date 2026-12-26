@@ -1,12 +1,7 @@
 import type { BrowserCameraService, CameraFeed } from './CameraService';
 import { FrameRateMeter, WEB_CAMERA_TARGET_FPS, type CameraEvidence } from './frameRate';
 
-type TrackProcessorConstructor = new (options: {
-  track: MediaStreamTrack;
-  maxBufferSize?: number;
-}) => {
-  readable: ReadableStream<VideoFrame>;
-};
+import { frameSource, type Subscribe, type Subscription } from './browserFrames';
 
 function interrupt(message = 'interrupted') {
   return new DOMException(message, 'AbortError');
@@ -34,75 +29,38 @@ function stop(stream: MediaStream) {
   for (const track of stream.getTracks()) track.stop();
 }
 
-async function measureFrames(
-  track: MediaStreamTrack,
-  video: HTMLVideoElement,
-  stopSignal: AbortSignal,
+function measureFrames(
+  subscribe: Subscribe,
+  configured: number | null,
   durationMs: number,
 ): Promise<CameraEvidence> {
-  const meter = new FrameRateMeter();
-  const configured = track.getSettings().frameRate ?? null;
-  const Processor = (
-    globalThis as typeof globalThis & { MediaStreamTrackProcessor?: TrackProcessorConstructor }
-  ).MediaStreamTrackProcessor;
-  const clock = new AbortController();
-  const end = () => clock.abort(interrupt());
-  if (stopSignal.aborted) throw interrupt();
-  stopSignal.addEventListener('abort', end, { once: true });
-  const timer = setTimeout(end, durationMs + 3500);
-  let first: number | null = null;
-  const finished = (pts: number) => {
-    const now = performance.now();
-    first ??= now;
-    meter.add(pts, now);
-    return now - first >= durationMs;
-  };
-  try {
-    if (Processor) {
-      const reader = new Processor({ track, maxBufferSize: 1 }).readable.getReader();
-      const cancel = () => {
-        void reader.cancel().catch(() => undefined);
-      };
-      clock.signal.addEventListener('abort', cancel, { once: true });
-      try {
-        while (!clock.signal.aborted) {
-          const { value, done } = await reader.read();
-          if (done) throw interrupt('track-ended');
-          try {
-            if (finished(value.timestamp)) return meter.report('track-processor', configured);
-          } finally {
-            value.close();
-          }
+  return new Promise((resolve, reject) => {
+    const meter = new FrameRateMeter();
+    let active: Subscription | undefined;
+    let first: number | undefined;
+    const end = () => {
+      clearTimeout(timer);
+      active?.stop();
+    };
+    const fail = () => {
+      end();
+      reject(interrupt());
+    };
+    const timer = setTimeout(fail, durationMs + 3500);
+    try {
+      active = subscribe((frame) => {
+        if (!meter.add(frame.timestampUs, frame.receivedMs)) return;
+        first ??= frame.receivedMs;
+        if (active && frame.receivedMs - first >= durationMs) {
+          end();
+          resolve(meter.report(active.path, configured));
         }
-        throw interrupt();
-      } finally {
-        clock.signal.removeEventListener('abort', cancel);
-        await reader.cancel().catch(() => undefined);
-        reader.releaseLock();
-      }
+      }, fail);
+    } catch (error) {
+      end();
+      reject(error);
     }
-    if (typeof video.requestVideoFrameCallback !== 'function')
-      throw new DOMException('frame-timestamps', 'NotSupportedError');
-    return await new Promise<CameraEvidence>((resolve, reject) => {
-      let handle = 0;
-      const cancel = () => {
-        video.cancelVideoFrameCallback(handle);
-        reject(interrupt());
-      };
-      clock.signal.addEventListener('abort', cancel, { once: true });
-      const receive: VideoFrameRequestCallback = (_, frame) => {
-        if (clock.signal.aborted) return;
-        if (finished(Math.round(frame.mediaTime * 1e6))) {
-          clock.signal.removeEventListener('abort', cancel);
-          resolve(meter.report('video-presentation', configured));
-        } else handle = video.requestVideoFrameCallback(receive);
-      };
-      handle = video.requestVideoFrameCallback(receive);
-    });
-  } finally {
-    clearTimeout(timer);
-    stopSignal.removeEventListener('abort', end);
-  }
+  });
 }
 
 export const browserCamera: BrowserCameraService = {
@@ -140,6 +98,17 @@ export const browserCamera: BrowserCameraService = {
             width: { ideal: 1280 },
             height: { ideal: 720 },
             frameRate: { ideal: WEB_CAMERA_TARGET_FPS },
+            // The chosen lens takes priority over speed. Optional constraint
+            // sets keep a lower-rate technical preview usable on slower devices.
+            advanced: [
+              { facingMode: { exact: facing } },
+              {
+                frameRate: { min: WEB_CAMERA_TARGET_FPS },
+                width: { min: 640 },
+                height: { min: 480 },
+              },
+              { frameRate: { min: WEB_CAMERA_TARGET_FPS } },
+            ],
           },
         }),
         life.signal,
@@ -157,12 +126,15 @@ export const browserCamera: BrowserCameraService = {
       video.muted = true;
       video.srcObject = stream;
       await cancelable(video.play(), life.signal);
+      const subscribe = frameSource(track, video, life.signal);
       return {
         stream,
+        subscribe,
         configured: track.getSettings(),
         signal: life.signal,
         close,
-        measure: (duration) => measureFrames(track, video, life.signal, duration),
+        measure: (duration) =>
+          measureFrames(subscribe, track.getSettings().frameRate ?? null, duration),
       };
     } catch (error) {
       close();

@@ -63,6 +63,38 @@ variants for isolated Firebase responses and offline tests. Use
 for the JS storage adapter. The latter also accepts the old source directory
 after `--` to use its writer. These tests do not exercise a physical upgrade.
 
+## Browser camera checks
+
+Start a test with a consenting tester and fictional details only. A secure
+origin and explicit video permission are required. Select Frame timing in the
+preview to save aggregate timings after ten seconds. Compare received, configured
+and analysed rates separately. Record the actual device and browser separately.
+A display callback cannot certify capture. The software never marks hardware or
+clinical accuracy as verified.
+
+The camera worker runs a pinned, local Face Landmarker model for eye boundaries.
+Dark-pixel detection uses the original resolution. Nine points check observation
+coverage. The optional five further positions test the mapping. The full fit
+requires a reported camera mode. An unsuccessful fit requires explicit consent
+for relative movement only. The NPC distance comes from a ruler. A pause drops
+the interrupted take. Optional silent replay is temporary. Only processed results
+can enter the encrypted chart. Unfinished results expire after 24 hours, on
+the next chart access.
+
+Use Playwright Chromium and WebKit with synthetic inputs only:
+
+- `npm run test:vision` and `npm run test:camera-layout` check interruptions,
+  the aggregate export, eye labels and controls.
+- `npm run test:live -- --model --offline` runs the production model on a drawn
+  face. The tests below supply fixed eyelid contours to isolate pupil processing.
+- `npm run test:live -- --full --strict`, `npm run test:live -- --npc --strict`
+  and `npm run test:live-set` cover mapping, replay, notes, retakes and recovery.
+  Append `--webkit` to the Node commands or pass it after `--` through npm.
+  Strict tests fail if a good fixture loses coverage under machine load.
+- `npm run test:live -- --strict --lost-countdown --failed-retake` also checks
+  tracking loss before and after capture starts. A failed repeat preserves
+  the previous result and note without keeping the failed clip.
+
 ## Android clinician build
 
 The clinician app includes a six-test set, individual tests and a separate NPC
@@ -70,6 +102,9 @@ test. Accounts and local patient history support Vietnamese and English. Reports
 open from results and saved history, with comparable trends, PDF printing and
 Android sharing.
 
+- Repeating a saved item in a set replaces that slot after confirmation. An
+  invalid retake cannot overwrite an earlier usable recording. Independent
+  tests stay separate. A successful NPC requires a manual 0–40 cm reading.
 - Before each test, the normal flow records nine points and saves an observation
   summary. The optional full calibration runs the unchanged fit and independent
   checks. Only a valid mapping for the same camera and viewport can be used.

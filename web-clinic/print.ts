@@ -1,3 +1,4 @@
+import { retryCopy } from './capture/copy';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { fpsText } from './strings';
 import fontkit from '@pdf-lib/fontkit';
@@ -64,6 +65,7 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
   let page = doc.insertPage(0, [W, H]),
     next = 1,
     y = 0;
+  const personLine = [name, person?.externalId, person?.birthDate].filter(Boolean).join(' / ');
   function header() {
     page.drawRectangle({ x: 0, y: H - 7, width: W, height: 7, color: teal });
     page.drawText('Vestibular Screening Aid', {
@@ -95,6 +97,20 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       color: muted,
     });
     y = 90;
+    if (next > 1) {
+      page.drawText(tx('Recording summary, continued', 'Tóm tắt lượt ghi tiếp theo'), {
+        x: 40,
+        y: H - y,
+        font: bold,
+        size: 15,
+        color: ink,
+      });
+      y += 23;
+      let title = personLine;
+      while (bold.widthOfTextAtSize(title, 11) > 505) title = short(title, title.length - 1);
+      page.drawText(title, { x: 40, y: H - y, font: bold, size: 11, color: teal });
+      y += 26;
+    }
   }
   header();
   function room(height: number) {
@@ -143,11 +159,9 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
     y += 3;
   }
   paragraph(tx('Recording summary', 'Tóm tắt lượt ghi'), 'h1');
-  paragraph(
-    [owner.workplace, owner.name, owner.specialty].filter(Boolean).join(' / ') ||
-      'Vestibular Screening Aid',
-  );
-  paragraph([name, person?.externalId, person?.birthDate].filter(Boolean).join(' / '), 'h2');
+  const author = [owner.workplace, owner.name, owner.specialty].filter(Boolean).join(' / ');
+  if (author) paragraph(author);
+  paragraph(personLine, 'h2');
   paragraph(
     tx(
       'The following charts use browser camera data. Frame timing is estimated. The target is 120 received frames per second. No device or clinical accuracy is certified.',
@@ -155,8 +169,15 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
     ),
   );
   for (const [i, s] of entries.entries()) {
-    y += 14;
-    room(95);
+    if (entries.length >= 5 && i === 3 && next === 1) room(H);
+    y += 19;
+    room(entries.length >= 3 ? 130 : 95);
+    page.drawLine({
+      start: { x: 40, y: H - y + 18 },
+      end: { x: W - 40, y: H - y + 18 },
+      color: rgb(0.8, 0.88, 0.88),
+      thickness: 0.8,
+    });
     paragraph(i + 1 + '. ' + testInfo(lang, s.testId).title, 'h2');
     const ev = s.evidence;
     const eyes =
@@ -183,11 +204,49 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
           ? tx('Below target', 'Dưới mục tiêu')
           : tx('Unverified', 'Chưa xác nhận')),
     );
+    if (s.capture?.invalidReason) paragraph(retryCopy(lang, s.capture.invalidReason));
+    if (s.capture) {
+      paragraph(
+        tx(
+          'Video input, analysed frames, p95 tracking delay',
+          'Đầu vào video, số khung phân tích, độ trễ p95',
+        ) +
+          '   ' +
+          s.capture.width +
+          ' × ' +
+          s.capture.height +
+          ' / ' +
+          s.analysedFrames +
+          ' / ' +
+          (s.capture.p95LatencyMs?.toFixed(1) ?? '—') +
+          ' ms',
+      );
+      if (entries.length >= 3)
+        paragraph(
+          tx(
+            'Alignment points / analysed per second / max display gap',
+            'Điểm căn mắt / phân tích mỗi giây / khoảng vẽ lớn nhất',
+          ) +
+            '   ' +
+            [
+              s.calibration?.points ?? '—',
+              (s.durationMs ? (s.analysedFrames * 1000) / s.durationMs : 0).toFixed(1),
+              s.capture.maxDisplayGapMs.toFixed(1) + ' ms',
+            ].join(' / '),
+        );
+      if (entries.length >= 3 && ev.path === 'video-presentation')
+        paragraph(
+          tx(
+            'Display frames only. Camera rate is unknown.',
+            'Chỉ đếm khung hiển thị. Chưa biết tốc độ camera.',
+          ),
+        );
+    }
     if (entries.length < 3) {
       paragraph(
         tx(
-          'Unique frames / analysed / duplicated / gaps',
-          'Khung riêng / đã phân tích / lặp / gián đoạn',
+          'Frames / analysed / repeats / intervals over 12.5 ms',
+          'Khung / đã phân tích / lặp / khoảng trên 12,5 ms',
         ) +
           '   ' +
           [ev.frames, s.analysedFrames, ev.duplicates, ev.gaps].join(' / '),
@@ -220,7 +279,7 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
     }
     if (s.clinicianNote) {
       if (entries.length < 3) paragraph(tx('Clinician note', 'Ghi chú chuyên viên'), 'h2');
-      paragraph(s.clinicianNote);
+      paragraph((entries.length >= 3 ? tx('Note  ', 'Ghi chú  ') : '') + s.clinicianNote);
     }
   }
   return new Blob([new Uint8Array(await doc.save())], { type: 'application/pdf' });

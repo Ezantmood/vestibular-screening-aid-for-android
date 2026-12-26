@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { resolve } from 'node:path';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createMockUserToken } from '@firebase/util';
 import { chromium, webkit } from 'playwright';
 import { buildClinic, serveClinic } from './clinicSite.mjs';
@@ -17,8 +17,11 @@ export const fixtureConfig = {
 export async function setup(options = {}) {
   const engine = process.argv.includes('--webkit') ? webkit : chromium;
   const name = engine.name();
-  const root = resolve('artifacts/test-clinic/' + name);
-  const output = resolve('artifacts/browser/clinic-' + name);
+  const profile = name + (options.layout ? '-layout' : '');
+  const base = resolve('artifacts/test-clinic');
+  await mkdir(base, { recursive: true });
+  const root = await mkdtemp(base + '/' + profile + '-');
+  const output = resolve('artifacts/browser/clinic-' + profile);
   await mkdir(output, { recursive: true });
   await buildClinic(root, fixtureConfig);
   const server = await serveClinic(root, 0, true);
@@ -201,6 +204,7 @@ export async function setup(options = {}) {
     await context.close();
     await browser.close();
     server.close();
+    await rm(root, { recursive: true, force: true });
   };
   const debug = async () => {
     console.log({

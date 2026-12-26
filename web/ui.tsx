@@ -421,7 +421,7 @@ export function Details({
 export type ChartSession = Pick<
   ExamSession,
   'testId' | 'trace' | 'durationMs' | 'rows' | 'signal' | 'quality'
-> & { display?: DisplaySample[] };
+> & { display?: DisplaySample[]; capture?: { invalidReason?: string } };
 
 export function chartData(session: ChartSession, axis: 'x' | 'y') {
   const duration = session.durationMs ?? 10000;
@@ -524,6 +524,8 @@ export function Chart({ session, lang }: { session: ChartSession; lang: Lang }) 
 
 export function qualityName(lang: Lang, s: ChartSession) {
   const tx = tr(lang);
+  if (s.quality === 'INVALID' && s.capture?.invalidReason)
+    return tx('Recording unsuitable', 'Lượt ghi không đạt');
   if (s.quality === 'INVALID') return tx('Insufficient signal', 'Không đủ tín hiệu');
   if (s.quality === 'POOR_DATA') return tx('Limited signal', 'Tín hiệu hạn chế');
   if (s.quality === 'RECORDED') return tx('Signal recorded', 'Đã ghi tín hiệu');
@@ -551,11 +553,13 @@ export function Findings({ lang, session }: { lang: Lang; session: ChartSession 
         {session.signal && (
           <span>
             {(session.signal.observedMs / 1000).toFixed(1)}{' '}
-            {tx('s of usable signal', 'giây tín hiệu dùng được')}
+            {session.capture
+              ? tx('s of eye tracking', 'giây theo dõi mắt')
+              : tx('s of usable signal', 'giây tín hiệu dùng được')}
           </span>
         )}
       </div>
-      {missing && (
+      {missing && !session.capture?.invalidReason && (
         <p>
           {tx(
             'There is too little eye data to calculate the metrics. Retry the test with a complete signal.',

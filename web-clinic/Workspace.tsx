@@ -21,7 +21,8 @@ import { SavedReport, Trends } from './Reports';
 import { Settings } from './Settings';
 import { TestFlow } from './TestFlow';
 import type { ClinicTestId } from '../src/clinic/types';
-import type { Result } from './records';
+import type { Result, TrialDraft } from './records';
+import { resultDate } from '../src/clinic/reportValues';
 
 type Route =
   | { page: 'records' | 'history' | 'settings' }
@@ -29,7 +30,7 @@ type Route =
   | { page: 'edit'; id?: string }
   | { page: 'tests'; id: string | null }
   | { page: 'report'; id: string; returnTo: string | null }
-  | { page: 'run'; id: string | null; tests: ClinicTestId[] };
+  | { page: 'run'; id: string | null; tests: ClinicTestId[]; initial?: TrialDraft };
 
 export function Workspace({ online, success }: { online: boolean; success: string | null }) {
   const { view, lang, busy, commit, lock, logout } = useClinic(),
@@ -73,6 +74,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
     return (
       <TestFlow
         plan={route.tests}
+        initial={route.initial}
         patient={patient ?? null}
         cancel={() => nav.tests(route.id)}
         done={() => (route.id ? nav.patient(route.id) : nav.history())}
@@ -164,6 +166,38 @@ export function Workspace({ online, success }: { online: boolean; success: strin
             {view.profile.name || view.profile.email}
           </span>
         </div>
+        {(route.page === 'records' || route.page === 'tests' || route.page === 'history') &&
+          view.drafts.length > 0 && (
+            <section className="sheet resume-list">
+              <h2>{tx('Unfinished sessions', 'Phiên chưa hoàn tất')}</h2>
+              <small>
+                {tx(
+                  'Drafts stay on this device for up to 24 hours. Videos are excluded.',
+                  'Bản nháp lưu trên máy tối đa 24 giờ. Video không được lưu.',
+                )}
+              </small>
+              {view.drafts.map((d) => (
+                <button
+                  key={d.id}
+                  className="entry"
+                  data-testid="resume-draft"
+                  onClick={() =>
+                    setRoute({ page: 'run', id: d.patientId, tests: d.plan, initial: d })
+                  }
+                >
+                  <span>
+                    {tx('Resume', 'Tiếp tục')} {d.entries.length}/{d.plan.length}
+                  </span>
+                  <small>
+                    {view.patients.find((p) => p.id === d.patientId)?.name ??
+                      tx('Anonymous', 'Ẩn danh')}{' '}
+                    / {resultDate(new Date(d.updatedAt).toISOString(), lang)}
+                  </small>
+                  <ArrowRight />
+                </button>
+              ))}
+            </section>
+          )}
         {route.page === 'records' && <Records nav={nav} />}
         {route.page === 'edit' && (!route.id || patient) && (
           <RecordEditor

@@ -22,7 +22,13 @@ import Constants from 'expo-constants';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { useAuth } from '../../auth/AuthProvider';
-import { orderedBattery, type BatteryOutcomes } from '../../clinic/battery';
+import {
+  orderedBattery,
+  keepPrevious,
+  sameSlot,
+  mergeRecordedSessions,
+  type BatteryOutcomes,
+} from '../../clinic/battery';
 import { parseNpcCm } from '../../clinic/protocols';
 import { fill, flagLabel, readingFor, t, testInfo } from '../../clinic/copy';
 import { clinicLogoDataUri, pickAndSaveClinicLogo, removeClinicLogo } from '../../clinic/logoFile';
@@ -535,6 +541,19 @@ export default function ClinicApp() {
     setScreen({ id: 'calibrate' });
   }
 
+  const previousKept =
+    lang === 'vi'
+      ? 'Lượt đo lại không đủ dữ liệu. Bộ đo vẫn giữ kết quả và ghi chú trước đó.'
+      : 'The retake lacked usable data. The set keeps your earlier result and note.';
+
+  function rememberAttempt(attempt: ExamSession) {
+    setOutcomes((current) =>
+      keepPrevious(current[attempt.testId], attempt)
+        ? current
+        : { ...current, [attempt.testId]: attempt },
+    );
+  }
+
   function acceptResult(next: Pending) {
     setNpcInput(next.npcCm === null ? '' : String(next.npcCm));
     setNote('');
@@ -554,7 +573,11 @@ export default function ClinicApp() {
     setBanner(null);
     if (uid && draft?.batteryId && (draft.retaking || draft.index === draft.tests.length - 1)) {
       const session = toSession(attempt, draft, uid, '');
-      setOutcomes((current) => ({ ...current, [session.testId]: session }));
+      if (keepPrevious(outcomes[session.testId], session)) {
+        // A rejected clip must never be displayed alongside the earlier attempt.
+        setPending(null);
+        setBanner(previousKept);
+      } else rememberAttempt(session);
       setDraft({ ...draft, retaking: false });
       setScreen({ id: 'battery-summary' });
     } else {
@@ -630,6 +653,45 @@ export default function ClinicApp() {
     };
   }
 
+  async function storeAttempts(attempts: ExamSession[]) {
+    const replacing = sessions.filter(
+      (old) =>
+        old.issue !== 'skipped' &&
+        attempts.some((item) => item.id !== old.id && sameSlot(old, item)),
+    );
+    if (replacing.length) {
+      const approved = await new Promise<boolean>((resolve) =>
+        Alert.alert(
+          lang === 'vi' ? 'Thay kết quả đã lưu?' : 'Replace saved results?',
+          replacing.map((old) => testInfo(lang, old.testId).title).join(', ') +
+            '\n' +
+            (lang === 'vi'
+              ? 'Lần lưu này sẽ thay cả số đo và ghi chú cũ của bài đã đo lại.'
+              : 'This replaces the saved readings and notes for the repeated tests.'),
+          [
+            { text: t(lang, 'back'), style: 'cancel', onPress: () => resolve(false) },
+            {
+              text: lang === 'vi' ? 'Thay kết quả' : 'Replace',
+              style: 'destructive',
+              onPress: () => resolve(true),
+            },
+          ],
+          { cancelable: true, onDismiss: () => resolve(false) },
+        ),
+      );
+      if (!approved) return false;
+    }
+    await commit((data) => {
+      const items = attempts.map((entry) => {
+        const patient = entry.patientId === null ? null : permittedPatient(data, entry.patientId);
+        if (entry.patientId && !patient) throw new Error('Invalid patient.');
+        return { ...entry, ownerUid: patient?.ownerUid ?? entry.ownerUid };
+      });
+      data.sessions = mergeRecordedSessions(data.sessions, items, replacing);
+    });
+    return true;
+  }
+
   async function saveResult() {
     if (!uid || !draft || !pending || settings.demoMode || pending.savedId || writingResult.current)
       return;
@@ -642,14 +704,7 @@ export default function ClinicApp() {
     }
     const id = session.id;
     try {
-      await commit((data) => {
-        if (session.patientId) {
-          const patient = permittedPatient(data, session.patientId);
-          if (!patient) throw new Error('Invalid patient.');
-          session.ownerUid = patient.ownerUid;
-        }
-        data.sessions.push(session);
-      });
+      if (!(await storeAttempts([session]))) return;
       setPending({ ...measured, savedId: id });
       setBanner(t(lang, 'saved'));
       confirmSave();
@@ -755,6 +810,10 @@ export default function ClinicApp() {
 
   function repeatTest() {
     if (writingResult.current) return;
+    if (draft?.batteryId && screen.id === 'report') {
+      const attempt = buildPreview();
+      if (attempt) rememberAttempt(attempt);
+    }
     setPending(null);
     setCalibration(undefined);
     setTestCalibration(null);
@@ -777,7 +836,7 @@ export default function ClinicApp() {
     const next = draft.index + 1;
     if (draft.batteryId) {
       const attempt = buildPreview();
-      if (attempt) setOutcomes((current) => ({ ...current, [attempt.testId]: attempt }));
+      if (attempt) rememberAttempt(attempt);
     }
     setPending(null);
     setNote('');
@@ -840,14 +899,7 @@ export default function ClinicApp() {
     writingResult.current = true;
     setSavingBattery(true);
     try {
-      await commit((data) => {
-        for (const entry of battery) {
-          if (data.sessions.some((session) => session.id === entry.id)) continue;
-          const patient = entry.patientId === null ? null : permittedPatient(data, entry.patientId);
-          if (entry.patientId && !patient) throw new Error('Invalid patient.');
-          data.sessions.push({ ...entry, ownerUid: patient?.ownerUid ?? entry.ownerUid });
-        }
-      });
+      if (!(await storeAttempts(battery))) return;
       setBanner(t(lang, 'saved'));
       confirmSave();
     } catch {
@@ -1397,18 +1449,25 @@ export default function ClinicApp() {
     );
   } else if (screen.id === 'report' && pending) {
     const session = buildPreview();
+    const retained = !!(session?.batteryId && keepPrevious(outcomes[session.testId], session));
+    const rulerRequired =
+      pending.testId === 'npc' &&
+      pending.quality !== 'INVALID' &&
+      !pending.savedId &&
+      parseNpcCm(npcInput) === null;
     const patient = patientsForAccount.find((item) => item.id === session?.patientId);
     body = (
       <View style={styles.stack}>
         {session && <ResultDetails session={session} lang={lang} patientName={patient?.name} />}
         {pending.notice && <Text style={styles.warn}>{pending.notice}</Text>}
+        {retained && <Text style={styles.warn}>{previousKept}</Text>}
         {recordingReview()}
         {role === 'admin' && pending.eyeDiagnostics && (
           <EyeSignalDetails audit={pending.eyeDiagnostics} lang={lang} />
         )}
         {!settings.demoMode && (
           <>
-            {pending.testId === 'npc' && !pending.savedId && (
+            {pending.testId === 'npc' && pending.quality !== 'INVALID' && !pending.savedId && (
               <Field
                 label={t(lang, 'npcCm')}
                 value={npcInput}
@@ -1416,9 +1475,22 @@ export default function ClinicApp() {
                 keyboardType="decimal-pad"
               />
             )}
-            <Field label={t(lang, 'note')} value={note} multiline onChangeText={setNote} />
+            {rulerRequired && (
+              <Text style={styles.warn}>
+                {lang === 'vi'
+                  ? 'Nhập số đo thước từ 0 đến 40 cm trước khi lưu hoặc xuất PDF.'
+                  : 'Enter a ruler reading from 0 to 40 cm to save or export.'}
+              </Text>
+            )}
+            {!retained && (
+              <Field label={t(lang, 'note')} value={note} multiline onChangeText={setNote} />
+            )}
             {!pending.savedId ? (
-              <CameraButton title={t(lang, 'saveResult')} onPress={() => void saveResult()} />
+              <CameraButton
+                title={t(lang, 'saveResult')}
+                disabled={rulerRequired || retained}
+                onPress={() => void saveResult()}
+              />
             ) : (
               <CameraButton
                 title={t(lang, 'updateNote')}
@@ -1430,13 +1502,13 @@ export default function ClinicApp() {
             <CameraButton
               title={pdfBusy ? t(lang, 'makingPdf') : t(lang, 'pdf')}
               tone="secondary"
-              disabled={pdfBusy}
+              disabled={pdfBusy || rulerRequired || retained}
               onPress={() => void exportPdf('print')}
             />
             <CameraButton
               title={t(lang, 'share')}
               tone="secondary"
-              disabled={pdfBusy}
+              disabled={pdfBusy || rulerRequired || retained}
               onPress={() => void exportPdf('share')}
             />
           </>

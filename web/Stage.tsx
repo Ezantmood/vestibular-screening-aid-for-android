@@ -89,7 +89,9 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
         }
         endpoint.live?.start(start, width);
       }
-      if (t >= RECORD_MS) {
+      // A display callback can arrive after its scheduled presentation time.
+      // Never register a late camera target past the recording window.
+      if (t >= RECORD_MS || (endpoint.live && performance.now() - start >= RECORD_MS)) {
         stopped = true;
         endpoint.finish();
         return;

@@ -49,6 +49,7 @@ export function stimulusAt(id: ClinicTestId, timeMs: number) {
 export function analyseMappedTrial(
   trial: Trial & { testId: MvpTestId },
   calibrationId: string,
+  confidence?: (eye: EyeTrace['eyeSide'], index: number) => number,
 ): Assessment {
   const session = beginStimulus(defaultStimulus(trial.testId), 0);
   for (const point of trial.display) {
@@ -72,7 +73,12 @@ export function analyseMappedTrial(
         x,
         y,
         decodedPtsUs: Math.round(tMs * 1000),
-        confidence: x === null || y === null ? 0 : 1,
+        confidence:
+          x === null || y === null
+            ? 0
+            : trial.source === 'simulation'
+              ? 1
+              : (confidence?.(eyeSide, frameIndex) ?? 0),
       })),
       { coordinateSpace: 'screen-normalized' },
     ),

@@ -48,7 +48,7 @@ import {
   traceFromSamples,
   visiblePatients,
 } from '../src/clinic/rules';
-import { orderedBattery } from '../src/clinic/battery';
+import { orderedBattery, mergeRecordedSessions, keepPrevious } from '../src/clinic/battery';
 import { signalLabel } from '../src/clinic/reportValues';
 import { summarizeEyeSignal, tracesFromProcessed } from '../src/clinic/trace';
 import {
@@ -317,6 +317,46 @@ function checks() {
   );
   assert.equal(replaced[0], pursuitResult);
   assert.equal(replaced[5], repeat);
+  const savedAttempt = { ...pursuitResult, batteryId: 'set-1', clinicianNote: 'original' };
+  const newAttempt = { ...savedAttempt, id: 'repeat', clinicianNote: 'new' };
+  const failed = { ...newAttempt, quality: 'INVALID' as const, rows: [] };
+  const untouched = { ...repeat, batteryId: 'set-1' };
+  const original = [savedAttempt, untouched];
+  assert.ok(keepPrevious(savedAttempt, failed));
+  assert.ok(keepPrevious(savedAttempt, { ...newAttempt, rows: [] }));
+  assert.equal(keepPrevious(savedAttempt, newAttempt), false);
+  assert.throws(() => mergeRecordedSessions(original, [failed], original));
+  assert.throws(() => mergeRecordedSessions(original, [newAttempt]));
+  assert.throws(() =>
+    mergeRecordedSessions(original, [newAttempt], [{ ...savedAttempt, clinicianNote: 'stale' }]),
+  );
+  assert.throws(() =>
+    mergeRecordedSessions(original, [{ ...newAttempt, ownerUid: 'other' }], original),
+  );
+  assert.throws(() =>
+    mergeRecordedSessions(original, [{ ...newAttempt, patientId: 'other' }], original),
+  );
+  assert.throws(() =>
+    mergeRecordedSessions(original, [{ ...savedAttempt, batteryId: 'other' }], original),
+  );
+  assert.throws(() => mergeRecordedSessions([...original, newAttempt], [newAttempt], original));
+  const merged = mergeRecordedSessions(original, [newAttempt, untouched], [savedAttempt]);
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0], newAttempt);
+  assert.equal(merged[1], untouched);
+  assert.equal(original[0].clinicianNote, 'original');
+  assert.equal(
+    mergeRecordedSessions(original, [{ ...savedAttempt, clinicianNote: 'stale' }])[0],
+    savedAttempt,
+  );
+  assert.equal(
+    mergeRecordedSessions([pursuitResult], [{ ...pursuitResult, id: 'different' }]).length,
+    2,
+  );
+  assert.equal(
+    mergeRecordedSessions([{ ...skipped('smooth-pursuit'), batteryId: 'set-1' }], [newAttempt])[0],
+    newAttempt,
+  );
   const batteryPdf = reportHtml({
     profile: null,
     patient: null,

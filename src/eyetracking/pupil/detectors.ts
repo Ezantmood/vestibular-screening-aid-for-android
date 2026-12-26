@@ -125,7 +125,7 @@ export function boxBlur(
 
 /** Value at quantile q (0–1) over a luminance buffer. */
 export function percentileValue(values: ArrayLike<number>, q: number): number {
-  const sorted = Array.from(values).sort((a, b) => a - b);
+  const sorted = Float64Array.from(values).sort();
   if (sorted.length === 0) {
     return 0;
   }

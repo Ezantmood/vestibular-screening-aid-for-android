@@ -54,18 +54,25 @@ export class FrameRateMeter {
     return true;
   }
 
-  report(path: CapturePath, configured: number | null, stoppedAt?: number): CameraEvidence {
+  report(
+    path: CapturePath,
+    configured: number | null,
+    stoppedAt?: number,
+    repeatedContent = 0,
+  ): CameraEvidence {
+    const suppressed = Math.min(this.frames, Math.max(0, Math.floor(repeatedContent)));
+    const distinct = this.frames - suppressed;
     const wallSpan = Math.max(this.lastWall, stoppedAt ?? this.lastWall) - this.firstWall;
     const mediaSpan = (this.lastPts - this.firstPts) / 1000;
-    const received = wallSpan > 0 && this.frames > 1 ? ((this.frames - 1) * 1000) / wallSpan : null;
+    const received = wallSpan > 0 && distinct > 1 ? ((distinct - 1) * 1000) / wallSpan : null;
     const mediaCadence = mediaSpan > 0 ? ((this.frames - 1) * 1000) / mediaSpan : null;
-    const enough = this.frames >= 2 && wallSpan >= 3000 && mediaSpan >= 3000;
+    const enough = distinct >= 2 && wallSpan >= 3000 && mediaSpan >= 3000;
     const result =
       !enough || received === null || mediaCadence === null
         ? 'unconfirmed'
         : Math.min(received, mediaCadence) < WEB_CAMERA_TARGET_FPS
           ? 'below-target'
-          : path !== 'track-processor' || this.duplicates > 0 || this.gaps > 0
+          : path !== 'track-processor' || suppressed > 0 || this.duplicates > 0 || this.gaps > 0
             ? 'unconfirmed'
             : 'candidate';
     return {
@@ -75,8 +82,8 @@ export class FrameRateMeter {
       received,
       mediaCadence,
       elapsedMs: wallSpan,
-      frames: this.frames,
-      duplicates: this.duplicates,
+      frames: distinct,
+      duplicates: this.duplicates + suppressed,
       gaps: this.gaps,
       longestGapMs: this.longest,
       result,

@@ -10,6 +10,7 @@ import type { DisplaySample } from '../src/clinic/assessment';
 export type WebResult = ExamSession & {
   source: 'simulation' | 'browser-camera';
   display?: DisplaySample[];
+  capture?: { invalidReason?: string };
 };
 export type PrintJob = {
   rows: WebResult[];
@@ -200,7 +201,9 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       word(
         (session.signal.observedMs / 1000).toFixed(1) +
           ' s  /  ' +
-          tx('Usable signal', 'Tín hiệu dùng được'),
+          (simulation
+            ? tx('Usable signal', 'Tín hiệu dùng được')
+            : tx('Tracked signal', 'Tín hiệu theo dõi')),
         edge + 280,
         208,
         10,
@@ -263,10 +266,15 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
     } else
       cursor =
         paragraph(
-          tx(
-            'Too little eye signal was observed. Repeat the test to calculate eye metrics.',
-            'Không đủ tín hiệu mắt. Thực hiện lại bài để tính chỉ số.',
-          ),
+          session.capture?.invalidReason
+            ? tx(
+                'Recording quality checks failed. See the recording summary and repeat the trial.',
+                'Lượt ghi không đạt. Xem tóm tắt bản ghi và thực hiện lại.',
+              )
+            : tx(
+                'Too little eye signal was observed. Repeat the test to calculate eye metrics.',
+                'Không đủ tín hiệu mắt. Thực hiện lại bài để tính chỉ số.',
+              ),
           cursor,
           11,
           width,
@@ -298,15 +306,20 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
     if (session.testId === 'npc')
       cursor =
         paragraph(
-          simulation
+          session.npcCm === null
             ? tx(
-                'The ruler value is a manually entered example. No distance was measured by camera.',
-                'Số đo thước là ví dụ nhập tay. Camera không đo khoảng cách.',
+                'No ruler reading is available. Distance is not calculated from video.',
+                'Không có số đo bằng thước. Khoảng cách không được tính từ video.',
               )
-            : tx(
-                'Distance was entered manually from a ruler.',
-                'Khoảng cách được nhập bằng tay từ thước.',
-              ),
+            : simulation
+              ? tx(
+                  'The ruler value is a manually entered example. No distance was measured by camera.',
+                  'Số đo thước là ví dụ nhập tay. Camera không đo khoảng cách.',
+                )
+              : tx(
+                  'Distance was entered manually from a ruler.',
+                  'Khoảng cách được nhập bằng tay từ thước.',
+                ),
           cursor,
           9.7,
           width,
@@ -328,10 +341,15 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
     if (cursor > 739) throw new Error('Report too long for one page');
     rule(746);
     paragraph(
-      tx(
-        'Colour bands use experimental thresholds. The curves show relative positions, not angles.',
-        'Màu chỉ ngưỡng thử nghiệm. Đường biểu diễn vị trí tương đối, không phải góc đo.',
-      ),
+      simulation
+        ? tx(
+            'Colours use trial thresholds. The curves show relative positions.',
+            'Màu chỉ ngưỡng thử nghiệm. Đường biểu diễn vị trí tương đối.',
+          )
+        : tx(
+            'The curves show relative positions. Clinical grading is disabled.',
+            'Đường biểu diễn vị trí tương đối. Đã tắt phân loại lâm sàng.',
+          ),
       758,
       9.2,
       width,

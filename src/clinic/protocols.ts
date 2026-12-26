@@ -1,5 +1,6 @@
 import {
   antiSaccadeScore,
+  formatMetric,
   meanOrNull,
   median,
   npcBreak,
@@ -477,7 +478,7 @@ function reading(
   source: 'relative' | 'estimated',
   digits = 2,
 ): MetricRow {
-  return { id, label, value: value.toFixed(digits), unit, source, flag: 'unscored' };
+  return { id, label, value: formatMetric(value, digits), unit, source, flag: 'unscored' };
 }
 
 /** Relative front-camera results, intentionally separate from calibrated results. */

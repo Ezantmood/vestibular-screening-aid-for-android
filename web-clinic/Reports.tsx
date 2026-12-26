@@ -11,6 +11,7 @@ import {
 import { Findings, GoBack, tr } from '../web/ui';
 import type { Result } from './records';
 import { useClinic } from './context';
+import { retryCopy } from './capture/copy';
 import { fpsText } from './strings';
 import { playConfirmation } from './services';
 
@@ -146,6 +147,31 @@ export function TechnicalResult({ entry }: { entry: Result }) {
           ? tx('Checked screen mapping.', 'Đã kiểm tra ánh xạ màn hình.')
           : tx('Relative positions only.', 'Chỉ có vị trí tương đối.')}
       </p>
+      {entry.capture && (
+        <p className="notice" data-testid="rate-result">
+          {evidence.result === 'below-target'
+            ? tx('Below 120 FPS.', 'Dưới 120 FPS.')
+            : tx('120 FPS is unverified.', 'Chưa xác nhận 120 FPS.')}{' '}
+          {tx(
+            'Technical values only. No clinical grading.',
+            'Chỉ báo số liệu kỹ thuật. Không phân loại lâm sàng.',
+          )}
+        </p>
+      )}
+      {entry.capture?.invalidReason && (
+        <p role="alert">{retryCopy(lang, entry.capture.invalidReason)}</p>
+      )}
+      {entry.capture &&
+        entry.quality !== 'INVALID' &&
+        entry.testId !== 'npc' &&
+        !entry.rows.some(hasMetricValue) && (
+          <p role="status">
+            {tx(
+              'No response met the calculation criteria. Check the directions and repeat the test.',
+              'Không có đáp ứng đủ điều kiện tính toán. Kiểm tra hướng dẫn và thực hiện lại.',
+            )}
+          </p>
+        )}
       <Findings lang={lang} session={entry} />
       {worst !== 'unscored' && <p>{readingFor(lang, worst)}</p>}
       {entry.testId === 'npc' && entry.npcCm !== null && (
@@ -169,11 +195,51 @@ export function TechnicalResult({ entry }: { entry: Result }) {
               ),
             ],
             [
-              tx('Frames / duplicates / gaps', 'Khung / lặp / gián đoạn'),
+              tx('Frames / repeats / intervals over 12.5 ms', 'Khung / lặp / khoảng trên 12,5 ms'),
               [evidence.frames, evidence.duplicates, evidence.gaps].join(' / '),
             ],
             [tx('Analysed frames', 'Số khung đã phân tích'), String(entry.analysedFrames)],
-            [tx('Longest gap', 'Gián đoạn dài nhất'), fmt(evidence.longestGapMs) + ' ms'],
+            ...(entry.capture
+              ? [
+                  [
+                    tx('Video input size', 'Kích thước đầu vào'),
+                    entry.capture.width + ' × ' + entry.capture.height,
+                  ],
+                  [
+                    tx('Analysed per second', 'Số khung phân tích mỗi giây'),
+                    fmt((entry.analysedFrames * 1000) / (entry.durationMs || 10000)),
+                  ],
+                  [
+                    tx('Tracking latency, median / p95', 'Độ trễ theo dõi, trung vị / p95'),
+                    fmt(entry.capture.medianLatencyMs) +
+                      ' / ' +
+                      fmt(entry.capture.p95LatencyMs) +
+                      ' ms',
+                  ],
+                  [
+                    tx(
+                      'Frames without analysis / repeated images',
+                      'Khung chưa phân tích / ảnh lặp',
+                    ),
+                    entry.capture.dropped + ' / ' + entry.capture.sameImages,
+                  ],
+                  [
+                    tx(
+                      'Drawn frames / longest display gap',
+                      'Khung hiển thị / khoảng ngắt dài nhất',
+                    ),
+                    entry.capture.displayFrames +
+                      ' / ' +
+                      fmt(entry.capture.maxDisplayGapMs) +
+                      ' ms',
+                  ],
+                  [tx('Result preparation', 'Xử lý kết quả'), fmt(entry.processingMs) + ' ms'],
+                ]
+              : []),
+            [
+              tx('Longest frame interval', 'Khoảng cách khung lớn nhất'),
+              fmt(evidence.longestGapMs) + ' ms',
+            ],
             [
               tx('Observation source', 'Nguồn quan sát'),
               evidence.path === 'track-processor'

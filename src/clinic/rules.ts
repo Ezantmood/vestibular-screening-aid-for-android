@@ -89,8 +89,17 @@ export function worstFlag(flags: Flag[]): Flag {
   return 'unscored';
 }
 
-const num = (value: number | null, digits = 2) =>
-  value === null || !Number.isFinite(value) ? '—' : value.toFixed(digits);
+// Display only. A calibrated coordinate round trip can put the same decimal
+// midpoint a few machine units either side of the tie (e.g. 0.945). Stabilise
+// that last arithmetic noise, then round halves away from zero. Quality and
+// reference thresholds always use the original unrounded measurements.
+export function formatMetric(value: number | null, digits = 2) {
+  if (value === null || !Number.isFinite(value)) return '—';
+  const factor = 10 ** digits;
+  const scaled = Number((Math.abs(value) * factor).toPrecision(14));
+  return ((Math.sign(value) * Math.round(scaled)) / factor).toFixed(digits);
+}
+const num = formatMetric;
 
 function row(id: string, label: string, value: string, unit: string, flag: Flag): MetricRow {
   return { id, label, value, unit, flag };

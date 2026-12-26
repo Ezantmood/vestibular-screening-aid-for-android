@@ -1,0 +1,136 @@
+import type { LiveHint } from '../../src/camera/landmarkFrame';
+import type { Lang } from '../../src/clinic/types';
+import type { LiveFailure } from './liveStream';
+import type { Check } from './calibration';
+import type { Result } from '../records';
+import { tr } from '../../web/ui';
+
+export function signalHint(lang: Lang, hint: LiveHint) {
+  const tx = tr(lang);
+  return {
+    NO_FACE: tx('Face the camera', 'Nhìn vào camera'),
+    MULTIPLE: tx('Only one person in view', 'Chỉ một người trong khung'),
+    FACE_PARTIAL: tx('Show the entire face', 'Đưa cả mặt vào khung'),
+    TOO_CLOSE: tx('Move back', 'Lùi ra xa'),
+    TOO_FAR: tx('Move closer', 'Lại gần hơn'),
+    OFF_CENTER: tx('Centre your face', 'Đưa mặt vào giữa'),
+    EYES_NOT_VISIBLE: tx('Check the eyes and lighting', 'Kiểm tra mắt và ánh sáng'),
+    ORDER: tx('Check camera orientation', 'Kiểm tra chiều camera'),
+    DARK: tx('Increase the lighting', 'Tăng ánh sáng'),
+    MOVING: tx('Keep your head still', 'Giữ đầu yên'),
+    ONE_EYE: tx('One eye visible', 'Chỉ thấy một mắt'),
+    STALE: tx('Waiting for fresh frames', 'Chờ khung mới'),
+    READY: tx('Tracking', 'Đang theo dõi'),
+  }[hint];
+}
+export function errorCopy(lang: Lang, reason: LiveFailure) {
+  const tx = tr(lang);
+  return {
+    permission: tx(
+      'Camera access is blocked. Allow camera access for this site in browser settings and try again.',
+      'Camera bị chặn. Cho phép trang này dùng camera trong cài đặt trình duyệt rồi thử lại.',
+    ),
+    engine: tx(
+      'Eye tracking could not load. Reconnect, reload and check WebGL support in this browser.',
+      'Không mở được bộ theo dõi mắt. Hãy kết nối mạng, tải lại và kiểm tra WebGL.',
+    ),
+    'no-device': tx(
+      'No video input was found. Connect a camera and try again.',
+      'Không tìm thấy đầu vào hình ảnh. Hãy kết nối camera và thử lại.',
+    ),
+    countdown: tx(
+      'Tracking was lost during the countdown. No recording was saved. Check lighting and hold still through the countdown.',
+      'Mất tín hiệu lúc đếm ngược. Chưa lưu lượt ghi. Kiểm tra ánh sáng và giữ yên trong thời gian đếm ngược.',
+    ),
+    interrupted: tx(
+      'Recording stopped and the unfinished take was discarded. Check alignment again to restart.',
+      'Đã dừng và xóa lượt ghi dở. Căn lại mắt trước khi bắt đầu lại.',
+    ),
+    unsupported: tx(
+      'Use HTTPS or localhost and a browser with camera, canvas and video timestamp support.',
+      'Dùng HTTPS hoặc localhost và trình duyệt hỗ trợ camera, canvas và mốc thời gian video.',
+    ),
+    busy: tx(
+      'The camera is busy. Close other camera apps before trying again.',
+      'Camera đang bận. Đóng ứng dụng khác đang dùng camera và thử lại.',
+    ),
+    geometry: tx(
+      'The view, camera or calibration changed. Keep the window still and repeat the alignment.',
+      'Khung hình, camera hoặc hiệu chỉnh đã thay đổi. Giữ nguyên cửa sổ và căn lại.',
+    ),
+    multiple: tx(
+      'More than one face appeared. The take was deleted. Keep only one person in view.',
+      'Phát hiện nhiều khuôn mặt. Đã xóa lượt ghi. Chỉ giữ một người trong khung.',
+    ),
+    stalled: tx(
+      'The video stopped updating. Close other apps or try another camera.',
+      'Video ngừng cập nhật. Đóng bớt ứng dụng hoặc thử camera khác.',
+    ),
+  }[reason];
+}
+export function checkCopy(lang: Lang, check: Check) {
+  const tx = tr(lang);
+  if (check.valid)
+    return tx(
+      'Mapping passed the five independent checks.',
+      'Ánh xạ đạt năm điểm kiểm tra độc lập.',
+    );
+  if (check.failedPoints)
+    return tx(
+      'Missing eye samples at ' +
+        check.failedPoints +
+        ' of nine positions. Adjust the light and repeat.',
+      'Thiếu tín hiệu ở ' +
+        check.failedPoints +
+        ' trong chín điểm. Cải thiện ánh sáng và thực hiện lại.',
+    );
+  if (!check.reason)
+    return tx(
+      'Nine positions observed. Only relative eye movement is available.',
+      'Đã quan sát chín điểm. Chỉ ghi chuyển động tương đối của mắt.',
+    );
+  return {
+    context: tx(
+      'Camera or timing information is missing.',
+      'Thiếu thông tin camera hoặc thời gian.',
+    ),
+    coverage: tx(
+      'Too few stable frames for screen mapping.',
+      'Không đủ khung ổn định để ánh xạ màn hình.',
+    ),
+    movement: tx(
+      'Head movement or unstable fixation invalidated mapping.',
+      'Đầu di chuyển hoặc nhìn không ổn định nên ánh xạ không đạt.',
+    ),
+    accuracy: tx(
+      'The independent mapping checks did not pass.',
+      'Ánh xạ không đạt kiểm tra độc lập.',
+    ),
+  }[check.reason];
+}
+export function retryCopy(lang: Lang, reason: NonNullable<Result['capture']>['invalidReason']) {
+  const tx = tr(lang);
+  if (!reason) return '';
+  return {
+    signal: tx(
+      'Check both the light and the selected eye. Keep the head centred throughout.',
+      'Kiểm tra ánh sáng và bên mắt đã chọn. Giữ đầu ở giữa suốt bài.',
+    ),
+    slow: tx(
+      'Too few frames were analysed. Try a faster camera or device and close other apps.',
+      'Quá ít khung được phân tích. Hãy thử camera hoặc thiết bị nhanh hơn và đóng bớt ứng dụng.',
+    ),
+    display: tx(
+      'Target animation was interrupted. Close other apps and repeat without changing tabs.',
+      'Hiển thị mục tiêu bị gián đoạn. Đóng bớt ứng dụng và thử lại, giữ nguyên thẻ.',
+    ),
+    clock: tx(
+      'Camera and target clocks drifted. Check the camera connection before retrying.',
+      'Đồng hồ camera và mục tiêu lệch nhau. Kiểm tra kết nối camera trước khi thử lại.',
+    ),
+    calibration: tx(
+      'Too few mapped samples. Hold the same position as during calibration and repeat.',
+      'Quá ít điểm ánh xạ. Giữ nguyên tư thế như lúc hiệu chỉnh rồi thử lại.',
+    ),
+  }[reason];
+}

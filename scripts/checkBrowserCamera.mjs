@@ -71,6 +71,79 @@ try {
     }, interrupt);
     assert.equal(stopped, true, interrupt);
   }
+  // A programmed video track tests the receiver under a high delivery
+  // rate without ever selecting a physical camera. Count what the browser
+  // delivered. A requested or generated cadence is never hardware evidence.
+  for (const cadence of [120, 60]) {
+    const synthetic = await page.evaluate(async (rate) => {
+      if (typeof MediaStreamTrackGenerator === 'undefined') return null;
+      const track = new MediaStreamTrackGenerator({ kind: 'video' });
+      const writer = track.writable.getWriter();
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 100;
+      const ctx = canvas.getContext('2d');
+      const original = navigator.mediaDevices.getUserMedia;
+      let feed;
+      let stopped = false;
+      let count = 0;
+      navigator.mediaDevices.getUserMedia = async () => new MediaStream([track]);
+      async function generate() {
+        const start = performance.now();
+        let previous = -1;
+        while (!stopped) {
+          const slot = Math.floor(((performance.now() - start) * rate) / 1000);
+          if (slot > previous) {
+            previous = slot;
+            ctx.fillStyle = 'teal';
+            ctx.fillRect(0, 0, 160, 100);
+            ctx.fillStyle = 'white';
+            ctx.fillRect(slot % 150, 40, 10, 10);
+            const image = new VideoFrame(canvas, { timestamp: Math.round((slot * 1e6) / rate) });
+            try {
+              await writer.write(image);
+              count++;
+            } finally {
+              image.close();
+            }
+          }
+          await new Promise((resolve) =>
+            setTimeout(
+              resolve,
+              Math.max(1, start + ((slot + 1) * 1000) / rate - performance.now()),
+            ),
+          );
+        }
+      }
+      const source = generate();
+      try {
+        feed = await window.testCamera.browserCamera.open(
+          document.querySelector('video'),
+          new AbortController().signal,
+        );
+        const result = await feed.measure(3800);
+        return { rate, count, result };
+      } finally {
+        stopped = true;
+        await source.catch(() => {});
+        feed?.close();
+        track.stop();
+        navigator.mediaDevices.getUserMedia = original;
+        await writer.close().catch(() => {});
+      }
+    }, cadence);
+    if (!synthetic) {
+      console.log('Synthetic track generator unavailable.');
+      break;
+    }
+    const { result, count } = synthetic;
+    assert.ok(result.frames > 1 && result.frames <= count);
+    assert.equal(result.requested, 120);
+    assert.ok(result.received > 0);
+    if (cadence < 120 || result.received < 120 || result.gaps || result.duplicates)
+      assert.notEqual(result.result, 'candidate');
+    console.log(JSON.stringify({ syntheticOnly: true, programmedFps: cadence, ...result }));
+  }
   const denied = await page.evaluate(async () => {
     const video = document.querySelector('video');
     navigator.mediaDevices.getUserMedia = async () => {

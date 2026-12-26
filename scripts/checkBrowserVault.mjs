@@ -107,6 +107,57 @@ for (const engine of [chromium, webkit]) {
           entries: [{ source: 'simulation', patientId: 'alpha', ownerUid: 'a' }],
         }),
       );
+      const partial = {
+        id: 'draft-b',
+        patientId: 'beta',
+        plan: ['smooth-pursuit'],
+        skipped: [],
+        entries: [
+          {
+            testId: 'smooth-pursuit',
+            id: 'first',
+            ownerUid: 'b',
+            patientId: 'beta',
+            source: 'browser-camera',
+            evidence: { requested: 120 },
+            trace: [],
+            quality: 'INVALID',
+            rows: [],
+            clinicianNote: '',
+          },
+        ],
+      };
+      const checkpoint = { type: 'checkpoint', value: partial };
+      const draft = await run(other, checkpoint);
+      if (draft.drafts.length !== 1 || (await run(actor, null)).drafts.length)
+        throw Error('Draft isolation');
+      await expected('permission', () => run(actor, { type: 'discard', id: partial.id }));
+      await expected('invalid', () =>
+        run(other, {
+          type: 'checkpoint',
+          value: { ...partial, entries: [{ ...partial.entries[0], clip: {} }] },
+        }),
+      );
+      for (const unexpected of [
+        { evidence: { requested: 120, video: {} } },
+        { trace: [{ eyeSide: 'left', points: [{ x: 0, y: 0, tMs: 0, mesh: [] }] }] },
+        { display: [{ x: 0, y: 0, tMs: 0, cameraId: 'not permitted' }] },
+        { capture: { image: [] } },
+        { calibration: { frames: [{}] } },
+        { signal: { eyeContour: [] } },
+        { quality: 'RECORDED', rows: [{ flag: 'unscored', label: { frame: 0 } }] },
+        { quality: 'RECORDED', rows: [{ flag: 'red' }] },
+      ]) {
+        const bad = { ...partial.entries[0], ...unexpected };
+        await expected('invalid', () =>
+          run(other, { type: 'checkpoint', value: { ...partial, entries: [bad] } }),
+        );
+        await expected('invalid', () => run(other, { type: 'results', entries: [bad] }));
+      }
+      await expected('invalid', () =>
+        run(other, { type: 'checkpoint', value: { ...partial, clip: {} } }),
+      );
+      await run(other, { type: 'discard', id: partial.id });
       let data = emptyChart();
       const day = 86400000,
         now = Date.now();
@@ -118,7 +169,18 @@ for (const engine of [chromium, webkit]) {
       if (data.patients.length !== 1) throw Error('Early purge');
       applyChange(data, actor, { type: 'purge' }, now + 30 * day);
       if (data.patients.length || data.sessions.length) throw Error('Purge incomplete');
-      return after.revision;
+      const drafts = emptyChart();
+      applyChange(drafts, other, open, now);
+      applyChange(drafts, other, { ...record, id: 'beta' }, now);
+      applyChange(drafts, other, checkpoint, now);
+      applyChange(drafts, other, { type: 'purge' }, now + day - 1);
+      if (drafts.drafts.length !== 1) throw Error('Draft expired early');
+      applyChange(drafts, other, { type: 'purge' }, now + day);
+      if (drafts.drafts.length) throw Error('Draft not purged');
+      applyChange(drafts, other, checkpoint, now + day);
+      applyChange(drafts, other, { type: 'logout', wipe: true }, now + day);
+      if (drafts.drafts.length) throw Error('Draft not wiped');
+      return (await run(actor, null)).revision;
     }, db);
     assert(ready > 0);
     await page.reload();

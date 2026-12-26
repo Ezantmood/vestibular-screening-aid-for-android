@@ -1,0 +1,207 @@
+import { analyseMappedTrial, coreTest, type DisplaySample } from '../../src/clinic/assessment';
+import { extendedRows, relativeCoreRows, RECORD_MS, parseNpcCm } from '../../src/clinic/protocols';
+import { median, newId } from '../../src/clinic/rules';
+import { summarizeEyeSignal } from '../../src/clinic/trace';
+import type { ClinicTestId, EyeTrace, NormGroup, MetricRow } from '../../src/clinic/types';
+import { relativeFeature } from '../../src/camera/landmarkFrame';
+import type { CalibrationMapper } from '../../src/eyetracking/calibration/calibration';
+import { processTrajectory } from '../../src/signals/processing';
+import { TEST_POLICY } from '../../src/tests/metrics/quality';
+import type { Result } from '../records';
+import type { Selection, Tape } from './liveStream';
+import { readEye, selectedSides, type Check } from './calibration';
+
+type Request = {
+  tape: Tape;
+  selection: Selection;
+  testId: ClinicTestId;
+  check: Check;
+  mapper: CalibrationMapper | null;
+  start: number;
+  display: DisplaySample[];
+  group: NormGroup;
+  ownerUid: string;
+  patientId: string | null;
+  batteryId?: string;
+  facing: 'user' | 'environment' | 'unknown';
+};
+const neutral = (rows: MetricRow[]) => rows.map((row) => ({ ...row, flag: 'unscored' as const }));
+export function noteRuler(entry: Result, value: string): Result {
+  const cm = parseNpcCm(value);
+  if (entry.testId !== 'npc' || entry.mode !== 'both' || entry.quality === 'INVALID' || cm === null)
+    throw Error('Manual ruler value required.');
+  const rows = entry.rows.map((r) => (r.id === 'npc' ? { ...r, value: cm.toFixed(1) } : r));
+  return { ...entry, rows, npcCm: cm };
+}
+
+export function analyseRecording(req: Request): Result {
+  const begin = performance.now();
+  const { tape, selection, testId, display, group, check, start, mapper } = req;
+  const width = check.context.viewportWidth;
+  const mapped = !!mapper;
+  if (testId === 'npc' && selection.mode !== 'both') throw Error('Two eyes required for NPC');
+  if (check.failedPoints || (mapped && (!check.valid || selection.mode !== 'both')))
+    throw Error('Calibration required');
+  const { frames, evidence } = tape;
+  const first = frames[0];
+  // Map measured PTS deltas to the first browser delivery. An unknown capture
+  // delay remains, so these times cannot certify exposure synchronisation.
+  const anchor = first ? first.receivedMs - start - first.decodedPtsUs / 1000 : 0;
+  const timed = frames.map((f) => ({ f, tMs: f.decodedPtsUs / 1000 + anchor }));
+  const drift = timed.some(
+    ({ f, tMs }, i) =>
+      !Number.isFinite(tMs) ||
+      (i > 0 &&
+        (f.decodedPtsUs <= frames[i - 1].decodedPtsUs ||
+          f.receivedMs < frames[i - 1].receivedMs)) ||
+      Math.abs(f.receivedMs - start - tMs) > 100,
+  );
+  const observed = timed.filter((p) => p.f.eyes && p.tMs >= 0 && p.tMs < RECORD_MS);
+  const latencies = observed.flatMap(({ f }) => f.latencyMs ?? []).sort((a, b) => a - b);
+  const traces = selectedSides(selection.mode).map((eyeSide) => {
+    const samples = observed.map(({ f, tMs }, frameIndex) => {
+      const eye = readEye(f, eyeSide);
+      const measured = mapper ? mapper(eye) : relativeFeature(eye, selection.inputMirrored);
+      return {
+        eyeSide,
+        frameIndex,
+        decodedPtsUs: Math.round(tMs * 1000),
+        x: measured?.x ?? null,
+        y: measured?.y ?? null,
+        confidence: measured
+          ? 'confidence' in measured
+            ? Number(measured.confidence)
+            : eye.confidence
+          : 0,
+      };
+    });
+    return { eyeSide, samples };
+  });
+  const mappedCore = mapped && coreTest(testId);
+  const eyes: EyeTrace[] = traces.map(({ eyeSide, samples }) => {
+    if (mappedCore)
+      return {
+        eyeSide,
+        points: samples.map((s) => ({ x: s.x, y: s.y, tMs: s.decodedPtsUs / 1000 })),
+      };
+    const data = processTrajectory(samples, {
+      coordinateSpace: mapped ? 'screen-normalized' : 'eye-roi-normalized',
+    });
+    return {
+      eyeSide,
+      points: data.samples.map((s) => ({
+        tMs: s.raw.decodedPtsUs! / 1000,
+        x: s.processedX,
+        y: s.processedY,
+      })),
+    };
+  });
+  const signal = summarizeEyeSignal(eyes);
+  const gaps = display.map((p, i) => p.tMs - (i ? display[i - 1].tMs : 0));
+  gaps.push(RECORD_MS - (display.at(-1)?.tMs ?? 0));
+  const maxDisplayGapMs = Math.max(...gaps);
+  const tooLittle = eyes.some((eye) => {
+    const available = summarizeEyeSignal([eye]);
+    return (
+      available.observedMs < TEST_POLICY.minTemporalCoverage * RECORD_MS ||
+      available.observedFrames < Math.max(8, TEST_POLICY.minCoverage * observed.length)
+    );
+  });
+  let invalidReason: NonNullable<Result['capture']>['invalidReason'];
+  if (drift) invalidReason = 'clock';
+  else if (
+    gaps.some((ms) => !Number.isFinite(ms) || ms < 0) ||
+    maxDisplayGapMs > TEST_POLICY.maxPresentationGapMs
+  )
+    invalidReason = 'display';
+  else if (observed.length < RECORD_MS / 45) invalidReason = 'slow';
+  else if (tooLittle) invalidReason = mapped ? 'calibration' : 'signal';
+  let rows: MetricRow[] = [];
+  let trace = eyes;
+  let quality: Result['quality'] = 'RECORDED';
+  if (!invalidReason) {
+    if (coreTest(testId) && mapper) {
+      const trial = analyseMappedTrial(
+        { testId, source: 'browser-camera', eyes, group, display, width, cm: null },
+        check.result?.id ?? '',
+        (side, i) => traces.find((t) => t.eyeSide === side)?.samples[i]?.confidence ?? 0,
+      );
+      if (trial.quality === 'INVALID') invalidReason = 'signal';
+      trace = trial.trace;
+      quality = trial.quality;
+      rows = trial.rows;
+    } else {
+      const changes = display.filter((f, i) => {
+        const p = display[i - 1];
+        return !p || p.x !== f.x || p.y !== f.y || p.stripe !== f.stripe;
+      });
+      rows = coreTest(testId)
+        ? relativeCoreRows(testId, eyes, display)
+        : extendedRows(
+            testId,
+            eyes,
+            group,
+            { cm: null, breakMs: null, recoveryMs: null },
+            mapped,
+            changes,
+            width,
+          );
+    }
+  }
+  const sameImages = frames.filter((f) => f.repeated).length;
+  const fpsEligible =
+    evidence.result === 'candidate' &&
+    !sameImages &&
+    evidence.path === 'track-processor' &&
+    observed.length === frames.length;
+  if (invalidReason) quality = 'INVALID';
+  else if (
+    !fpsEligible ||
+    signal.observedMs < RECORD_MS * TEST_POLICY.goodTemporalCoverage ||
+    !mapped
+  )
+    quality = 'POOR_DATA';
+  // Never convert an unverified recording into a red/green clinical flag.
+  // No face mesh, landmark pixels, camera identifier, video or calibration is saved.
+  return {
+    id: newId(),
+    testId,
+    patientId: req.patientId,
+    ownerUid: req.ownerUid,
+    batteryId: req.batteryId,
+    source: 'browser-camera',
+    mode: selection.mode,
+    quality,
+    mapping: mapped ? 'checked' : 'relative',
+    createdAt: new Date().toISOString(),
+    normGroup: group,
+    fps: evidence.received,
+    deviceModel: 'Browser',
+    durationMs: RECORD_MS,
+    trace,
+    signal: summarizeEyeSignal(trace),
+    rows: invalidReason ? [] : neutral(rows),
+    display: mapped ? display : undefined,
+    clinicianNote: '',
+    npcCm: null,
+    calibration: check.observation,
+    analysedFrames: observed.length,
+    processingMs: performance.now() - begin,
+    evidence:
+      evidence.result === 'candidate' && !fpsEligible
+        ? { ...evidence, result: 'unconfirmed' }
+        : evidence,
+    capture: {
+      width: check.context.width,
+      height: check.context.height,
+      facing: req.facing,
+      medianLatencyMs: median(latencies),
+      p95LatencyMs: latencies[Math.ceil(0.95 * latencies.length) - 1] ?? null,
+      sameImages,
+      displayFrames: display.length,
+      maxDisplayGapMs,
+      dropped: Math.max(0, frames.length - observed.length),
+      invalidReason,
+    },
+  };
+}

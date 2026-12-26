@@ -32,6 +32,7 @@
     "react-native-web": "^0.21.2"
   },
   "devDependencies": {
+    "@mediapipe/tasks-vision": "1.5.0",
     "@types/react": "~19.2.2",
     "@types/react-dom": "19.2",
     "axe-core": "^4.14.1",
@@ -70,7 +71,11 @@
     "test:clinic": "node scripts/checkClinic.mjs",
     "test:vault": "node scripts/checkBrowserVault.mjs",
     "test:records": "node scripts/checkClinicReports.mjs",
-    "test:android-store": "node scripts/checkAndroidStore.mjs"
+    "test:android-store": "node scripts/checkAndroidStore.mjs",
+    "test:vision": "node scripts/checkVision.mjs",
+    "test:live": "node scripts/checkLive.mjs",
+    "test:live-set": "node scripts/checkLiveSet.mjs",
+    "test:camera-layout": "node scripts/checkCameraLayout.mjs"
   },
   "private": true,
   "overrides": {

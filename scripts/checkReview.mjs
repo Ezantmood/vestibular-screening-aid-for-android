@@ -18,7 +18,7 @@ const ids = [
 const measures = [
   ['gain-left', '0.95'],
   ['lat-left', '183 ms'],
-  ['acc-v', '0.96'],
+  ['acc-v', '0.97'],
   ['err', '0.11'],
   ['direction', 'up'],
   ['asym', '0.07'],

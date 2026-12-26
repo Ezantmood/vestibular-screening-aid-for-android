@@ -1,3 +1,4 @@
+import type { Subscribe } from './browserFrames';
 import type { CameraEvidence } from './frameRate';
 
 export interface FrameInfo {
@@ -16,6 +17,7 @@ export interface CameraFeed {
   readonly stream: MediaStream;
   readonly configured: MediaTrackSettings;
   readonly signal: AbortSignal;
+  subscribe: Subscribe;
   measure(durationMs: number): Promise<CameraEvidence>;
   close(): void;
 }
