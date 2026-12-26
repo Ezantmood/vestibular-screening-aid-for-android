@@ -22,7 +22,6 @@ const actionLabels: Record<string, string> = {
   'Close preview': 'Đóng camera',
   'Open live preview': 'Mở camera',
   'Stop recording': 'Dừng và lưu video',
-  Back: '‹ Quay lại',
 };
 
 export function CameraButton({

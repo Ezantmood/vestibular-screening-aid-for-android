@@ -69,13 +69,7 @@ import {
   type Sex,
   type VaultData,
 } from '../../clinic/types';
-import {
-  audit,
-  deleteRecordingFile,
-  discardUnreadableVault,
-  updateVault,
-  wipeClinicalData,
-} from '../../clinic/vault';
+import { audit, deleteRecordingFile, updateVault, wipeClinicalData } from '../../clinic/vault';
 import type { CalibrationResult } from '../../eyetracking/calibration/types';
 import type { EyeTestResult } from '../../tests/metrics/types';
 import type { MvpTestId } from '../../tests/types';
@@ -194,7 +188,6 @@ export default function ClinicApp() {
   const [booted, setBooted] = useState(false);
   const [bootAttempt, setBootAttempt] = useState(0);
   const [locked, setLocked] = useState(false);
-  const [resetting, setResetting] = useState(false);
   const [nowMs, setNowMs] = useState(0);
   const [query, setQuery] = useState('');
   const [form, setForm] = useState<FormState>(blankForm);
@@ -295,18 +288,6 @@ export default function ClinicApp() {
       void deleteRecordingFile(clipUri);
     };
   }, [clipUri]);
-
-  async function resetVault() {
-    setResetting(true);
-    try {
-      await discardUnreadableVault();
-      setLocked(false);
-      setBooted(false);
-      setBootAttempt((value) => value + 1);
-    } finally {
-      setResetting(false);
-    }
-  }
 
   const profile = uid ? (vault.profiles.find((item) => item.uid === uid) ?? null) : null;
   const role: Role = profile?.role ?? 'clinician';
@@ -1859,15 +1840,17 @@ export default function ClinicApp() {
   if (locked) {
     return (
       <View style={styles.boot}>
-        <Text style={styles.body}>{t(lang, 'vaultLocked')}</Text>
-        <Text style={styles.body}>{t(lang, 'vaultResetHint')}</Text>
+        <Text style={styles.body}>{t(auth.language, 'vaultLocked')}</Text>
+        <Text style={styles.body}>{t(auth.language, 'vaultRetryHint')}</Text>
         <CameraButton
-          title={t(lang, 'vaultReset')}
-          disabled={resetting}
-          onPress={() => void resetVault()}
+          title={t(auth.language, 'vaultRetry')}
+          onPress={() => {
+            setBooted(false);
+            setBootAttempt((value) => value + 1);
+          }}
         />
         <CameraButton
-          title={t(lang, 'signOut')}
+          title={t(auth.language, 'signOut')}
           tone="secondary"
           onPress={() => void auth.logout()}
         />

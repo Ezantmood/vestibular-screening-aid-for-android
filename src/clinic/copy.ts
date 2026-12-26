@@ -92,7 +92,7 @@ const vi = {
   patientName: 'Tên bệnh nhân',
   admin: 'Quản trị',
   clinician: 'Người khám',
-  adult: 'Người lớn phương Tây (tham chiếu)',
+  adult: 'Người lớn phương Tây (thử nghiệm)',
   older: 'Người lớn tuổi',
   female: 'Nữ',
   male: 'Nam',
@@ -123,9 +123,8 @@ const vi = {
     'Đường vị trí mắt đã xử lý, không phải độ. Hai bài chuẩn dùng khung nhìn đã hiệu chỉnh. Bài khác dùng vùng mắt.',
   videoDeleted: 'Video gốc được xóa sau khi xử lý. Phần xem lại chỉ là đường đã lưu.',
   fpsMode: 'fps của chế độ camera',
-  durationNote:
-    'Máy này ghi 10 giây. Đề bài nêu khoảng 60 giây; xử lý video dài hơn sẽ không kịp trên điện thoại.',
-  limit120: 'Camera trước quay khoảng 120 fps, không phải 240 fps.',
+  durationNote: 'Mỗi lượt ghi kéo dài 10 giây.',
+  limit120: 'Tốc độ ghi phụ thuộc camera. Số khung hình thực nhận có thể khác cấu hình.',
   limitUnits: 'Vận tốc để ở phần khung nhìn mỗi giây và không được chấm theo độ/giây.',
   limitNpc: 'Số cm của NPC là số người khám đo bằng thước. Camera không đo được centimet.',
   tutorialHold: 'Cầm điện thoại thẳng, camera trước nhìn vào mặt, màn hình hướng về người được đo.',
@@ -208,9 +207,9 @@ const vi = {
   pdfFailed: 'Chưa tạo được PDF.',
   shareFailed: 'Máy không mở được bảng chia sẻ.',
   vaultLocked: 'Không mở được hồ sơ đã mã hóa. App không ghi đè file đó.',
-  vaultResetHint:
-    'File trên máy này không đọc được. Xóa file sẽ tạo hồ sơ trống. Tài khoản đăng nhập vẫn còn.',
-  vaultReset: 'Xóa file hỏng và tạo hồ sơ trống',
+  vaultRetryHint:
+    'Mở khóa thiết bị, kiểm tra dung lượng và thử lại. Nếu lỗi còn tiếp diễn, hãy liên hệ quản trị viên trước khi gỡ ứng dụng.',
+  vaultRetry: 'Thử mở lại hồ sơ',
   loading: 'Đang mở hồ sơ trên máy…',
   continueExam: 'Tiếp tục bộ bài',
   skipSave: 'Chuyển bài, không lưu',
@@ -315,7 +314,7 @@ const en: { [K in keyof typeof vi]: string } = {
   patientName: 'Patient name',
   admin: 'Admin',
   clinician: 'Clinician',
-  adult: 'Adult Western (reference)',
+  adult: 'Adult Western (experimental)',
   older: 'Older adult',
   female: 'Female',
   male: 'Male',
@@ -347,9 +346,9 @@ const en: { [K in keyof typeof vi]: string } = {
     'Processed eye position, not degrees. The two core tests use the calibrated viewport. Other tests use the eye region.',
   videoDeleted: 'The raw video is deleted after processing. Replay is the saved trace.',
   fpsMode: 'camera-mode fps',
-  durationNote:
-    'This phone records 10 seconds. The brief says about 60 seconds; a longer video would not finish processing here.',
-  limit120: 'The front camera records about 120 fps, not 240 fps.',
+  durationNote: 'Each recording lasts 10 seconds.',
+  limit120:
+    'The frame rate depends on the camera. The selected mode can differ from the rate recorded.',
   limitUnits:
     'Velocity stays in viewport fraction per second and is not scored against degrees per second.',
   limitNpc:
@@ -436,16 +435,16 @@ const en: { [K in keyof typeof vi]: string } = {
   pdfFailed: 'The PDF could not be created.',
   shareFailed: 'This phone could not open the share sheet.',
   vaultLocked: 'The encrypted chart could not be opened. The app will not overwrite that file.',
-  vaultResetHint:
-    'The file on this phone cannot be read. Deleting it starts an empty chart. The sign-in account stays.',
-  vaultReset: 'Delete the broken file and start an empty chart',
+  vaultRetryHint:
+    'Unlock your device, check free space and retry. If the problem persists, contact your administrator before uninstalling.',
+  vaultRetry: 'Retry opening records',
   loading: 'Opening the on-device chart…',
   continueExam: 'Continue the set',
   skipSave: 'Next test without saving',
   anonymousPatient: 'Anonymous',
   noCompare: 'There are not two sessions of the same test yet.',
   normLegend:
-    'Only gain, latency in ms, accuracy, and error rate are scored. Viewport velocity is not compared with degrees per second.',
+    'Colour bands use experimental thresholds, not validated clinical norms. Only gain, latency in ms, accuracy, and error rate are scored. Viewport velocity is not compared with degrees per second.',
   biometricTitle: 'Turn on fingerprint or face unlock?',
   biometricYes: 'Turn on quick unlock',
   biometricLater: 'Later',

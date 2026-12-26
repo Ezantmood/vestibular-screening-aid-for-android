@@ -39,6 +39,17 @@ assert.ok(!/\bsplit=/.test(badging.split('\n')[0]), 'Supply a single APK, not a 
 assert.ok(/^native-code:.*'arm64-v8a'/m.test(badging), 'Redmi arm64 libraries missing');
 assert.ok(badging.includes('android.permission.CAMERA'));
 assert.ok(badging.includes('android.permission.INTERNET'), 'Clinician sign-in needs INTERNET');
+for (const permission of [
+  'SYSTEM_ALERT_WINDOW',
+  'READ_EXTERNAL_STORAGE',
+  'WRITE_EXTERNAL_STORAGE',
+  'RECORD_AUDIO',
+]) {
+  assert.ok(
+    !badging.includes('android.permission.' + permission),
+    'Unexpected permission ' + permission,
+  );
+}
 assert.ok(!badging.includes('application-debuggable'), 'APK must not be debuggable');
 const entries = execFileSync('unzip', ['-Z', '-1', apk], { encoding: 'utf8' });
 assert.ok(

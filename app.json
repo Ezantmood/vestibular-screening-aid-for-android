@@ -2,7 +2,7 @@
   "expo": {
     "name": "Vestibular Screening Aid",
     "slug": "vestibular-screening-aid",
-    "version": "0.3.3",
+    "version": "0.4.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -11,7 +11,13 @@
     },
     "android": {
       "package": "com.vestibular.screeningaid",
-      "versionCode": 21,
+      "versionCode": 22,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.RECORD_AUDIO"
+      ],
       "allowBackup": false,
       "permissions": ["android.permission.CAMERA"],
       "adaptiveIcon": {

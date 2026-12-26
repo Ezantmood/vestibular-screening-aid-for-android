@@ -49,5 +49,10 @@
     "verify:dev": "node scripts/verifyDevelopmentApk.mjs",
     "release:prepare": "node scripts/prepareRelease.mjs"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "@expo/fingerprint": {
+      "minimatch": "11.0.27"
+    }
+  }
 }

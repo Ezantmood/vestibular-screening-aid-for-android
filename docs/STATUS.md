@@ -1,5 +1,16 @@
 # Status
 
+## Android and browser review
+
+The source baseline is Android 0.3.3 (39dc418). The browser target is 120 received
+frames per second. Keep the original Android FR-17 target (240 fps) separate.
+Neither configured frame rates nor simulation prove camera performance.
+The evaluation build is for synthetic data and must not accept real patient records.
+
+On Android 0.4.0, a locked chart can be retried without deleting the vault.
+Missing encryption keys and invalid collections block updates. The manifest
+excludes overlay, external storage and microphone permissions.
+
 ## Android clinician build
 
 The clinician app includes a six-test set, individual tests and a separate NPC

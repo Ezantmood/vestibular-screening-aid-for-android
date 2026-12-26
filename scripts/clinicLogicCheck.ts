@@ -1,3 +1,4 @@
+import { parseVault } from '../src/clinic/vaultData';
 import assert from './assert';
 import { decryptJson, encryptJson, newVaultKey } from '../src/clinic/crypto';
 import { readingFor, t } from '../src/clinic/copy';
@@ -576,3 +577,33 @@ function checks() {
 }
 
 checks();
+
+{
+  const chart = {
+    version: 1,
+    profiles: [],
+    patients: [patient({ id: 'demo', name: 'Sample' })],
+    sessions: [],
+    audit: [],
+    settingsByUid: {},
+  };
+  assert.equal(parseVault(JSON.stringify(chart)).patients[0].id, 'demo');
+  for (const patch of [
+    { version: 2 },
+    { sessions: null },
+    { patients: {} },
+    { patients: [chart.patients[0], chart.patients[0]] },
+    { patients: [{ ...chart.patients[0], ownerUid: '' }] },
+    { patients: [{ ...chart.patients[0], externalId: undefined }] },
+    { patients: [{ ...chart.patients[0], deletedAt: 'unknown' }] },
+    { profiles: [{ uid: 'a', role: 'owner', email: 'example@example.org' }] },
+    { sessions: [{ id: 'test', testId: 'npc' }] },
+    { audit: [null] },
+    { settingsByUid: [] },
+    { profiles: undefined },
+  ]) {
+    assert.throws(() => parseVault(JSON.stringify({ ...chart, ...patch })));
+  }
+  assert.ok(t('en', 'normLegend').includes('experimental'));
+  assert.ok(t('vi', 'normLegend').includes('thử nghiệm'));
+}

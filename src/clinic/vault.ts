@@ -5,6 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { decryptJson, encryptJson, newVaultKey } from './crypto';
 import { deleteTemporaryFile } from '../camera/temporaryRecording';
 import { emptyVault, type AuditEvent, type VaultData } from './types';
+import { parseVault } from './vaultData';
 import { isPurged } from './rules';
 
 const KEY = 'clinic-vault-key-v1';
@@ -14,11 +15,12 @@ const nativeVault = requireOptionalNativeModule<{
 let chain: Promise<unknown> = Promise.resolve();
 let keyTask: Promise<string> | null = null;
 
-function keyHex(): Promise<string> {
+function keyHex(create = false): Promise<string> {
   if (!keyTask) {
     keyTask = SecureStore.getItemAsync(KEY)
       .then(async (existing) => {
         if (existing) return existing;
+        if (!create) throw new Error('Chart key unavailable.');
         const created = newVaultKey();
         await SecureStore.setItemAsync(KEY, created);
         return created;
@@ -49,26 +51,18 @@ function vaultFile(): File {
 
 async function loadVault(): Promise<{ data: VaultData; writable: boolean }> {
   const file = vaultFile();
-  if (!file.exists) return { data: emptyVault(), writable: true };
+  if (!file.exists) {
+    // Android's AtomicFile may have retained a prior generation after interruption.
+    const incomplete = ['.bak', '.new'].some(
+      (ext) => new File(Paths.document, 'clinic-vault-v1.bin' + ext).exists,
+    );
+    return { data: emptyVault(), writable: !incomplete };
+  }
   try {
     const stored = await file.bytes();
     if (stored.byteLength === 0) return { data: emptyVault(), writable: false };
     const json = decryptJson(await keyHex(), bytesToUtf8(stored).trim());
-    const parsed = JSON.parse(json) as VaultData;
-    if (parsed.version !== 1 || !parsed || typeof parsed !== 'object') {
-      return { data: emptyVault(), writable: false };
-    }
-    const data: VaultData = {
-      version: 1,
-      profiles: Array.isArray(parsed.profiles) ? parsed.profiles : [],
-      patients: Array.isArray(parsed.patients) ? parsed.patients : [],
-      sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
-      audit: Array.isArray(parsed.audit) ? parsed.audit : [],
-      settingsByUid:
-        parsed.settingsByUid && typeof parsed.settingsByUid === 'object'
-          ? parsed.settingsByUid
-          : {},
-    };
+    const data = parseVault(json);
     purgeExpired(data);
     return { data, writable: true };
   } catch {
@@ -77,25 +71,14 @@ async function loadVault(): Promise<{ data: VaultData; writable: boolean }> {
 }
 
 export async function readVault(): Promise<VaultData> {
-  return (await loadVault()).data;
+  const loaded = await loadVault();
+  if (!loaded.writable) throw new Error('Chart unavailable.');
+  return loaded.data;
 }
 
 async function writeVault(data: VaultData): Promise<void> {
   if (!nativeVault?.writeClinicVault) throw new Error('The local storage module is unavailable.');
-  await nativeVault.writeClinicVault(encryptJson(await keyHex(), JSON.stringify(data)));
-}
-
-export async function discardUnreadableVault(): Promise<void> {
-  keyTask = null;
-  for (const name of [
-    'clinic-vault-v1.bin',
-    'clinic-vault-v1.bin.new',
-    'clinic-vault-v1.bin.bak',
-  ]) {
-    const file = new File(Paths.document, name);
-    if (file.exists) file.delete();
-  }
-  await SecureStore.deleteItemAsync(KEY).catch(() => undefined);
+  await nativeVault.writeClinicVault(encryptJson(await keyHex(true), JSON.stringify(data)));
 }
 
 export function updateVault(change: (data: VaultData) => void): Promise<VaultData> {
