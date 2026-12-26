@@ -67,7 +67,7 @@ export function Fixations({ stream, test, lang, mode, full, abort, cancel, finis
             fail('interrupted');
             return;
           }
-          if (!sameCalibrationContext(contextFor(stream, board), context)) {
+          if (!sameCalibrationContext(contextFor(stream, board, context), context)) {
             fail('geometry');
             return;
           }

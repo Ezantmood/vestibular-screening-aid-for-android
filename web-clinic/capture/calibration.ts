@@ -38,17 +38,40 @@ export function viewport(board: HTMLElement): Board {
     viewportTop: rect.top,
   };
 }
+// Some browsers continually re-estimate getSettings().frameRate. Compare that
+// metadata with the original alignment, never the previous frame. This is
+// strictly a configuration identity check, not a frame count or a quality gate.
+export function alignmentRate(reported: number | undefined, initial?: number): number {
+  if (reported === undefined) return 0;
+  if (!Number.isFinite(reported) || reported < 0) throw Error('Invalid camera rate');
+  if (initial !== undefined && initial > 0 && reported > 0 && Math.abs(reported - initial) < 0.01)
+    return initial;
+  return reported;
+}
+
 // This id is ephemeral and only refers to the open track. Do not persist a
 // camera ID, face box, geometry or regression in a browser chart.
-export function contextFor(stream: LiveStream, board: HTMLElement): CalibrationContext {
+export function contextFor(
+  stream: LiveStream,
+  board: HTMLElement,
+  initial?: CalibrationContext,
+): CalibrationContext {
   const track = stream.stream?.getVideoTracks()[0];
   if (!stream.size || !track || track.readyState !== 'live') throw Error('No live stream');
   const v = window.visualViewport;
-  const cameraId = [track.id, devicePixelRatio, v?.scale, v?.offsetLeft, v?.offsetTop].join('/');
+  const settings = track.getSettings();
+  const cameraId = [
+    track.id,
+    settings.facingMode,
+    devicePixelRatio,
+    v?.scale,
+    v?.offsetLeft,
+    v?.offsetTop,
+  ].join('/');
   return {
     ...stream.size,
     cameraId,
-    fps: track.getSettings().frameRate ?? 0,
+    fps: alignmentRate(settings.frameRate, initial?.fps),
     ...viewport(board),
     detectorId: 'percentile-dark',
     faceRotationDegrees: 0,

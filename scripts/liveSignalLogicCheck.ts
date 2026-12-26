@@ -15,7 +15,7 @@ import {
   SYNTHETIC_CONTEXT,
   syntheticEyeContour,
 } from '../src/tests/validation/selfChecks';
-import { checkFixations, mapperFor } from '../web-clinic/capture/calibration';
+import { alignmentRate, checkFixations, mapperFor } from '../web-clinic/capture/calibration';
 import { analyseRecording, noteRuler } from '../web-clinic/capture/analyse';
 import type { Visit } from '../web-clinic/capture/liveStream';
 import { simulateTrial } from '../src/clinic/simulation';
@@ -28,6 +28,23 @@ assert.equal(formatMetric(0.944999), '0.94');
 assert.equal(formatMetric(0.965), '0.97');
 assert.equal(formatMetric(null), '—');
 assert.equal(formatMetric(NaN), '—');
+// Chromium recalculates the setting of a generated 120 Hz video track.
+// A fractional metadata fluctuation must not cancel the nine-point sequence.
+const initialRate = 120.00102329389117;
+assert.equal(alignmentRate(initialRate), initialRate);
+assert.equal(alignmentRate(120.0009237287837, initialRate), initialRate);
+assert.equal(alignmentRate(119.9994256494102, initialRate), initialRate);
+assert.equal(alignmentRate(119.97, initialRate), 119.97);
+assert.equal(alignmentRate(60, initialRate), 60);
+assert.equal(alignmentRate(0, initialRate), 0);
+assert.equal(alignmentRate(undefined, initialRate), 0);
+assert.equal(alignmentRate(120, 0), 120);
+assert.throws(() => alignmentRate(Number.NaN, 120));
+assert.throws(() => alignmentRate(-1, 120));
+const actualCadence = new FrameRateMeter();
+for (let i = 0; i <= 1200; i++)
+  actualCadence.add(Math.round((i * 1e6) / 120), (i * 1000) / 119.999);
+assert.equal(actualCadence.report('track-processor', initialRate).result, 'below-target');
 const context = { ...SYNTHETIC_CONTEXT, viewportWidth: 360 };
 const takes = syntheticCalibrationTakes();
 const short = checkFixations(takes.slice(0, 9), context, 'both');
@@ -38,6 +55,7 @@ assert.equal(check.valid, true);
 const mapper = mapperFor(check, context, true);
 assert.ok(mapper);
 assert.throws(() => mapperFor(short, context, true));
+assert.throws(() => mapperFor(check, { ...context, fps: context.fps / 2 }, true));
 assert.throws(() => mapperFor(check, { ...context, cameraId: 'second' }, true));
 assert.throws(() => mapperFor(check, { ...context, viewportTop: context.viewportTop + 1 }, true));
 assert.throws(() =>

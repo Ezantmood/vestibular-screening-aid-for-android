@@ -162,7 +162,7 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
   function geometry() {
     const area = board.current?.querySelector<HTMLElement>('.stage-board');
     if (!area || !source) throw Error('No board');
-    return contextFor(source, area);
+    return contextFor(source, area, check?.context);
   }
   function start(clock: number, width: number) {
     try {

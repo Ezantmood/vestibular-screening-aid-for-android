@@ -102,7 +102,10 @@ export class LiveStream {
     return this.dims;
   }
   get configured() {
-    return this.feed?.configured.frameRate ?? null;
+    // A newly opened source may initially report a placeholder rate.
+    // Keep the current setting independent from timestamp-based measurements.
+    const rate = this.stream?.getVideoTracks()[0]?.getSettings().frameRate;
+    return rate !== undefined && Number.isFinite(rate) && rate > 0 ? rate : null;
   }
   get path() {
     return this.sub?.path ?? 'video-presentation';

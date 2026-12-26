@@ -144,6 +144,38 @@ try {
   await installDrawnLandmarks(t);
   await cameraFixture(t);
   await click('battery');
+  // Simulate a change of rate on the same synthetic track. Tiny fluctuations
+  // may be reported while the video mode and the 9-point view remain fixed.
+  await setupCamera();
+  await page.evaluate(() => {
+    const track = window.fixtureCamera.streams.at(-1).getVideoTracks()[0];
+    const settings = track.getSettings.bind(track);
+    window.fixtureCamera.reported = 120.00102329389117;
+    Object.defineProperty(track, 'getSettings', {
+      value: () => ({ ...settings(), frameRate: window.fixtureCamera.reported }),
+    });
+  });
+  await tapWhenReady(t, 'calibrate');
+  await get('alignment').waitFor();
+  await page.waitForFunction(() => document.querySelector('.dot')?.style.visibility === 'visible');
+  await page.evaluate(() => {
+    window.fixtureCamera.reported = 119.9994256494102;
+  });
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))),
+      ),
+  );
+  assert.equal(await get('alignment').count(), 1);
+  assert.equal(await get('camera-error').count(), 0);
+  await page.evaluate(() => {
+    window.fixtureCamera.reported = 60;
+  });
+  await get('camera-error').filter({ hasText: 'steady frame rate' }).waitFor({ timeout: 10000 });
+  assert.ok(await stopped(t));
+  assert.equal(await get('lab-result').count(), 0);
+  console.log(t.name, 'Kept alignment for metadata jitter, stopped on a change from 120 to 60.');
   // A second face while collecting must end the take and release camera access.
   await setupCamera();
   await tapWhenReady(t, 'calibrate');

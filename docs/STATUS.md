@@ -84,6 +84,13 @@ and analysed rates separately. Record the actual device and browser separately.
 A display callback cannot certify capture. The software never marks hardware or
 clinical accuracy as verified.
 
+The browser can re-estimate a live track's frame rate during alignment. Compare
+setting changes to the initial alignment with a tolerance below 0.01 fps only
+for identifying the same configuration. A larger change, new camera, change
+of facing direction or viewport requires realignment. The measured-rate gate
+still compares unrounded timestamps against 120 fps. No tolerance applies
+to it.
+
 The camera worker runs a pinned, local Face Landmarker model for eye boundaries.
 Dark-pixel detection uses the original resolution. Nine points check observation
 coverage. The optional five further positions test the mapping. The full fit
@@ -100,7 +107,8 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 - `npm run test:live -- --model --offline` runs the production model on a drawn
   face. The tests below supply fixed eyelid contours to isolate pupil processing.
 - `npm run test:live -- --full --strict`, `npm run test:live -- --npc --strict`
-  and `npm run test:live-set` cover mapping, replay, notes, retakes and recovery.
+  and `npm run test:live-set -- --recover --strict` cover mapping, replay,
+  notes, retakes, recovery, setting fluctuations and a 120-to-60 change.
   Append `--webkit` to the Node commands or pass it after `--` through npm.
   Strict tests fail if a good fixture loses coverage under machine load.
 - `npm run test:live -- --strict --lost-countdown --failed-retake` also checks

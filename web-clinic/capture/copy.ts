@@ -55,8 +55,8 @@ export function errorCopy(lang: Lang, reason: LiveFailure) {
       'Camera đang bận. Đóng ứng dụng khác đang dùng camera và thử lại.',
     ),
     geometry: tx(
-      'The view, camera or calibration changed. Keep the window still and repeat the alignment.',
-      'Khung hình, camera hoặc hiệu chỉnh đã thay đổi. Giữ nguyên cửa sổ và căn lại.',
+      'The view, camera settings or calibration changed. Keep the window still, wait for a steady frame rate and repeat the alignment.',
+      'Khung hình, cấu hình camera hoặc hiệu chỉnh đã thay đổi. Giữ nguyên cửa sổ, chờ tốc độ khung hình ổn định rồi căn lại.',
     ),
     multiple: tx(
       'More than one face appeared. The take was deleted. Keep only one person in view.',
