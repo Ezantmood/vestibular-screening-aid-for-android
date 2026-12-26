@@ -1,0 +1,166 @@
+@font-face {
+  font-family: Vietnam;
+  src: url(/400.ttf) format('truetype');
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: Vietnam;
+  src: url(/600.ttf) format('truetype');
+  font-weight: 600;
+  font-display: swap;
+}
+@font-face {
+  font-family: Vietnam;
+  src: url(/700.ttf) format('truetype');
+  font-weight: 700;
+  font-display: swap;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  font:
+    16px/1.55 Vietnam,
+    Arial,
+    sans-serif;
+  color: #103439;
+  background: #f5f8f8;
+}
+button,
+select,
+input,
+textarea {
+  font: inherit;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: white;
+  font-weight: 600;
+  background: #006d68;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  min-height: 48px;
+  padding: 11px 20px;
+  cursor: pointer;
+}
+button svg {
+  width: 19px;
+  height: 19px;
+}
+.first {
+  width: min(90%, 700px);
+  margin: 10vh auto;
+}
+.stage {
+  background: #142d3d;
+  color: white;
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+    max(16px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  overflow: auto;
+}
+.stage header,
+.stage footer {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.stage header {
+  justify-content: space-between;
+}
+.stage header span {
+  color: #abeddd;
+}
+.stage output {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}
+.stage-board {
+  isolation: isolate;
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  flex: 1;
+  min-height: 100px;
+}
+.stage .dot,
+.stage .stripes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  visibility: hidden;
+  will-change: transform;
+}
+.stage .dot {
+  width: 20px;
+  height: 20px;
+  background: #ffe066;
+  border-radius: 50%;
+}
+.stage .stripes {
+  left: -48px;
+  right: -48px;
+  height: 100%;
+  background: repeating-linear-gradient(90deg, #ffe066 0 24px, #142d3d 24px 48px);
+}
+.stage progress {
+  width: 100%;
+  height: 4px;
+  accent-color: #82e6c9;
+  border: 0;
+  background: #2c4757;
+}
+.stage progress::-webkit-progress-bar {
+  background: #2c4757;
+}
+.stage progress::-webkit-progress-value {
+  background: #82e6c9;
+}
+.stage button {
+  border-color: #8aa2af;
+  background: #213f50;
+  color: white;
+  padding: 8px 12px;
+}
+.step-message {
+  max-width: 28em;
+  text-align: center;
+}
+.step-message b {
+  font-size: clamp(32px, 8vmin, 68px);
+  font-variant-numeric: tabular-nums;
+}
+.step-message p {
+  margin: 8px auto;
+}
+:focus-visible {
+  outline: 3px solid #2073dc;
+  outline-offset: 4px;
+}
+.stage :focus-visible {
+  outline-color: #ffe066;
+}
+@media (max-height: 440px) {
+  .stage {
+    padding: 8px 16px;
+    gap: 5px;
+  }
+  .stage header,
+  .stage footer {
+    font-size: 14px;
+  }
+  .stage button {
+    min-height: 44px;
+  }
+}

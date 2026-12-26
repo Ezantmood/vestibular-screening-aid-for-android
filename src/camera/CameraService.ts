@@ -1,7 +1,5 @@
-// Camera abstraction layer.
-// Bootstrap intentionally has NO camera implementation (Expo Go compatible).
-// TODO (Phase 1): Camera2 capability probe, then Expo Dev Build + Kotlin module
-// for Camera2/high-speed access. See docs/ROADMAP.md.
+import type { CameraEvidence } from './frameRate';
+
 export interface FrameInfo {
   width: number;
   height: number;
@@ -12,8 +10,20 @@ export interface CameraService {
   probeCapabilities(): Promise<FrameInfo[]>;
 }
 
-export class UnimplementedCameraService implements CameraService {
-  async probeCapabilities(): Promise<FrameInfo[]> {
-    throw new Error('Camera not implemented in bootstrap.');
-  }
+// Native Camera2 and browser capture have different capability discovery.
+// Only the explicit live workflow may request a stream.
+export interface CameraFeed {
+  readonly stream: MediaStream;
+  readonly configured: MediaTrackSettings;
+  readonly signal: AbortSignal;
+  measure(durationMs: number): Promise<CameraEvidence>;
+  close(): void;
+}
+
+export interface BrowserCameraService {
+  open(
+    video: HTMLVideoElement,
+    signal: AbortSignal,
+    facing?: 'user' | 'environment',
+  ): Promise<CameraFeed>;
 }
