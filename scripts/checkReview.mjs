@@ -1,0 +1,200 @@
+import { strict as assert } from 'node:assert';
+import { readFile, mkdir } from 'node:fs/promises';
+import { resolve } from 'node:path';
+import { chromium, webkit } from 'playwright';
+import { PDFDocument } from 'pdf-lib';
+import { listen, staticFile, output } from './site.mjs';
+
+// Exercises the production bundle with real display time and no camera access.
+// Optional remote tests take the review code on stdin, never in a URL or argument.
+const ids = [
+  'smooth-pursuit',
+  'horizontal-saccades',
+  'vertical-saccades',
+  'anti-saccade',
+  'gaze-nystagmus',
+  'okn',
+];
+const measures = [
+  ['gain-left', '0.95'],
+  ['lat-left', '183 ms'],
+  ['acc-v', '0.96'],
+  ['err', '0.11'],
+  ['direction', 'up'],
+  ['asym', '0.07'],
+];
+const engine = process.argv.includes('--webkit') ? webkit : chromium;
+const mobile = process.argv.includes('--mobile');
+const external = process.env.REVIEW_URL;
+const short = process.argv.includes('--short');
+const folder = resolve(
+  'artifacts/browser',
+  engine.name() + (mobile ? '-mobile' : '-desktop') + (external ? '-remote' : '-local'),
+);
+await mkdir(folder, { recursive: true });
+const browser = await engine.launch({ timeout: 120000 });
+const local = external ? null : await listen((req) => staticFile(output, req.url));
+const url = external ?? local.url;
+let page;
+const errors = [];
+try {
+  page = await browser.newPage({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 920 },
+    isMobile: mobile,
+    hasTouch: mobile,
+    acceptDownloads: true,
+  });
+  page.setDefaultTimeout(60000);
+  const get = (id) => page.getByTestId(id);
+  const click = async (id) => get(id).click();
+  const image = (name) =>
+    page.screenshot({ path: folder + '/' + name + '.png', fullPage: true, timeout: 60000 });
+  page.on('pageerror', (err) => errors.push(err.name + ': ' + err.message.slice(0, 140)));
+  page.on('request', (req) => {
+    if (req.url().startsWith('http') && new URL(req.url()).origin !== new URL(url).origin)
+      errors.push('Third-party request');
+    if (req.method() === 'POST' && !['/access', '/logout'].includes(new URL(req.url()).pathname))
+      errors.push('Unexpected write');
+  });
+  await page.addInitScript(() => {
+    window.cameraCalls = 0;
+    if (navigator.mediaDevices)
+      navigator.mediaDevices.getUserMedia = async () => {
+        window.cameraCalls++;
+        throw Error('Camera requested by sample');
+      };
+    window.soundCalls = 0;
+    HTMLMediaElement.prototype.play = async function () {
+      window.soundCalls++;
+    };
+  });
+  const started = Date.now();
+  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
+  if (external) {
+    let supplied = '';
+    for await (const chunk of process.stdin) supplied += chunk;
+    const code = supplied.trim();
+    assert.ok(code.length >= 10);
+    await page.locator('input[name=code]').fill(code);
+    await page.locator('form[action="/access"] button[type=submit]').click();
+  }
+  await get('battery').waitFor();
+  console.log(
+    JSON.stringify({
+      engine: engine.name(),
+      version: browser.version(),
+      emulatedMobile: mobile,
+      entryMs: Date.now() - started,
+    }),
+  );
+  await page.evaluate(() => document.fonts.ready);
+  assert.equal(await page.locator('html').getAttribute('lang'), 'en-AU');
+  await image('home');
+  await click('profile');
+  await page.getByRole('button', { name: /Minh Nguyễn/ }).click();
+  async function save(name, count) {
+    const download = page.waitForEvent('download', { timeout: 75000 });
+    await click('pdf');
+    const file = await download;
+    const path = folder + '/' + name + '.pdf';
+    await file.saveAs(path);
+    const pdf = await PDFDocument.load(await readFile(path));
+    assert.equal(pdf.getPageCount(), count);
+    console.log(name, pdf.getPageCount(), 'pages');
+  }
+  async function run(id, scenario = 'complete') {
+    await get('start').waitFor();
+    if (scenario !== 'complete') await get('scenario').selectOption(scenario);
+    const start = Date.now();
+    await click('start');
+    await get('board').waitFor();
+    await get('result').waitFor({ timeout: 70000 });
+    const timeMs = Date.now() - start;
+    assert.ok(timeMs >= 12800);
+    assert.equal(
+      await get('result').getAttribute('data-quality'),
+      scenario === 'lost'
+        ? 'INVALID'
+        : scenario === 'gap'
+          ? 'POOR_DATA'
+          : ids.indexOf(id) >= 0 && ids.indexOf(id) < 2
+            ? 'GOOD_DATA'
+            : 'RECORDED',
+    );
+    const i = ids.indexOf(id);
+    if (i >= 0 && scenario === 'complete') {
+      const [key, value] = measures[i];
+      assert.equal(await page.locator('[data-metric="' + key + '"]').innerText(), value);
+    }
+    if (scenario === 'lost') {
+      assert.equal(await page.locator('[data-metric]').count(), 0);
+      assert.equal(await page.locator('.chart').count(), 0);
+    }
+    assert.equal(await page.evaluate(() => window.cameraCalls), 0);
+    console.log(id, scenario, timeMs);
+  }
+  if (!short) {
+    await click('battery');
+    for (const [i, id] of ids.entries()) {
+      await run(id);
+      if (i < ids.length - 1) await click('next');
+    }
+    await click('item-vertical-saccades');
+    await click('retry');
+    await run('vertical-saccades', 'gap');
+    assert.equal(await page.locator('.report-rail button').count(), 6);
+    assert.equal(await page.locator('.report-rail button:disabled').count(), 0);
+    assert.equal(
+      await page.locator('.report-rail button[aria-current=step]').getAttribute('data-testid'),
+      'item-vertical-saccades',
+    );
+    await image('set');
+    await save('set-en', 6);
+    await click('language');
+    await save('set-vi', 6);
+    assert.equal(await page.evaluate(() => window.soundCalls), 0);
+    await click('language');
+    await page.locator('.back').click();
+  }
+  await click('test-npc');
+  await run('npc');
+  assert.equal(await get('pdf').count(), 0);
+  await get('ruler').fill('42');
+  await click('apply');
+  await page.getByRole('alert').waitFor();
+  await get('ruler').fill('6,5');
+  await click('apply');
+  assert.equal(await page.locator('[data-metric=npc]').innerText(), '6.5 cm');
+  await save('npc-en', 1);
+  await image('npc');
+  await click('language');
+  await save('npc-vi', 1);
+  await page.locator('.back').click();
+  await click('test-smooth-pursuit');
+  await run('smooth-pursuit', 'lost');
+  await image('lost');
+  await save('lost-vi', 1);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await get('battery').waitFor();
+  assert.equal(await page.locator('.recent').count(), 0);
+  assert.equal(await page.evaluate(() => window.cameraCalls), 0);
+  assert.deepEqual(errors, []);
+  console.log('Evaluation workflow passed');
+} catch (error) {
+  if (page) {
+    await page.screenshot({ path: folder + '/failure.png' }).catch(() => undefined);
+    console.error(
+      'UI state',
+      await page
+        .locator('body')
+        .innerText({ timeout: 3000 })
+        .then((t) => t.slice(-340))
+        .catch(() => ''),
+      errors,
+    );
+  }
+  throw error;
+} finally {
+  await browser.close();
+  local?.close();
+}

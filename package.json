@@ -61,7 +61,8 @@
     "verify:dev": "node scripts/verifyDevelopmentApk.mjs",
     "release:prepare": "node scripts/prepareRelease.mjs",
     "build:web": "node scripts/site.mjs",
-    "test:camera": "node scripts/checkBrowserCamera.mjs"
+    "test:camera": "node scripts/checkBrowserCamera.mjs",
+    "test:review": "npm run build:web && node scripts/checkReview.mjs"
   },
   "private": true,
   "overrides": {

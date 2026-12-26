@@ -369,7 +369,7 @@ export function Details({
   const npc = id === 'npc' && simulation;
   return (
     <>
-      <GoBack lang={lang} onClick={back} />
+      <GoBack lang={lang} onClick={back} label={tx('Back', 'Quay lại')} />
       <section className="prep page-content">
         <div className="prep-art">
           <span className="overline">

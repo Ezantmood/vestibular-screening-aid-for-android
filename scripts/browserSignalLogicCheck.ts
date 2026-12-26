@@ -1,7 +1,8 @@
 import assert from './assert';
 import { plotTrace, tracePath } from '../src/clinic/design';
 import { FrameRateMeter, WEB_CAMERA_TARGET_FPS } from '../src/camera/frameRate';
-import { simulateTrial } from '../src/clinic/simulation';
+import { BATTERY, type ClinicTestId } from '../src/clinic/types';
+import { simulateTrial, replaceTrial } from '../src/clinic/simulation';
 import { stimulusAt } from '../src/clinic/assessment';
 import { defaultStimulus, targetAt } from '../src/tests/stimulus/engine';
 
@@ -58,3 +59,36 @@ console.log('Browser camera timing and pursuit reference checks passed (syntheti
   assert.equal(tracePath(parts, 300, 130).split('M').length, 4);
   assert.equal(plotTrace(series, 'y', 320).length, 2);
 }
+
+const fixtureValues: Record<ClinicTestId, [string, string]> = {
+  'smooth-pursuit': ['0.95 0 0.86 0', '0.94 0 0.86 0'],
+  'horizontal-saccades': ['183 0.99 13.79 200 0.94 13.23', '183 0.99 13.79 200 0.94 13.23'],
+  'vertical-saccades': ['0.96 200 11.03', '0.96 200 11.03'],
+  'anti-saccade': ['0.11 89 200 133 9', '0.14 86 200 133 7'],
+  'gaze-nystagmus': ['0.11 2.32 up', '0.11 2.32 up'],
+  okn: ['0.07 0.14 0.75', '0.07 0.14 0.75'],
+  npc: ['6.5 4142 7333', '6.5 — —'],
+};
+for (const id of [...BATTERY, 'npc'] as const) {
+  for (const signal of ['complete', 'gap', 'lost'] as const) {
+    const result = simulateTrial(id, signal, 'adult', id === 'npc' ? 6.5 : null);
+    assert.equal(result.source, 'simulation');
+    assert.equal(result.patientId, null);
+    assert.equal(result.fps, null);
+    assert.equal(
+      result.rows.map((r) => r.value).join(' '),
+      signal === 'lost' ? '' : fixtureValues[id][signal === 'gap' ? 1 : 0],
+    );
+    if (signal === 'gap') assert.equal(result.quality, 'POOR_DATA');
+    if (signal === 'lost') assert.equal(result.quality, 'INVALID');
+  }
+}
+assert.equal(simulateTrial('npc', 'complete').rows[0].value, '—');
+assert.throws(() => simulateTrial('npc', 'complete', 'adult', NaN));
+const six = BATTERY.map((id) => simulateTrial(id, 'complete'));
+const retake = replaceTrial(six, BATTERY, simulateTrial('vertical-saccades', 'lost'));
+assert.equal(retake.length, 6);
+assert.equal(retake[2].quality, 'INVALID');
+assert.equal(retake.filter((r, i) => r === six[i]).length, 5);
+assert.throws(() => replaceTrial(six, BATTERY, simulateTrial('npc', 'complete')));
+console.log('Seven deterministic protocols, all 21 signal cases and replacement semantics passed.');

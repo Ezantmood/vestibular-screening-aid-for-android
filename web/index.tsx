@@ -9,15 +9,19 @@ import {
   ClipboardList,
   Languages,
   LogOut,
-  RotateCcw,
   Settings2,
   UserRound,
 } from 'lucide-react';
 import { Stage } from './Stage';
-import { simulateTrial, type SimulationResult, type Scenario } from '../src/clinic/simulation';
+import {
+  replaceTrial,
+  simulateTrial,
+  type SimulationResult,
+  type Scenario,
+} from '../src/clinic/simulation';
 import type { ClinicTestId, Lang } from '../src/clinic/types';
-import { testInfo } from '../src/clinic/copy';
-import { Details, Findings, GoBack, Mark, Modal, TestMenu, tr } from './ui';
+import { SampleReport } from './SampleReport';
+import { Details, Mark, Modal, TestMenu, tr } from './ui';
 
 const sampleProfiles = ['Alex Taylor', 'Minh Nguyễn', 'Sam Lee'];
 type Screen = 'home' | 'prepare' | 'run' | 'report';
@@ -34,22 +38,41 @@ function Simulation() {
   const [results, setResults] = useState<SimulationResult[]>([]);
   const [index, setIndex] = useState(0);
   const [last, setLast] = useState<SimulationResult[]>([]);
+  const [lastPlan, setLastPlan] = useState<ClinicTestId[]>([]);
+  const [retaking, setRetaking] = useState(false);
   const current = plan[index];
   const name = sampleProfiles[profile];
   const begin = (list: ClinicTestId[]) => {
     setPlan(list);
     setIndex(0);
+    setScenario('complete');
     setResults([]);
+    setRetaking(false);
     setScreen('prepare');
   };
+  const update = (result: SimulationResult) => {
+    const changed = replaceTrial(results, plan, result);
+    setResults(changed);
+    setLast(changed);
+    setLastPlan(plan);
+  };
   const finish = () => {
-    if (current !== 'smooth-pursuit') return;
-    const result = simulateTrial(current, scenario, profile === 2 ? 'older-adult' : 'adult');
-    setResults([result]);
-    setLast([result]);
+    update(simulateTrial(current, scenario, profile === 2 ? 'older-adult' : 'adult'));
     setScreen('report');
   };
+  const repeat = (id: ClinicTestId) => {
+    setIndex(plan.indexOf(id));
+    setScenario('complete');
+    setRetaking(true);
+    setScreen('prepare');
+  };
   const home = () => setScreen('home');
+  const resume = () => {
+    setPlan(lastPlan);
+    setIndex(0);
+    setResults(last);
+    setScreen('report');
+  };
   useEffect(() => {
     document.documentElement.lang = lang === 'en' ? 'en-AU' : 'vi';
     document.title = tx(
@@ -142,13 +165,7 @@ function Simulation() {
               }
             />
             {last.length > 0 && (
-              <button
-                className="recent secondary"
-                onClick={() => {
-                  setResults(last);
-                  setScreen('report');
-                }}
-              >
+              <button className="recent secondary" onClick={resume}>
                 <ClipboardList />
                 {tx('Latest report', 'Báo cáo gần nhất')}
                 <ArrowRight />
@@ -162,7 +179,7 @@ function Simulation() {
             id={current}
             number={plan.length > 1 ? index + 1 + ' / ' + plan.length : undefined}
             start={() => setScreen('run')}
-            back={home}
+            back={retaking ? () => setScreen('report') : home}
           >
             <label className="control">
               {tx('Sample signal', 'Tín hiệu mẫu')}
@@ -179,33 +196,17 @@ function Simulation() {
           </Details>
         )}
         {screen === 'report' && results.length > 0 && (
-          <>
-            <GoBack lang={lang} onClick={home} />
-            <div className="line report-heading">
-              <div>
-                <span className="overline">{tx('Simulation report', 'Báo cáo mô phỏng')}</span>
-                <h1>{name}</h1>
-              </div>
-            </div>
-            <article
-              className="page-content findings"
-              data-testid="result"
-              data-quality={results[0].quality}
-            >
-              <div className="line">
-                <h2>{testInfo(lang, results[0].testId).title}</h2>
-                <button
-                  className="secondary"
-                  data-testid="retry"
-                  onClick={() => begin([results[0].testId])}
-                >
-                  <RotateCcw />
-                  {tx('Retry', 'Làm lại')}
-                </button>
-              </div>
-              <Findings lang={lang} session={results[0]} />
-            </article>
-          </>
+          <SampleReport
+            lang={lang}
+            profile={name}
+            results={results}
+            initial={current}
+            plan={plan}
+            repeat={repeat}
+            home={home}
+            save={update}
+            sound={sound}
+          />
         )}
       </main>
       <footer className="wrap base">

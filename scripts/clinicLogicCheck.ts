@@ -380,6 +380,14 @@ function checks() {
   }));
   assert.equal(npcBreak(npcSeries).breakMs, 120);
   assert.equal(npcBreak(npcSeries).recoveryMs, 260);
+  const lostBreak = npcSeries.filter(({ tMs }) => tMs < 80 || tMs >= 200);
+  assert.equal(npcBreak(lostBreak).breakMs, null);
+  const lostRecovery = npcSeries.filter(({ tMs }) => tMs <= 200 || tMs >= 320);
+  assert.equal(npcBreak(lostRecovery).breakMs, 120);
+  assert.equal(npcBreak(lostRecovery).recoveryMs, null);
+  assert.equal(npcBreak([npcSeries[0], ...npcSeries]).breakMs, null);
+  assert.equal(parseNpcCm('0x10'), null);
+  assert.equal(parseNpcCm('1e1'), null);
   const timedVertical = trace(
     Array.from({ length: 100 }, (_, index) => ({
       tMs: 850 + index * 10,

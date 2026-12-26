@@ -12,8 +12,12 @@ Missing encryption keys and invalid collections block updates. The manifest
 excludes overlay, external storage and microphone permissions.
 
 Run `npm run web` for the loopback-only simulation. This separate browser
-entry has no dependency on Camera2, credentials or record storage. The
-deterministic pursuit case runs the Android metric engine. Run
+entry has no dependency on Camera2, credentials or record storage. Use
+`npm run test:review` to exercise the six-test set, retakes and separate
+NPC on Chromium. Also run `node scripts/checkReview.mjs --webkit --mobile`.
+Three synthetic signals per test use the Android metric engine. Missing
+signal never creates a score. Each English or Vietnamese PDF page is labelled.
+NPC timing is withheld if an interruption conceals the event. Run
 `npm run test:camera` with Playwright Chromium installed for a separate
 synthetic camera check. A 20 fps fake track was below the 120 fps web target.
 No hardware rate or clinical accuracy has been established.

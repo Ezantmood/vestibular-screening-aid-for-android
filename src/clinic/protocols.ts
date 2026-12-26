@@ -16,7 +16,7 @@ export const RECORD_MS = 10_000;
 /** Ruler centimetres only. Rejects empty, negative, and implausible values. */
 export function parseNpcCm(value: string): number | null {
   const trimmed = value.trim();
-  if (!trimmed) return null;
+  if (!/^\d+(?:[.,]\d+)?$/.test(trimmed)) return null;
   const parsed = Number(trimmed.replace(',', '.'));
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > 40) return null;
   return Math.round(parsed * 10) / 10;

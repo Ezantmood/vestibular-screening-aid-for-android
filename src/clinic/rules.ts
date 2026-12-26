@@ -304,18 +304,28 @@ export function npcBreak(separation: readonly { tMs: number; gap: number }[]): {
   breakMs: number | null;
   recoveryMs: number | null;
 } {
-  if (separation.length < 4) return { breakMs: null, recoveryMs: null };
+  const invalid = (i: number) => {
+    const sample = separation[i],
+      last = separation[i - 1];
+    return (
+      !Number.isFinite(sample.tMs) ||
+      !Number.isFinite(sample.gap) ||
+      sample.tMs < 0 ||
+      sample.gap < 0 ||
+      (i > 0 && (sample.tMs <= last.tMs || sample.tMs - last.tMs > 110))
+    );
+  };
+  if (separation.length < 4 || invalid(0) || invalid(1) || invalid(2))
+    return { breakMs: null, recoveryMs: null };
   let baseline = median(separation.slice(0, 3).map((sample) => sample.gap))!;
   let breakCandidate: number | null = null;
   let recoveryCandidate: number | null = null;
   let breakMs: number | null = null;
-  let lastMs = separation[2].tMs;
-  for (const sample of separation.slice(3)) {
-    if (sample.tMs - lastMs > 110) {
-      breakCandidate = null;
-      recoveryCandidate = null;
-    }
-    lastMs = sample.tMs;
+  for (let i = 3; i < separation.length; i++) {
+    // The first transition might have occurred during an unobserved interval.
+    // Never stamp that event at the time tracking resumed.
+    if (invalid(i)) return { breakMs, recoveryMs: null };
+    const sample = separation[i];
     if (breakMs === null) {
       if (sample.gap > baseline + 0.04) {
         breakCandidate ??= sample.tMs;
