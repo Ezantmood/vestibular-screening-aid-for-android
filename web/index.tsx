@@ -12,6 +12,7 @@ import {
   Settings2,
   UserRound,
 } from 'lucide-react';
+import { watchReviewSession } from './session';
 import { Stage } from './Stage';
 import {
   replaceTrial,
@@ -23,11 +24,14 @@ import type { ClinicTestId, Lang } from '../src/clinic/types';
 import { SampleReport } from './SampleReport';
 import { Details, Mark, Modal, TestMenu, tr } from './ui';
 
+watchReviewSession();
 const sampleProfiles = ['Alex Taylor', 'Minh Nguyễn', 'Sam Lee'];
 type Screen = 'home' | 'prepare' | 'run' | 'report';
 type Popup = 'guide' | 'options' | 'leave' | 'profile' | null;
 function Simulation() {
-  const [lang, setLang] = useState<Lang>('en');
+  const [lang, setLang] = useState<Lang>(
+    new URLSearchParams(location.search).get('lang') === 'vi' ? 'vi' : 'en',
+  );
   const tx = tr(lang);
   const [screen, setScreen] = useState<Screen>('home');
   const [popup, setPopup] = useState<Popup>(null);
@@ -312,7 +316,16 @@ function Simulation() {
               'Thao tác sẽ xóa dữ liệu mẫu hiện có. Dùng mã truy cập để vào lại.',
             )}
           </p>
-          <form method="post" action="/logout">
+          <form
+            method="post"
+            action="/logout"
+            onSubmit={(event) => {
+              if (!document.querySelector('meta[name=review-remaining]')) {
+                event.preventDefault();
+                location.replace('/');
+              }
+            }}
+          >
             <button type="submit">{tx('End session', 'Kết thúc phiên')}</button>
           </form>
           <button className="secondary" onClick={close}>

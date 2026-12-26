@@ -62,7 +62,9 @@
     "release:prepare": "node scripts/prepareRelease.mjs",
     "build:web": "node scripts/site.mjs",
     "test:camera": "node scripts/checkBrowserCamera.mjs",
-    "test:review": "npm run build:web && node scripts/checkReview.mjs"
+    "test:review": "npm run build:web && node scripts/checkReview.mjs",
+    "test:access": "npm run build:web && node scripts/checkAccess.mjs",
+    "build:review": "node scripts/reviewWorker.mjs build"
   },
   "private": true,
   "overrides": {

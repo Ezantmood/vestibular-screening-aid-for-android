@@ -76,7 +76,9 @@ try {
     const code = supplied.trim();
     assert.ok(code.length >= 10);
     await page.locator('input[name=code]').fill(code);
+    const access = page.waitForResponse((r) => new URL(r.url()).pathname === '/access');
     await page.locator('form[action="/access"] button[type=submit]').click();
+    assert.equal((await access).status(), 303, 'Review form must be accepted from this origin');
   }
   await get('battery').waitFor();
   console.log(
@@ -178,6 +180,15 @@ try {
   await get('battery').waitFor();
   assert.equal(await page.locator('.recent').count(), 0);
   assert.equal(await page.evaluate(() => window.cameraCalls), 0);
+  await click('exit');
+  await page.locator('form[action="/logout"] button[type=submit]').click();
+  if (external) {
+    await page.locator('input[name=code]').waitFor();
+    assert.equal(await page.evaluate(async () => (await fetch('/session')).status), 401);
+    await page.goBack();
+    await page.locator('input[name=code]').waitFor();
+    assert.equal(await get('battery').count(), 0);
+  } else await get('battery').waitFor();
   assert.deepEqual(errors, []);
   console.log('Evaluation workflow passed');
 } catch (error) {

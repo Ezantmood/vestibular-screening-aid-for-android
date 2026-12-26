@@ -28,6 +28,19 @@ layouts have been checked with simulated records in a browser harness. The
 Android device, TalkBack and VoiceOver checks remain open. A short local
 confirmation sound is opt-in. It does not play during eye alignment or recording.
 
+## Reviewer access
+
+The separately deployed review uses a Cloudflare Worker. It checks the code
+and an expiring 30-minute session on the server for all 11 files, including PDF
+assets. The Worker rejects camera use and does not accept patient or test data.
+It has no application logging. Only a host-only cookie holds the signed session.
+Reloading clears samples. Downloads on the reviewer’s device are independent.
+
+Use `npm run test:access` for the local gate and `npm run build:review` to
+pack the simulation. To exercise a deployed version, pass the HTTPS origin
+as `REVIEW_URL` to `node scripts/checkReview.mjs` with only the code on stdin.
+Use `--webkit --mobile` for the mobile layout. Never publish a code or a key.
+
 ## Android clinician build
 
 The clinician app includes a six-test set, individual tests and a separate NPC
