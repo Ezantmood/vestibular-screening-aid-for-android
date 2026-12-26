@@ -29,6 +29,12 @@ export async function buildSite(target = output) {
     if (/(?:browserCamera|Camera2|firebase|vault\.ts|react-native|NativeViewManager)/i.test(name))
       throw Error('Unexpected evaluation dependency ' + name);
   }
+  await copyCommon(target);
+  await copyFile('web/index.html', target + '/index.html');
+  console.log('Built standalone simulation in ' + target);
+}
+
+export async function copyCommon(target) {
   for (const weight of cssFonts)
     await copyFile(
       'node_modules/@expo-google-fonts/be-vietnam-pro/' +
@@ -38,7 +44,7 @@ export async function buildSite(target = output) {
         '.ttf',
       target + '/' + weight.slice(0, 3) + '.ttf',
     );
-  for (const name of ['index.html', 'theme.css', 'symbol.svg'])
+  for (const name of ['theme.css', 'symbol.svg'])
     await copyFile('web/' + name, target + '/' + name);
   await copyFile('assets/confirm.wav', target + '/confirm.wav');
   const records = await Promise.all(
@@ -60,7 +66,6 @@ export async function buildSite(target = output) {
       (await readFile('web/fontkit-LICENSE.txt', 'utf8')),
   );
   await writeFile(target + '/licences.txt', records.join('\n\n'));
-  console.log('Built standalone simulation in ' + target);
 }
 
 export const mime = {

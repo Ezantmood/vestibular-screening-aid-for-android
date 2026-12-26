@@ -41,6 +41,28 @@ pack the simulation. To exercise a deployed version, pass the HTTPS origin
 as `REVIEW_URL` to `node scripts/checkReview.mjs` with only the code on stdin.
 Use `--webkit --mobile` for the mobile layout. Never publish a code or a key.
 
+## Clinician browser preview
+
+`npm run web:clinic` serves the separate clinician preview on localhost.
+It reads only the six public Firebase fields from the Android setup. Use test
+accounts and fictional records only. The first verified user of this browser
+is its local admin. Roles do not synchronise across devices. Inactive sessions
+expire in 15 minutes. Optional passkey re-entry uses a supported platform
+authenticator and its PRF extension within a still-valid session.
+
+The offline cache contains only build assets. Encrypted charts use a
+non-extractable AES-GCM key in IndexedDB and revision checks across tabs.
+Losing site storage can permanently remove the chart and key. Local encryption
+does not protect against malicious same-origin code or an unlocked browser.
+The optional cloud transfer accepts only the fixed sample. Feedback is text
+submitted explicitly. The simulation has a separate origin and no chart access.
+
+Use `npm run test:clinic`, `npm run test:records` and their `-- --webkit`
+variants for isolated Firebase responses and offline tests. Use
+`npm run test:vault` for both browser stores and `npm run test:android-store`
+for the JS storage adapter. The latter also accepts the old source directory
+after `--` to use its writer. These tests do not exercise a physical upgrade.
+
 ## Android clinician build
 
 The clinician app includes a six-test set, individual tests and a separate NPC

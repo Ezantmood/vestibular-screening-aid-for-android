@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { chromium, webkit } from 'playwright';
+import { chromium, webkit, devices } from 'playwright';
 import { PDFDocument } from 'pdf-lib';
 import { listen, staticFile, output } from './site.mjs';
 
@@ -23,16 +23,37 @@ const measures = [
   ['direction', 'up'],
   ['asym', '0.07'],
 ];
-const engine = process.argv.includes('--webkit') ? webkit : chromium;
-const mobile = process.argv.includes('--mobile');
+// A device descriptor changes emulation only. The log records the actual
+// browser engine separately. mac-chrome starts installed Chrome on the host.
+const profiles = new Map([
+  ['mac-chrome', null],
+  ['android', 'Pixel 7'],
+  ['windows-chrome', 'Desktop Chrome'],
+  ['windows-edge', 'Desktop Edge'],
+  ['mac-webkit', 'Desktop Safari'],
+  ['iphone', 'iPhone 15'],
+  ['ipad', 'iPad Pro 11'],
+]);
+const target = process.env.REVIEW_PROFILE;
+if (target && !profiles.has(target)) throw Error('Unknown review profile');
+const descriptor = profiles.get(target);
+const device = descriptor ? devices[descriptor] : undefined;
+const engine = (device ? device.defaultBrowserType === 'webkit' : process.argv.includes('--webkit'))
+  ? webkit
+  : chromium;
+const mobile = device?.isMobile ?? process.argv.includes('--mobile');
 const external = process.env.REVIEW_URL;
 const short = process.argv.includes('--short');
 const folder = resolve(
   'artifacts/browser',
-  engine.name() + (mobile ? '-mobile' : '-desktop') + (external ? '-remote' : '-local'),
+  (target ? 'profile-' + target : engine.name() + (mobile ? '-mobile' : '-desktop')) +
+    (external ? '-remote' : '-local'),
 );
 await mkdir(folder, { recursive: true });
-const browser = await engine.launch({ timeout: 120000 });
+const browser = await engine.launch({
+  timeout: 120000,
+  ...(target === 'mac-chrome' ? { channel: 'chrome' } : {}),
+});
 const local = external ? null : await listen((req) => staticFile(output, req.url));
 const url = external ?? local.url;
 let page;
@@ -42,6 +63,8 @@ try {
     viewport: mobile ? { width: 390, height: 844 } : { width: 1366, height: 920 },
     isMobile: mobile,
     hasTouch: mobile,
+    ...device,
+    deviceScaleFactor: 1,
     acceptDownloads: true,
   });
   page.setDefaultTimeout(60000);
@@ -84,6 +107,8 @@ try {
   console.log(
     JSON.stringify({
       engine: engine.name(),
+      profile: descriptor ?? null,
+      host: process.platform,
       version: browser.version(),
       emulatedMobile: mobile,
       entryMs: Date.now() - started,
