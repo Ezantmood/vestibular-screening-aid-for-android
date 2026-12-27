@@ -22,6 +22,39 @@ and automated tests.
   Keep patient use blocked while evidence or approval is missing. A successful
   demo or software test cannot close this step.
 
+### Camera acceptance
+
+Treat each device, browser, input and build separately. Preserve failed runs.
+Stop a failing path, investigate and repeat the affected checks on the same
+candidate. Never reduce sampling, timing, eye or calibration requirements.
+
+1. **Protect the chart.** Block 30, 60, 119.999 fps and unconfirmed sources.
+   Check before and after countdown, during capture and before writing or
+   exporting. Discard interrupted retakes and clips. Stop on any chart, eye,
+   unit, note, historical record or draft mismatch.
+2. **Web controls.** Keep the source, eye labels, lock reason and stop control
+   visible. Stop on obscured warnings, reversed eyes, target displacement or
+   camera use by the separate simulation.
+3. **Local sources.** Use the 30 fps Mac as a negative control. Check Redmi
+   Chrome separately from native rear 720p240. Require original exposure times,
+   independent timed motion, distinct encoded frames and visible eyes. Reject
+   each slow, repeated or unverified source even if its file claims 240 fps.
+4. **Local connection.** Only after source qualification, test direct encrypted
+   video over the LAN with the phone fixed by the Mac. Require confirmation
+   on both devices, no audio or relay and per-frame, clock and latency checks.
+   Either device can stop. Disconnect on lost consent, interruption or source
+   change. No automatic fallback. Try the phone over USB when available.
+5. **WebKit.** After step 1 compare input alone with active tracking under
+   ordinary and sustained load. Retain load heartbeats and every failure.
+   Stop on an unaccounted gap, slow analysis or a missed injected fault.
+6. **Real Web acceptance.** Three runs of the six tests plus NPC per load
+   level, 21/21 normal and 21/21 sustained. Reopen and compare the chart,
+   traces, units and PDF. Separate intentional fault cases. Require at least
+   120 actual new frames each second and a fresh analysis per frame.
+7. **Android camera UI follows Web.** Verify a data-preserving upgrade on
+   Redmi, individual tests, full set, NPC, TalkBack, PDF and 240 fps
+   independently. Do not sign off parity while any evidence is missing.
+
 ## Browser delivery
 
 The protected simulation covers the six-test set and separate NPC. The

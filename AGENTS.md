@@ -16,6 +16,16 @@ before changing measurement, storage or reporting.
   withhold the affected result and explain why. Never substitute zero or a prior
   value. Report unresolved risks and stop clinical handoff until reviewed.
 
+The Web must receive at least 120 distinct, source-confirmed frames per second
+without rounding or interpolation. An unverified or slow source may only align
+the eyes and run diagnostics. Never launch a practice trial, keep a trial clip,
+enter NPC, score, save or export an ineligible take. Retain prior results and
+notes. A separate owner-initiated Android timing check may inspect a temporary
+silent sample locally. Explain it before capture, delete on exit and completion,
+and never include images, file paths or device identifiers in timing exports.
+Keep Android's independent 240 fps target. Follow the [camera acceptance
+sequence](docs/ROADMAP.md#camera-acceptance) and its stop conditions.
+
 ## Stack & target
 
 - Android-first. React Native + TypeScript + Expo SDK 57. Test device: Xiaomi Redmi Note 13 Pro 5G.
