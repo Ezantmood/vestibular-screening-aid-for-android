@@ -1,3 +1,6 @@
+import type { CaptureProof } from '../src/camera/frameAudit';
+import { keepPrevious } from '../src/clinic/battery';
+import { measured } from './capture/measurement';
 import {
   BATTERY,
   DAY_MS,
@@ -32,6 +35,7 @@ export type Result = ExamSession & {
   display?: DisplaySample[];
   source: 'browser-camera';
   evidence: CameraEvidence;
+  proof?: CaptureProof;
   mapping: 'relative' | 'checked';
   mode: 'left' | 'right' | 'both';
   analysedFrames: number;
@@ -200,11 +204,12 @@ function permissible(r: Result) {
       'processingMs',
       'capture',
       'evidence',
+      'proof',
       'issue',
     ])
   )
     return false;
-  const { evidence, calibration, trace, rows, capture, display, signal, ...info } = r;
+  const { proof, evidence, calibration, trace, rows, capture, display, signal, ...info } = r;
   return (
     Object.values(info).every((x) => x == null || typeof x === 'string' || Number.isFinite(x)) &&
     typeof r.id === 'string' &&
@@ -229,6 +234,18 @@ function permissible(r: Result) {
       'result',
     ]) &&
     evidence.requested === 120 &&
+    (proof === undefined ||
+      summary(proof, [
+        'version',
+        'sensorHz',
+        'wallHz',
+        'mediaHz',
+        'elapsedMs',
+        'minimumInSecond',
+        'largestGapMs',
+        'maxClockErrorMs',
+        'frames',
+      ])) &&
     (!calibration || summary(calibration, ['recordedAt', 'points', 'frames'])) &&
     (!signal || summary(signal, ['observedMs', 'observedFrames'])) &&
     (!capture ||
@@ -468,7 +485,26 @@ export function applyChange(data: Chart, who: Identity, change: Change, now = Da
           previous.plan.join('/') !== draft.plan.join('/'))
       )
         denied();
-      if (!validDraft(draft) || draft.entries.some((e) => e.clinicianNote.length > 2000)) invalid();
+      if (
+        previous &&
+        previous.entries.some((old) => {
+          const next = draft.entries?.find((entry) => entry.testId === old.testId);
+          return (
+            !measured(old) ||
+            !next ||
+            (old.id !== next.id &&
+              (keepPrevious(old, next) ||
+                (old.quality !== 'POOR_DATA' && next.quality === 'POOR_DATA') ||
+                old.clinicianNote !== next.clinicianNote))
+          );
+        })
+      )
+        invalid();
+      if (
+        !validDraft(draft) ||
+        draft.entries.some((e) => !measured(e) || e.clinicianNote.length > 2000)
+      )
+        invalid();
       data.drafts = [...data.drafts.filter((d) => d.id !== draft.id), draft];
       return;
     }
@@ -481,6 +517,7 @@ export function applyChange(data: Chart, who: Identity, change: Change, now = Da
       const first = change.entries[0];
       if (
         !first ||
+        change.entries.some((entry) => !measured(entry)) ||
         change.entries.length > 6 ||
         (change.entries.length > 1 && !first.batteryId) ||
         new Set(change.entries.map((r) => r.testId)).size !== change.entries.length
@@ -488,6 +525,26 @@ export function applyChange(data: Chart, who: Identity, change: Change, now = Da
         invalid();
       const ownerUid = first.patientId === null ? uid : patient(first.patientId).ownerUid;
       if (first.batteryId && data.sessions.some((s) => s.batteryId === first.batteryId)) invalid();
+      // Reject the whole set before touching the chart, even when the
+      // malformed row or stale draft is the last one checked.
+      const draft = change.draftId ? data.drafts.find((d) => d.id === change.draftId) : undefined;
+      if (draft && (draft.ownerUid !== uid || draft.patientId !== first.patientId)) denied();
+      if (
+        draft &&
+        draft.entries.some(
+          (old) =>
+            !measured(old) ||
+            !change.entries.some(
+              (next) =>
+                next.id === old.id &&
+                next.testId === old.testId &&
+                next.batteryId === old.batteryId,
+            ),
+        )
+      )
+        invalid();
+      if (new Set(change.entries.map((entry) => entry.id)).size !== change.entries.length)
+        invalid();
       for (const r of change.entries) {
         if (
           r.source !== 'browser-camera' ||
@@ -505,12 +562,17 @@ export function applyChange(data: Chart, who: Identity, change: Change, now = Da
           (r.npcCm === null || !Number.isFinite(r.npcCm) || r.npcCm < 0 || r.npcCm > 40)
         )
           invalid();
-        data.sessions.push({ ...r, ownerUid, clinicianNote: clean(r.clinicianNote, 2000) });
+      }
+      const accepted = change.entries.map((r) => ({
+        ...r,
+        ownerUid,
+        clinicianNote: clean(r.clinicianNote, 2000),
+      }));
+      for (const r of accepted) {
+        data.sessions.push(r);
         event('test', r.testId);
       }
       if (change.draftId) {
-        const draft = data.drafts.find((d) => d.id === change.draftId);
-        if (draft && (draft.ownerUid !== uid || draft.patientId !== first.patientId)) denied();
         data.drafts = data.drafts.filter((d) => d.id !== change.draftId);
       }
       const latest = change.entries

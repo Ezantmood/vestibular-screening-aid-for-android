@@ -87,6 +87,21 @@ after `--` to use its writer. These tests do not exercise a physical upgrade.
 
 ## Browser camera checks
 
+**Measurement is locked for current browser cameras.** Only eye alignment
+and local diagnostics are available. Browser track timestamps alone cannot
+identify original exposures. The built-in FaceTime HD camera on the tested M1
+advertises 30 fps at 720p and 480p. No Redmi source, pairing or physical
+120 fps pass has been established. See [acceptance and stop conditions](ROADMAP.md#camera-acceptance).
+
+Only a full ten-second interval with consecutive, non-repeated source frames,
+matched eye analyses and synchronized clocks can produce a new measurement.
+Require at least 120 unrounded fps on the wall, source and media clocks, 120
+new arrivals in every rolling second and no gap above 12.5 ms. Retain the
+separate analysis, eye and target checks below. An old recording without
+that evidence keeps its notes but cannot enter a trend or a new PDF. A failed
+repeat does not overwrite the previous draft. Synthetic positive fixtures
+exist only in the isolated test harness.
+
 WebKit profiling found delays in replay setup and synchronous pixel reads.
 Prepare the optional recorder before the countdown and start only after the
 final checks. For HD presentation frames up to 1920 × 1080 pixels, a second
@@ -97,6 +112,11 @@ timestamp or eye label stops capture. A detector completion notice can
 schedule the next image while reading the previous eyes. It cannot count as
 a sample. Keep the 12.5 ms queue cap and 33 ms scheduling budget, including
 the full estimated work even when pixels are already prepared.
+Transfer the reduced detector bitmap when supported, then release it.
+An isolated comparison on Chromium and WebKit produced identical eye
+observations and repeat flags on 14 drawings per browser. A lightweight
+control message checks the detector channel while input-only diagnostics
+park inference. Only an actual matched eye response counts as an analysis.
 The vision worker accepts only the three packaged asset URLs during loading
 and rejects fetches once ready, including the runtime's periodic log request.
 
@@ -114,11 +134,20 @@ draft so its own autosave cannot invalidate the chart revision.
 Relative smooth pursuit needs a continuous 1.8 s interval in a single eye.
 A missing position or gap over 45 ms splits the trace. Check that such an
 interval occurred in the last ten seconds before starting. Then check the
-independent trial alone. A fragmented trial shows the longest interval in
-the live report, history and PDF and withholds the metric. Use
-`npm run test:live -- --webkit --strict --fragmented` to check this case.
+independent trial alone. A fragmented trial must be discarded. The signal regression suite checks
+its duration and verifies that no unsupported metric is emitted.
 
-Desktop WebKit 2413 on M1 used a 1280 × 960 drawing, the packaged detector
+**WebKit remains below the acceptance criteria.** On the M1 with competing
+work, an input-only interval was followed by a 1,122 ms detector round trip
+even though inference itself never exceeded 78 ms in that window. After
+checking the channel while idle, three runs resumed in 227, 88 and 59 ms,
+but minimum fresh counts still fell below 60 in two seconds. One sustained
+run with four competitors failed every one of ten continuous windows.
+Another high-load comparison also failed the load heartbeat check and
+must not count toward acceptance. Preserve failures and rerun per build.
+These observations do not establish hardware limits or a single root cause.
+
+Before the new gate, desktop WebKit 2413 on M1 used a 1280 × 960 drawing, the packaged detector
 and four competing CPU workers. The final local checks completed 14 of 16
 attempts across two six-test sets, two NPC trials and two sustained pursuit
 trials. OKN and one pursuit start were blocked at 23/60 and 56/60 fresh
@@ -141,9 +170,12 @@ remained rejected. The 1,038 common accepted cases had identical traces and
 metrics. Another 84 late endings and 36 fragmented traces were withheld.
 
 Start a test with a consenting tester and fictional details only. A secure
-origin and explicit video permission are required. Select Frame timing in the
+origin and explicit video permission are required. Select Technical details in the
 preview to save aggregate timings after ten seconds. Compare received, configured
-and analysed rates separately. Record the actual device and browser separately.
+and analysed rates separately. Use the 20-second check to compare 10 seconds
+of input only with 10 seconds of tracking on the same open stream. The file
+contains only aggregate counters, including intervals missed during recovery.
+Record the actual device and browser separately.
 A display callback cannot certify capture. The software never marks hardware or
 clinical accuracy as verified.
 
@@ -168,39 +200,30 @@ The camera worker runs a pinned, local Face Landmarker model for eye boundaries.
 Dark-pixel detection uses the original resolution. Nine points check observation
 coverage. The optional five further positions test the mapping. The full fit
 requires a reported camera mode. An unsuccessful fit requires explicit consent
-for relative movement only. The NPC distance comes from a ruler. A pause drops
-the interrupted take. Optional silent replay is temporary. Only processed results
+for relative movement only. The NPC distance comes from a ruler. Stopping discards the interrupted take. Optional silent replay is temporary. Only processed results
 can enter the encrypted chart. Unfinished results expire after 24 hours, on
 the next chart access.
 
 Use Playwright Chromium and WebKit with synthetic inputs only:
 
 - `npm run test:vision` and `npm run test:camera-layout` check interruptions,
-  the aggregate export, mismatched images, eye labels and controls.
-- `npm run test:live -- --model --offline` runs the production model on a drawn
-  face. The tests below supply fixed eyelid contours to isolate pupil processing.
-- `npm run test:live -- --full --strict`, `npm run test:live -- --npc --strict`
-  and `npm run test:live-set -- --recover --strict` cover mapping, replay,
-  notes, retakes, recovery, setting fluctuations and a 120-to-60 change.
-  Append `--webkit` to the Node commands or pass it after `--` through npm.
-  Strict tests fail if a good fixture loses coverage under machine load.
-- `npm run test:live -- --strict --lost-countdown --failed-retake` also checks
-  tracking loss before and after capture starts. A failed repeat preserves
-  the previous result and note without keeping the failed clip.
-- `npm run test:live -- --strict --freeze-end` stops the synthetic image
-  source in the final second while keeping its track live. Repeat with
-  `--npc --webkit` to check manual entry, history and replay suppression.
-- `npm run test:live -- --webkit --strict --npc --load --model --offline`
-  runs the packaged detector against a drawing with two competing workers
-  and a 180 ms recorder setup. Use `--heavy-load` for four workers.
-  Append `--sustained` to keep the same load for 65 seconds before alignment.
-  Replace `--model --offline` with `--preflight`, `--stall-start`, `--stall-end`,
-  `--slow-take` or `--freeze-end` separately to check recovery before the take
-  and refusal of broken recordings, including history and PDF.
-- `npm run test:live -- --webkit --strict --failed-retake --clock-jump`
-  checks an interrupted repeat. Use `--lost-countdown` for a cancelled start
-  or `--wrong-frame` for a mismatched eye timestamp during recording.
-  Run `npm run test:vision -- --webkit --sustained` past the first minute.
+  the aggregate export, mismatched images, eye labels and controls. Use
+  `--vi --30fps` for the Vietnamese low-rate layout, with and without `--webkit`.
+- `npm run test:live -- --model --offline` checks the real model on a drawn
+  source. Run separately with `--full`, `--npc`, or `--failed-retake`.
+  A low-rate drawing must not start measurement, replay or manual input.
+  The old positive `--strict` workflow cannot qualify a drawing. These tests
+  explicitly reject that flag to prevent a negative check being counted as
+  a successful live take.
+- `npm run test:live-set` checks all six alignment locks, clock changes,
+  eye choice, multiple faces and wake locks. A separate 125 Hz mathematical
+  fixture checks the real analyser, draft preservation, history and PDF.
+  Run `npm run test:records` to exercise an old 29.97 fps chart.
+- `npm run test:camera-pace -- --webkit --rounds=3` retains all three A/B
+  comparisons. Add `--heavy-load --sustained` for four competing workers
+  starting 65 seconds earlier. Repeat with `--continuous` for uninterrupted
+  tracking. A heartbeat gap or an inadequate tracking window fails the run.
+  These are performance checks on a drawing, never a 120 fps qualification.
 
 ## Android clinician build
 

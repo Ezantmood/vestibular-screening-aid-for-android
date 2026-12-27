@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pause, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { testInfo } from '../../src/clinic/copy';
 import type { ClinicTestId, Lang } from '../../src/clinic/types';
 import type { EyeMode } from '../../src/camera/landmarkFrame';
@@ -155,13 +155,9 @@ export function Fixations({ stream, test, lang, mode, full, abort, cancel, finis
             {index + 1}/{length}
           </span>
         </output>
-        <button onClick={() => abort('interrupted')} data-testid="pause">
-          <Pause />
-          {tx('Pause', 'Tạm dừng')}
-        </button>
         <button onClick={cancel} data-testid="cancel">
           <X />
-          {tx('Cancel', 'Hủy')}
+          {tx('Stop alignment', 'Dừng căn mắt')}
         </button>
       </footer>
     </main>

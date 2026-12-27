@@ -1,3 +1,4 @@
+import { measured, verifyTake, presentationGap } from './measurement';
 import { analyseMappedTrial, coreTest, type DisplaySample } from '../../src/clinic/assessment';
 import {
   extendedRows,
@@ -42,13 +43,29 @@ type Request = {
 const neutral = (rows: MetricRow[]) => rows.map((row) => ({ ...row, flag: 'unscored' as const }));
 export function noteRuler(entry: Result, value: string): Result {
   const cm = parseNpcCm(value);
-  if (entry.testId !== 'npc' || entry.mode !== 'both' || entry.quality === 'INVALID' || cm === null)
+  if (
+    !measured(entry) ||
+    entry.testId !== 'npc' ||
+    entry.mode !== 'both' ||
+    entry.quality === 'INVALID' ||
+    cm === null
+  )
     throw Error('Manual ruler value required.');
   const rows = entry.rows.map((r) => (r.id === 'npc' ? { ...r, value: cm.toFixed(1) } : r));
   return { ...entry, rows, npcCm: cm };
 }
 
-export function analyseRecording(req: Request): Result {
+/** Live callers must pass the original full take. Never compute metrics on a rejected clock. */
+export function analyseRecording(req: Request): Result | null {
+  const proof = verifyTake(req.tape, req.start, req.stoppedAt, req.selection.mode);
+  if (!proof || presentationGap(req.testId, req.display, proof.elapsedMs) === null) return null;
+  const result = { ...analyseSamples(req), proof };
+  return measured(result) ? result : null;
+}
+
+// Pure signal analysis used by the deterministic regression suite. Its output
+// carries no capture proof and is not eligible for storage, export or scoring.
+export function analyseSamples(req: Request): Result {
   const begin = performance.now();
   const { tape, selection, testId, display, group, check, start, mapper } = req;
   const width = check.context.viewportWidth;
@@ -58,10 +75,13 @@ export function analyseRecording(req: Request): Result {
     throw Error('Calibration required');
   const { frames, evidence } = tape;
   const first = frames[0];
-  // Map measured PTS deltas to the first browser delivery. An unknown capture
-  // delay remains, so these times cannot certify exposure synchronisation.
+  // Certified inputs use the mapped exposure. The PTS-only fallback belongs
+  // to signal replays, which cannot pass the capture audit or create results.
   const anchor = first ? first.receivedMs - start - first.decodedPtsUs / 1000 : 0;
-  const timed = frames.map((f) => ({ f, tMs: f.decodedPtsUs / 1000 + anchor }));
+  const timed = frames.map((f) => ({
+    f,
+    tMs: f.sensor ? f.sensor.localExposureMs - start : f.decodedPtsUs / 1000 + anchor,
+  }));
   const drift = timed.some(
     ({ f, tMs }, i) =>
       !Number.isFinite(tMs) ||

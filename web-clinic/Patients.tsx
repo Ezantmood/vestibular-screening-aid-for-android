@@ -1,3 +1,4 @@
+import { measured } from './capture/measurement';
 import { useState, type FormEvent } from 'react';
 import {
   Search,
@@ -306,7 +307,11 @@ export function HistoryList({
                 {showNames ? person + ' / ' : ''}
                 {resultDate(r.createdAt, lang)}
               </small>
-              <small>{qualityName(lang, r)}</small>
+              <small>
+                {measured(r)
+                  ? qualityName(lang, r)
+                  : tx('Unverified 120 FPS', 'Chưa xác minh 120 FPS')}
+              </small>
             </span>
             <ChevronRight />
           </button>

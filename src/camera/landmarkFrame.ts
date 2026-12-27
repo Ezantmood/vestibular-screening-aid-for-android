@@ -242,6 +242,8 @@ export function selectEyes(frame: FrameResult, mode: EyeMode, inputMirrored: boo
       return { ...s, eyeSide };
     })
     .filter((s) => mode === 'both' || s.eyeSide === mode);
+  // Keep selected observations in anatomical order after the explicit swap.
+  if (inputMirrored && mode === 'both') eyes.reverse();
   const ready =
     eyes.length === (mode === 'both' ? 2 : 1) && eyes.every((e) => e.x !== null && e.y !== null);
   const hint: LiveHint = ready

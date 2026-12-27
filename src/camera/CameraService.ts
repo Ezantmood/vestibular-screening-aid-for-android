@@ -17,6 +17,7 @@ export interface CameraFeed {
   readonly stream: MediaStream;
   readonly configured: MediaTrackSettings;
   readonly signal: AbortSignal;
+  connected(): boolean;
   subscribe: Subscribe;
   measure(durationMs: number): Promise<CameraEvidence>;
   close(): void;

@@ -24,6 +24,7 @@ export class TemporaryVideo {
   private finished: Promise<Blob | null>;
   private resolve: (clip: Blob | null) => void = () => {};
   private discarded = false;
+  private started = false;
   constructor(stream: MediaStream) {
     if (stream.getAudioTracks().length) throw Error('Only silent camera video is supported');
     const mimeType = replayType();
@@ -49,20 +50,35 @@ export class TemporaryVideo {
   // Construction can initialise a codec synchronously. Only start the
   // recorder after the countdown and the final eye/geometry checks.
   start() {
-    if (this.discarded) throw Error('Recorder unavailable');
+    if (this.discarded || this.started) throw Error('Recorder unavailable');
+    this.started = true;
     this.recorder.start();
   }
   discard() {
     this.discarded = true;
     this.pieces = [];
     this.resolve(null);
-    if (this.recorder.state !== 'inactive') this.recorder.stop();
+    try {
+      if (this.recorder.state !== 'inactive') this.recorder.stop();
+    } catch {
+      // A codec error must never prevent releasing the camera and its workers.
+    }
   }
   async finish() {
-    if (this.recorder.state !== 'inactive') this.recorder.stop();
+    if (this.discarded || !this.started) {
+      this.discard();
+      return null;
+    }
+    try {
+      if (this.recorder.state !== 'inactive') this.recorder.stop();
+    } catch {
+      this.discard();
+      return null;
+    }
     const timer = setTimeout(() => this.discard(), 3000);
     try {
-      return await this.finished;
+      const file = await this.finished;
+      return this.discarded ? null : file;
     } finally {
       clearTimeout(timer);
     }

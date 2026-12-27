@@ -17,7 +17,7 @@ import {
   syntheticEyeContour,
 } from '../src/tests/validation/selfChecks';
 import { alignmentRate, checkFixations, mapperFor } from '../web-clinic/capture/calibration';
-import { analyseRecording, noteRuler } from '../web-clinic/capture/analyse';
+import { analyseRecording, analyseSamples, noteRuler } from '../web-clinic/capture/analyse';
 import {
   AnalysisPace,
   clocksAgree,
@@ -191,7 +191,7 @@ function reference(id: ClinicTestId, scenario: 'complete' | 'gap' | 'lost' = 'co
       }),
     };
   });
-  const request: Parameters<typeof analyseRecording>[0] = {
+  const request: Parameters<typeof analyseSamples>[0] = {
     tape: { frames, evidence: meter.report('track-processor', 120) },
     testId: id,
     check,
@@ -209,7 +209,12 @@ function reference(id: ClinicTestId, scenario: 'complete' | 'gap' | 'lost' = 'co
 }
 for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
   const { sample, request } = reference(id);
-  const result = analyseRecording(request);
+  assert.equal(
+    analyseRecording(request),
+    null,
+    'Synthetic signal lacks an independent sensor clock',
+  );
+  const result = analyseSamples(request);
   assert.equal(result.source, 'browser-camera');
   assert.ok(result.quality !== 'INVALID');
   assert.ok(result.rows.every((row) => row.flag === 'unscored'));
@@ -227,21 +232,21 @@ for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
     assert.equal(row.value, reference.value, id + ' ' + row.id + ' diverged');
   }
   if (id === 'npc') {
-    assert.equal(noteRuler(result, '4,7').npcCm, 4.7);
+    assert.throws(() => noteRuler(result, '4,7'));
     assert.throws(() => noteRuler(result, ''));
     assert.throws(() => noteRuler(result, '41'));
     assert.throws(() =>
-      analyseRecording({ ...request, selection: { mode: 'left', inputMirrored: false } }),
+      analyseSamples({ ...request, selection: { mode: 'left', inputMirrored: false } }),
     );
   }
-  const loss = analyseRecording(reference(id, 'lost').request);
+  const loss = analyseSamples(reference(id, 'lost').request);
   assert.equal(loss.quality, 'INVALID');
   assert.equal(loss.rows.length, 0);
-  const gap = analyseRecording(reference(id, 'gap').request);
+  const gap = analyseSamples(reference(id, 'gap').request);
   assert.ok(gap.signal!.observedMs < 8500);
   assert.notEqual(gap.capture?.invalidReason, 'interruption');
   assert.ok(gap.trace.every((t) => t.points.some((p) => p.x === null)));
-  const interrupted = analyseRecording({ ...request, display: request.display.slice(9) });
+  const interrupted = analyseSamples({ ...request, display: request.display.slice(9) });
   assert.equal(interrupted.capture?.invalidReason, 'display');
   assert.equal(interrupted.rows.length, 0);
   // A result may finish before the live watchdog notices a stopped source.
@@ -256,7 +261,7 @@ for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
       request.start + 10000,
       frames.filter((f) => f.repeated).length,
     );
-    return analyseRecording({ ...request, mapper: null, tape: { frames, evidence } });
+    return analyseSamples({ ...request, mapper: null, tape: { frames, evidence } });
   }
   const raw = request.tape.frames;
   if (id === 'smooth-pursuit') {
@@ -381,10 +386,10 @@ for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
       tMs: i * 100,
       requestedMs: i * 100,
     }));
-    const atLimit = analyseRecording({ ...request, mapper: null, display });
+    const atLimit = analyseSamples({ ...request, mapper: null, display });
     assert.equal(atLimit.capture?.maxDisplayGapMs, 100);
     assert.notEqual(atLimit.quality, 'INVALID');
-    const suspendedEnd = analyseRecording({ ...request, mapper: null, display, stoppedAt: 10201 });
+    const suspendedEnd = analyseSamples({ ...request, mapper: null, display, stoppedAt: 10201 });
     assert.equal(suspendedEnd.capture?.maxDisplayGapMs, 101);
     assert.equal(suspendedEnd.capture?.invalidReason, 'display');
     assert.equal(suspendedEnd.rows.length, 0);
@@ -396,7 +401,7 @@ for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
     ]) {
       const late = display.map((d, i) => ({ ...d, tMs: d.tMs + (i === index ? delta : 0) }));
       if (index === 1) late.shift();
-      const blocked = analyseRecording({ ...request, mapper: null, display: late });
+      const blocked = analyseSamples({ ...request, mapper: null, display: late });
       assert.equal(blocked.capture?.maxDisplayGapMs, 101);
       assert.equal(blocked.capture?.invalidReason, 'display');
       assert.equal(blocked.quality, 'INVALID');
@@ -427,7 +432,7 @@ for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
     assert.equal(dropped.npcCm, null);
     if (id === 'npc') assert.throws(() => noteRuler(dropped, '4.7'));
   }
-  const mappedStop = analyseRecording({
+  const mappedStop = analyseSamples({
     ...request,
     tape: { ...request.tape, frames: raw.slice(0, 900) },
   });
@@ -452,7 +457,7 @@ for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
   }
   const late = structuredClone(request.tape);
   late.frames[200].receivedMs += 200;
-  assert.equal(analyseRecording({ ...request, tape: late }).capture?.invalidReason, 'clock');
+  assert.equal(analyseSamples({ ...request, tape: late }).capture?.invalidReason, 'clock');
 }
 console.log(
   'Browser alignment, eye identity, direct pixels, all seven replayed protocols and loss gates passed. Synthetic only.',

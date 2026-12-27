@@ -1,3 +1,4 @@
+import { measured } from './capture/measurement';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, RotateCcw, Save } from 'lucide-react';
 import type { Patient, ClinicTestId } from '../src/clinic/types';
@@ -24,7 +25,7 @@ export type FlowProps = {
 type Step = 'intro' | 'camera' | 'result' | 'summary';
 
 export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
-  const { lang, commit, busy } = useClinic(),
+  const { lang, commit, busy, who } = useClinic(),
     tx = tr(lang);
   const battery = plan.length > 1;
   const [draftId] = useState(() => initial?.id ?? recordId());
@@ -45,7 +46,8 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
   const remaining = plan.find(
     (id) => !skipped.includes(id) && !entries.some((r) => r.testId === id),
   );
-  const npc = current?.testId === 'npc' && current.quality !== 'INVALID';
+  const legacy = entries.some((entry) => !measured(entry));
+  const npc = current?.testId === 'npc' && measured(current);
   const missing = npc && (current.npcCm === null || parseNpcCm(ruler) !== current.npcCm);
   const patientId = patient?.id ?? null;
   const checkpoint = JSON.stringify([
@@ -54,7 +56,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
   ]);
   const [saved, setSaved] = useState(initial ? checkpoint : '');
   const [failed, setFailed] = useState('');
-  const pending = checkpoint !== saved && entries.length > 0;
+  const pending = !legacy && checkpoint !== saved && entries.length > 0;
   const [writtenIds, setWrittenIds] = useState<string[]>(
     () => initial?.entries.map((r) => r.id) ?? [],
   );
@@ -153,7 +155,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
     else cancel();
   }
   async function save() {
-    if (busy || missing || saving.current || !entries.length || remaining) return;
+    if (legacy || busy || missing || saving.current || !entries.length || remaining) return;
     saving.current = true;
     setVideo(null);
     try {
@@ -162,6 +164,25 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
       saving.current = false;
     }
   }
+  if (legacy)
+    return (
+      <main className="wrap workspace exam narrow stack">
+        <GoBack lang={lang} onClick={cancel} label={tx('Back', 'Quay lại')} />
+        <h1>{tx('Previous draft', 'Bản nháp trước đây')}</h1>
+        <p className="notice" role="status">
+          {tx(
+            'This draft includes an unverified recording. Keep the original notes here and start a new session for measurement.',
+            'Bản nháp có lượt chưa xác minh. Ghi chú cũ vẫn được giữ. Hãy mở phiên mới để đo.',
+          )}
+        </p>
+        {entries.map((entry) => (
+          <article className="sheet stack" key={entry.id}>
+            <TechnicalResult entry={entry} />
+            <p>{entry.clinicianNote}</p>
+          </article>
+        ))}
+      </main>
+    );
   if (step === 'camera')
     return (
       <CameraVisit
@@ -174,8 +195,24 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
           go('intro');
         }}
         done={(item, clip, wanted) => {
+          if (
+            !measured(item) ||
+            item.ownerUid !== who.uid ||
+            item.testId !== selected ||
+            item.patientId !== patientId ||
+            item.batteryId !== batteryId
+          ) {
+            setVideo(null);
+            error('rate');
+            go('intro');
+            return;
+          }
           skip((old) => old.filter((id) => id !== selected));
-          if (current && keepPrevious(current, item)) {
+          if (
+            current &&
+            (keepPrevious(current, item) ||
+              (current.quality !== 'POOR_DATA' && item.quality === 'POOR_DATA'))
+          ) {
             setKept(true);
             setVideo(null);
             showUnavailable(false);
@@ -192,7 +229,10 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
       />
     );
   return (
-    <main tabIndex={-1} className="wrap workspace exam">
+    <main
+      tabIndex={-1}
+      className={'wrap workspace exam' + (step === 'intro' ? ' capture-intro' : '')}
+    >
       <div className="lab-meta">
         <span>{tx('Technical preview', 'Bản thử kỹ thuật')}</span>
         {entries.length > 0 && (
@@ -215,6 +255,12 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
           {problem && (
             <p className="notice" role="alert" data-testid="camera-error">
               {errorCopy(lang, problem)}
+              {current &&
+                ' ' +
+                  tx(
+                    'Your prior result and note are unchanged.',
+                    'Kết quả và ghi chú cũ vẫn được giữ.',
+                  )}
             </p>
           )}
           <Details
@@ -252,10 +298,16 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
             </label>
             <small>
               {tx(
-                'Use a consenting tester and fictional details. The next step requests video only. Stop immediately if uncomfortable. A pause discards the unfinished recording.',
-                'Chỉ dùng người thử đồng ý và thông tin giả lập. Bước sau chỉ xin quyền camera. Dừng ngay nếu khó chịu. Tạm dừng sẽ xóa lượt ghi dở.',
+                'Use fictional records with the tester’s consent. Video stays on this device. No audio. Stop if uncomfortable.',
+                'Chỉ thử khi có sự đồng ý và dùng hồ sơ giả. Hình ảnh xử lý trên máy, không thu âm. Dừng nếu khó chịu.',
               )}
             </small>
+            <p className="setup-requirement">
+              {tx(
+                'Without verified 120 FPS, only alignment and technical checks are available.',
+                'Chưa xác minh đủ 120 FPS thực nhận thì chỉ được căn mắt và kiểm tra kỹ thuật.',
+              )}
+            </p>
           </Details>
           <div className="action-line">
             <a
@@ -263,7 +315,10 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
               target="_blank"
               rel="noreferrer"
             >
-              {tx('Open the separate simulation with a code', 'Mở mô phỏng riêng bằng mã')}
+              {tx(
+                'Simulation without a camera (code required)',
+                'Mô phỏng không dùng camera (cần mã)',
+              )}
             </a>
             {battery && !current && !skipped.includes(selected) && (
               <button className="plain" data-testid="skip-test" onClick={skipTest}>

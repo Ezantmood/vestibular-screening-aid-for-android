@@ -45,7 +45,17 @@ try {
   assert.ok(report.evidence.frames > 2 && report.evidence.received > 0);
   if (report.evidence.received < 120) assert.notEqual(report.evidence.result, 'candidate');
   console.log(JSON.stringify({ syntheticDevice: true, engine: browser.version(), ...report }));
-  for (const interrupt of ['hidden', 'orientationchange', 'ended', 'mute', 'owner']) {
+  for (const interrupt of [
+    'hidden',
+    'orientationchange',
+    'ended',
+    'mute',
+    'owner',
+    'removed',
+    'second',
+    'disable',
+    'switched',
+  ]) {
     const stopped = await page.evaluate(async (what) => {
       const video = document.querySelector('video');
       const controller = new AbortController();
@@ -61,7 +71,15 @@ try {
         delete document.hidden;
       } else if (what === 'orientationchange') window.dispatchEvent(new Event(what));
       else if (what === 'owner') controller.abort();
-      else track.dispatchEvent(new Event(what));
+      else if (what === 'removed') feed.stream.removeTrack(track);
+      else if (what === 'second') feed.stream.addTrack(track.clone());
+      else if (what === 'disable') track.enabled = false;
+      else if (what === 'switched') {
+        const previous = track.getSettings();
+        Object.defineProperty(track, 'getSettings', {
+          value: () => ({ ...previous, deviceId: 'replacement' }),
+        });
+      } else track.dispatchEvent(new Event(what));
       return (
         (await active) &&
         feed.signal.aborted &&

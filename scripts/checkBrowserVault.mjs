@@ -13,7 +13,11 @@ for (const engine of [chromium, webkit]) {
     '<!doctype html><html><body>Local storage tests</body></html>',
   );
   await build({
-    entryPoints: ['web-clinic/storage.ts', 'web-clinic/records.ts'],
+    entryPoints: {
+      storage: 'web-clinic/storage.ts',
+      records: 'web-clinic/records.ts',
+      fixture: 'scripts/measurementFixture.ts',
+    },
     outdir: root,
     bundle: true,
     format: 'esm',
@@ -107,6 +111,7 @@ for (const engine of [chromium, webkit]) {
           entries: [{ source: 'simulation', patientId: 'alpha', ownerUid: 'a' }],
         }),
       );
+      const { syntheticRecord } = await import(new URL('/fixture.js', location.href).href);
       const partial = {
         id: 'draft-b',
         patientId: 'beta',
@@ -114,16 +119,10 @@ for (const engine of [chromium, webkit]) {
         skipped: [],
         entries: [
           {
-            testId: 'smooth-pursuit',
+            ...syntheticRecord('smooth-pursuit'),
             id: 'first',
             ownerUid: 'b',
             patientId: 'beta',
-            source: 'browser-camera',
-            evidence: { requested: 120 },
-            trace: [],
-            quality: 'INVALID',
-            rows: [],
-            clinicianNote: '',
           },
         ],
       };
@@ -139,6 +138,10 @@ for (const engine of [chromium, webkit]) {
         }),
       );
       for (const unexpected of [
+        { proof: undefined },
+        { proof: { ...partial.entries[0].proof, deviceId: 'forbidden' } },
+        { proof: { ...partial.entries[0].proof, sensorHz: 119.999 } },
+        { evidence: { ...partial.entries[0].evidence, received: 29.97 } },
         { evidence: { requested: 120, video: {} } },
         { trace: [{ eyeSide: 'left', points: [{ x: 0, y: 0, tMs: 0, mesh: [] }] }] },
         { display: [{ x: 0, y: 0, tMs: 0, cameraId: 'not permitted' }] },

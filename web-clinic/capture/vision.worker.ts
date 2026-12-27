@@ -42,19 +42,30 @@ async function initialise() {
   let direct: ReturnType<typeof frameSurface> | undefined;
   const inspect = frameInspector(indices);
   const fail = () => self.postMessage({ kind: 'error', where: 'frame' });
-  self.onmessage = (event: MessageEvent<Frame | { port: MessagePort }>) => {
+  self.onmessage = (event: MessageEvent<Frame | { port: MessagePort } | { ping: number }>) => {
     try {
+      if ('ping' in event.data) {
+        self.postMessage({ kind: 'pong', ping: event.data.ping });
+        return;
+      }
       if ('port' in event.data) {
         // One detector, in capture order. Only the other worker can see
         // intermediate landmarks. Keep original x/y precision and face count.
         if (direct) throw Error('Cannot switch paths during capture');
         const { port } = event.data;
         port.onmessageerror = fail;
-        port.onmessage = ({ data }: MessageEvent<ModelInput>) => {
+        port.onmessage = ({ data }: MessageEvent<ModelInput | { ping: number }>) => {
+          if ('ping' in data) {
+            self.postMessage({ kind: 'pong', ping: data.ping });
+            return;
+          }
           try {
-            const { pixels, width, height, frameIndex, decodedPtsUs } = data;
-            const input = new ImageData(pixels, width, height);
+            const { frameIndex, decodedPtsUs } = data;
+            const input =
+              'bitmap' in data ? data.bitmap : new ImageData(data.pixels, data.width, data.height);
+            const start = performance.now();
             const result = detector.detectForVideo(input, decodedPtsUs / 1000);
+            const inferenceMs = performance.now() - start;
             // A scheduling notice only. Samples come from the pixel worker
             // after matching this stamp and reading both eyes.
             self.postMessage({ kind: 'inferred', frameIndex, decodedPtsUs });
@@ -66,22 +77,37 @@ async function initialise() {
               }
               return xy;
             });
-            const output: ModelOutput = { frameIndex, decodedPtsUs, faces };
+            const output: ModelOutput = { frameIndex, decodedPtsUs, faces, inferenceMs };
             port.postMessage(
               output,
               faces.map((face) => face.buffer),
             );
           } catch {
             fail();
+          } finally {
+            if ('bitmap' in data) data.bitmap.close();
           }
         };
         port.postMessage({ indices });
         return;
       }
       direct ??= frameSurface();
+      const start = performance.now();
       const input = direct.draw(event.data);
+      const drawn = performance.now();
       const result = detector.detectForVideo(input, event.data.decodedPtsUs / 1000);
-      self.postMessage(inspect(direct, event.data, result.faceLandmarks));
+      const inferred = performance.now();
+      const response = inspect(direct, event.data, result.faceLandmarks);
+      self.postMessage({
+        ...response,
+        cost: {
+          drawMs: drawn - start,
+          workerMs: performance.now() - start,
+          detectorRoundTripMs: inferred - drawn,
+          inferenceMs: inferred - drawn,
+          inspectMs: performance.now() - inferred,
+        },
+      });
     } catch {
       fail();
     }

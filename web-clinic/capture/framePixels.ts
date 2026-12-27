@@ -7,22 +7,34 @@ import {
 import type { EyeContour } from '../../src/eyetracking/pupil/eyeGeometry';
 
 export type Frame = Stamp & { image: VideoFrame | ImageBitmap; width: number; height: number };
-export type ModelInput = Stamp & {
-  pixels: Uint8ClampedArray<ArrayBuffer>;
-  width: number;
-  height: number;
+export type ModelInput = Stamp &
+  (
+    | { bitmap: ImageBitmap }
+    | {
+        pixels: Uint8ClampedArray<ArrayBuffer>;
+        width: number;
+        height: number;
+      }
+  );
+export type StageTime = {
+  drawMs: number;
+  inferenceMs: number;
+  inspectMs: number;
+  workerMs: number;
+  detectorRoundTripMs: number;
 };
-export type ModelOutput = Stamp & { faces: Float64Array[] };
+export type ModelOutput = Stamp & { faces: Float64Array[]; inferenceMs: number };
 
 // One surface per outstanding image. A prepared image never overwrites the
 // native pixels used to read pupils for the current detector result.
-export function frameSurface() {
+export function frameSurface(transfer = false) {
   const canvas = new OffscreenCanvas(1, 1),
     thumb = new OffscreenCanvas(96, 54),
     reduced = new OffscreenCanvas(1, 1);
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   const small = thumb.getContext('2d', { willReadFrequently: true });
-  const scale = reduced.getContext('2d');
+  // Keep the original raster path for direct inference and older engines.
+  const scale = reduced.getContext('2d', { willReadFrequently: true });
   if (!ctx || !small) throw Error('Canvas unavailable');
   return {
     canvas,
@@ -48,6 +60,10 @@ export function frameSurface() {
           reduced.height = h;
         }
         scale.drawImage(canvas, 0, 0, w, h);
+        // Transfer only the 512px detector surface. It is completely redrawn
+        // before reuse. Native-resolution pupil pixels stay on this worker.
+        if (transfer && typeof reduced.transferToImageBitmap === 'function')
+          return reduced.transferToImageBitmap();
         return scale.getImageData(0, 0, w, h);
       } finally {
         image.close();

@@ -1,12 +1,13 @@
 import { strict as assert } from 'node:assert';
 import { readFile, writeFile } from 'node:fs/promises';
 import { setup } from './clinicHarness.mjs';
-import { checkFramePipeline } from './framePipelineCheck.mjs';
+import { checkFramePipeline, checkDetectorTransfer } from './framePipelineCheck.mjs';
 import { cameraFixture, setInput, stopped, installReplyFault } from './cameraFixture.mjs';
 const t = await setup({ context: { serviceWorkers: 'block' } });
 try {
   await cameraFixture(t);
   await checkFramePipeline(t.page);
+  await checkDetectorTransfer(t.page);
   await t.click('test-smooth-pursuit');
   await t.shot('intro-camera');
   assert.equal(
@@ -52,6 +53,7 @@ try {
       stats.distinctFramesAfterKnownRepeats > 0,
   );
   assert.equal(stats.hardwareVerified, false);
+  assert.match(stats.clientBuild, /^[a-f0-9]{16}$/);
   assert.equal(stats.requestedFps, 120);
   assert.ok(['below-target', 'unconfirmed'].includes(stats.targetStatus));
   assert.doesNotMatch(

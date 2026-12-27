@@ -212,15 +212,15 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
             {txt('Restart', 'Làm lại')}
           </button>
         )}
-        {!resized && (
-          <button onClick={() => (live ? live.abort() : setPaused(!paused))} data-testid="pause">
+        {!resized && !live && (
+          <button onClick={() => setPaused(!paused)} data-testid="pause">
             {paused ? <Play /> : <Pause />}
             {paused ? txt('Resume', 'Tiếp tục') : txt('Pause', 'Tạm dừng')}
           </button>
         )}
         <button onClick={cancel} data-testid="cancel">
           <X />
-          {txt('Cancel', 'Hủy')}
+          {live ? txt('Stop measurement', 'Dừng đo') : txt('Cancel', 'Hủy')}
         </button>
       </footer>
     </main>

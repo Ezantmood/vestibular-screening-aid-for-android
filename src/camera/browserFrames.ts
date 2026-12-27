@@ -1,9 +1,12 @@
+import type { SensorStamp } from './frameAudit';
 import type { CapturePath } from './frameRate';
 
 // The receiver may synchronously transfer a VideoFrame to another context.
 // Otherwise it must clone it before returning. The timestamp of a video
 // presentation cannot be used to certify camera acquisition.
 export type BrowserFrame = {
+  // Browser-only tracks lack independent exposure evidence.
+  sensor?: SensorStamp;
   image: VideoFrame | HTMLVideoElement;
   timestampUs: number;
   receivedMs: number;

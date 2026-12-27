@@ -72,6 +72,7 @@
     "test:vault": "node scripts/checkBrowserVault.mjs",
     "test:records": "node scripts/checkClinicReports.mjs",
     "test:android-store": "node scripts/checkAndroidStore.mjs",
+    "test:camera-pace": "node scripts/checkCameraPace.mjs",
     "test:vision": "node scripts/checkVision.mjs",
     "test:live": "node scripts/checkLive.mjs",
     "test:live-set": "node scripts/checkLiveSet.mjs",

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Camera, RotateCcw, Video, X } from 'lucide-react';
+import { ArrowRight, Camera, RotateCcw, Video, X, LockKeyhole, CheckCircle2 } from 'lucide-react';
 import type { Lang, ClinicTestId } from '../../src/clinic/types';
 import { testInfo } from '../../src/clinic/copy';
 import { marker, type EyeMode } from '../../src/camera/landmarkFrame';
@@ -43,35 +43,42 @@ function tracking(lang: Lang, status: Status | null) {
 }
 function Rate({ lang, status }: { lang: Lang; status: Status | null }) {
   const tx = tr(lang);
-  const ev = status?.measured;
+  const ready = status?.readiness === 'verified';
+  const label = status?.readiness;
+  const checking = !status || label === 'checking';
   return (
-    <div className="fps-box">
-      <div className="line">
-        <strong data-testid="live-fps">{fpsText(ev?.received ?? null)} FPS</strong>
-        <small>{tx('Target 120 FPS', 'Mục tiêu 120 FPS')}</small>
+    <div className={'capture-verdict' + (ready ? ' clear' : '')} id="camera-verdict">
+      {ready ? <CheckCircle2 aria-hidden="true" /> : <LockKeyhole aria-hidden="true" />}
+      <div>
+        <strong>
+          {ready
+            ? tx('Frame checks passed', 'Đạt kiểm tra khung hình')
+            : tx('Alignment only', 'Chỉ căn mắt')}
+        </strong>
+        <p data-testid="rate-label" role="status">
+          {checking
+            ? tx('Checking the 120 FPS target…', 'Đang kiểm tra mốc 120 FPS…')
+            : label === 'below-target'
+              ? tx(
+                  'Below target. Measurement requires at least 120 received FPS.',
+                  'Chưa đủ 120 FPS thực nhận để đo.',
+                )
+              : label === 'analysis'
+                ? tx(
+                    'Not every frame has a fresh analysis. Measurement is locked.',
+                    'Chưa phân tích đủ từng khung hình mới. Đã khóa đo.',
+                  )
+                : !ready
+                  ? tx(
+                      '120 received FPS not verified. Measurement is locked.',
+                      'Chưa xác minh được 120 FPS thực nhận. Đã khóa đo.',
+                    )
+                  : tx('Technical testing only.', 'Chỉ dùng để thử kỹ thuật.')}
+        </p>
       </div>
-      <small data-testid="rate-label">
-        {!ev || ev.elapsedMs < 3100
-          ? tx('Checking frame rate…', 'Đang kiểm tra tốc độ khung…')
-          : ev.result === 'below-target'
-            ? tx(
-                'Below target. Use for technical review only.',
-                'Dưới mục tiêu. Chỉ dùng để thử kỹ thuật.',
-              )
-            : tx('Speed not verified on this device.', 'Chưa xác nhận tốc độ trên thiết bị này.')}
-      </small>
-      {ev?.path === 'video-presentation' && (
-        <small>
-          {tx(
-            'Display frames only. Sensor speed is unknown.',
-            'Chỉ đếm khung hiển thị. Chưa biết tốc độ cảm biến.',
-          )}
-        </small>
-      )}
     </div>
   );
 }
-
 export function CameraVisit({ test, patientId, batteryId, back, done, facing }: Props) {
   const { lang, who, view } = useClinic(),
     tx = tr(lang);
@@ -184,7 +191,11 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
     ? source?.stream?.getVideoTracks()[0]?.getSettings().facingMode
     : undefined;
   const { mode } = selection;
+  const comparing = !!status?.diagnostic && status.diagnostic.phase !== 'complete';
+  const wrongLens = !!activeFacing && activeFacing !== facing;
+  const verifiable = status?.readiness === 'verified' && !wrongLens;
   const canStart =
+    !comparing &&
     status?.stable &&
     status.measured.elapsedMs >= 3100 &&
     confirmed &&
@@ -194,11 +205,28 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
   const readyToRecord = (cue: Pick<Status, 'analysisReady' | 'pursuitReady'>) =>
     cue.analysisReady && (!needsContinuity || cue.pursuitReady);
   const waitingForPace =
-    page === 'confirm' && !check?.failedPoints && (!status || !readyToRecord(status));
+    page === 'confirm' &&
+    !check?.failedPoints &&
+    status?.readiness === 'verified' &&
+    !readyToRecord(status);
+  const allowedToRecord =
+    verifiable &&
+    canStart &&
+    readyToRecord(status) &&
+    !!check &&
+    !check.failedPoints &&
+    (!full || check.valid || relative);
   function begin(next: 'test' | 'fixations') {
     // The preview repaints at 120 ms intervals. Recheck the latest capture at the tap.
     const current = source?.status();
-    if (!source || !current?.stable || (next === 'test' && !readyToRecord(current))) {
+    if (
+      !source ||
+      !canStart ||
+      !current?.stable ||
+      (current.diagnostic && current.diagnostic.phase !== 'complete') ||
+      (next === 'test' &&
+        (!allowedToRecord || current.readiness !== 'verified' || !readyToRecord(current)))
+    ) {
       setRetryStart(true);
       if (source && current) setStatus({ ...current, source });
       return;
@@ -223,7 +251,7 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
   }
   function start(clock: number, width: number) {
     try {
-      const cue = source?.tracking();
+      const cue = source?.status();
       if (!source?.stream || !check || !cue?.stable) {
         leave('countdown');
         return false;
@@ -231,7 +259,12 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
       const context = geometry();
       if (context.viewportWidth !== width) throw Error('Width changed');
       const mapper = mapperFor(check, context, check.valid && !relative);
-      if (!readyToRecord(cue)) {
+      const activeLens = source.stream.getVideoTracks()[0]?.getSettings().facingMode;
+      if (
+        (activeLens && activeLens !== facing) ||
+        cue.readiness !== 'verified' ||
+        !readyToRecord(cue)
+      ) {
         // The detector slowed during the countdown. Do not begin a take,
         // draw a target or record a clip. A new explicit tap is required.
         clip.current?.discard();
@@ -268,11 +301,16 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
         leave('geometry');
         return;
       }
-      const tape = source.end();
       const videoDone = clip.current?.finish();
       const actual = source.stream?.getVideoTracks()[0].getSettings().facingMode;
-      source.close();
+      const pending = source.finishTake(stoppedAt);
       setPage('processing');
+      const tape = await pending;
+      if (!active.current || document.hidden || source.signal.aborted) {
+        leave('interrupted');
+        return;
+      }
+      source.close();
       const time = performance.now();
       const result = analyseRecording({
         ...take.current,
@@ -287,17 +325,17 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
         group: view.settings.normGroup,
         facing: actual === 'user' || actual === 'environment' ? actual : 'unknown',
       });
-      if (result.quality === 'INVALID') clip.current?.discard();
+      if (!result) {
+        leave('rate');
+        return;
+      }
       const file = await videoDone;
       if (!active.current) return;
       if (document.hidden) {
         leave('interrupted');
         return;
       }
-      const playback =
-        file && result.quality !== 'INVALID'
-          ? replayData(file, tape, size.width, size.height, mirror)
-          : null;
+      const playback = file ? replayData(file, tape, size.width, size.height, mirror) : null;
       result.processingMs = performance.now() - time;
       clip.current = null;
       active.current = false;
@@ -306,22 +344,51 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
       leave('interrupted');
     }
   }
+  const lens =
+    activeFacing === 'user'
+      ? tx('Front camera', 'Camera trước')
+      : activeFacing === 'environment'
+        ? tx('Rear camera', 'Camera sau')
+        : tx('Device camera', 'Camera của máy');
+  const side =
+    mode === 'left'
+      ? tx('Left eye', 'Mắt trái')
+      : mode === 'right'
+        ? tx('Right eye', 'Mắt phải')
+        : tx('Both eyes', 'Hai mắt');
+  const toggleProbe = () => {
+    if (!source || page !== 'align') return;
+    if (comparing) source.stopDiagnostics();
+    else if (!source.startDiagnostics()) return;
+    confirm(false);
+    acceptOne(false);
+    setReplay(false);
+    setRetryStart(false);
+    setStatus({ ...source.status(), source });
+  };
   return (
-    <div className="camera-visit" ref={board}>
-      <div className={preview ? 'align-layout wrap workspace' : 'recording-layout'}>
+    <div className={'camera-visit' + (preview ? ' focusing' : '')} ref={board}>
+      {preview && (
+        <header className="capture-head">
+          <div>
+            <Camera aria-hidden="true" size={20} />
+            <strong>{lens}</strong>
+            <span>{tx('Technical preview', 'Bản thử kỹ thuật')}</span>
+          </div>
+          <button
+            className="plain"
+            type="button"
+            data-testid="close-camera"
+            onClick={() => leave()}
+          >
+            <X aria-hidden="true" />
+            {tx('Close camera', 'Đóng camera')}
+          </button>
+        </header>
+      )}
+      <div className={preview ? 'align-layout' : 'recording-layout'}>
         <div className={preview ? 'sensor-panel' : 'sensor-frame-only'} aria-hidden={!preview}>
-          {preview && (
-            <div className="line">
-              <strong>
-                <Camera size={19} /> {tx('Camera preview', 'Xem camera')}
-              </strong>
-              <button className="plain" data-testid="close-camera" onClick={() => leave()}>
-                <X />
-                {tx('Close', 'Đóng')}
-              </button>
-            </div>
-          )}
-          <div className="camera-frame">
+          <div className={'camera-frame' + (!size ? ' loading-video' : '')}>
             <video
               ref={video}
               muted
@@ -341,273 +408,297 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
                     className={'eye-mark ' + eye.eyeSide}
                     style={{ left: pos.x * 100 + '%', top: pos.y * 100 + '%' }}
                   >
-                    <b>{eye.eyeSide === 'left' ? tx('L', 'T') : tx('R', 'P')}</b>
+                    <b>{eye.eyeSide === 'left' ? tx('Left', 'Trái') : tx('Right', 'Phải')}</b>
                   </span>
                 );
               })}
           </div>
           {preview && (
             <>
-              <div
-                role="status"
-                className={'signal-state ' + (status?.stable ? 'steady' : '')}
-                data-testid="hint"
-              >
-                {hint}
+              <div className="capture-readout">
+                <div
+                  role="status"
+                  className={'signal-state ' + (status?.stable ? 'steady' : '')}
+                  data-testid="hint"
+                >
+                  {status?.diagnostic?.phase === 'input' ? tx('Input only', 'Chỉ nhận hình') : hint}
+                </div>
+                <div className="capture-rate">
+                  <strong data-testid="live-fps">
+                    {fpsText(status?.measured.received ?? null)} FPS
+                  </strong>
+                  <small>
+                    {status?.measured.path === 'video-presentation'
+                      ? tx('Display only', 'Chỉ khung hiển thị')
+                      : tx('Observed', 'Quan sát')}
+                  </small>
+                </div>
               </div>
-              {size && (
-                <small className="camera-size">
-                  {activeFacing === 'user'
-                    ? tx('Front camera', 'Camera trước')
-                    : activeFacing === 'environment'
-                      ? tx('Rear camera', 'Camera sau')
-                      : tx('Video input', 'Đầu vào video')}{' '}
-                  · {size.width} × {size.height}
-                </small>
-              )}
-              {activeFacing && facing !== activeFacing && (
-                <p className="signal-state" role="alert">
+              {wrongLens && (
+                <p className="notice" role="alert">
                   {tx(
-                    'The requested camera is unavailable. Check the preview before continuing.',
-                    'Không mở được camera đã chọn. Kiểm tra hình ảnh trước khi tiếp tục.',
+                    'The selected camera is unavailable. Close the camera and choose a different source.',
+                    'Camera đang mở khác với lựa chọn. Hãy đóng camera và chọn lại nguồn.',
                   )}
                 </p>
-              )}
-              <Rate lang={lang} status={status} />
-              {page === 'align' && status && size && (
-                <Timing lang={lang} size={size} status={status} facing={activeFacing} />
               )}
             </>
           )}
         </div>
         {preview && (
-          <main tabIndex={-1} className="sheet stack">
-            {waitingForPace ? (
-              <div className="notice" id="analysis-busy" data-testid="analysis-busy">
-                {status?.analysisReady ? (
-                  <p role="status" data-testid="pursuit-busy">
-                    {tx(
-                      'Waiting for 1.8 seconds of continuous tracking in one eye. Check the lighting and close other apps. Start when the button is available.',
-                      'Đang chờ theo dõi liên tục 1,8 giây ở cùng một mắt. Hãy kiểm tra ánh sáng, đóng bớt ứng dụng và nhấn ghi khi nút khả dụng.',
-                    )}
-                  </p>
-                ) : (
-                  <>
-                    <strong aria-live="off" data-testid="analysis-progress">
-                      {status?.paceProgress ?? '—'}/{PACE_REQUIRED}{' '}
-                      {tx(
-                        `fresh frames analysed in the last ${PACE_WINDOW_SECONDS} s`,
-                        `khung hình mới đã phân tích trong ${PACE_WINDOW_SECONDS} giây qua`,
-                      )}
-                    </strong>
-                    <p role="status">
-                      {tx(
-                        `Waiting for ${MIN_ANALYSED_PER_SECOND} fresh analyses per second. Close other apps, then press Start when available.`,
-                        `Cần phân tích trung bình ${MIN_ANALYSED_PER_SECOND} khung hình mới mỗi giây. Hãy đóng bớt ứng dụng rồi nhấn ghi khi nút khả dụng.`,
-                      )}
-                    </p>
-                  </>
+          <main tabIndex={-1} className="capture-options">
+            <div className="capture-purpose">
+              <small>{testInfo(lang, test).title}</small>
+              <h1>
+                {page === 'align'
+                  ? tx('Align your eyes', 'Căn mắt')
+                  : tx('Alignment check', 'Kiểm tra căn mắt')}
+              </h1>
+            </div>
+            {comparing ? (
+              <p role="status">
+                {tx(
+                  'Checking the same camera with and without eye tracking. No recording is made.',
+                  'Đang so sánh hai chế độ trên cùng camera. Không ghi hình.',
                 )}
-              </div>
+              </p>
             ) : (
-              retryStart && (
-                <p className="notice" role="alert" data-testid="retry-start">
-                  {tx(
-                    'The trial did not start. Hold still and press Start again when the button is available.',
-                    'Chưa bắt đầu ghi. Giữ đầu yên và nhấn lại khi nút bắt đầu khả dụng.',
-                  )}
-                </p>
-              )
-            )}
-            <span className="overline">{testInfo(lang, test).title}</span>
-            {page === 'align' ? (
               <>
-                <h1>{tx('Check eye positions', 'Kiểm tra vị trí mắt')}</h1>
-                <p>
-                  {tx(
-                    'Centre the face in even light. The preview acts like a mirror. Confirm the labels from the participant’s perspective.',
-                    'Đưa mặt vào giữa khung, chiếu sáng đều. Hình xem trước như trong gương. Kiểm tra nhãn theo phía của người thực hiện.',
-                  )}
-                </p>
-                {test !== 'npc' ? (
-                  <label>
-                    {tx('Eyes to track', 'Mắt cần theo dõi')}
-                    <select
-                      data-testid="eye-mode"
-                      value={mode}
-                      onChange={(e) =>
-                        change({ ...selection, mode: e.currentTarget.value as EyeMode })
-                      }
-                    >
-                      <option value="both">{tx('Both eyes', 'Cả hai mắt')}</option>
-                      <option value="left">{tx('Left only', 'Chỉ mắt trái')}</option>
-                      <option value="right">{tx('Right only', 'Chỉ mắt phải')}</option>
-                    </select>
-                  </label>
-                ) : (
-                  <p className="notice">
+                <Rate lang={lang} status={status} />
+                {retryStart && (
+                  <p role="alert" data-testid="retry-start">
                     {tx(
-                      'NPC requires both eyes and a separate ruler.',
-                      'NPC cần cả hai mắt và thước đo riêng.',
+                      'Not started. Check the camera and try again.',
+                      'Chưa bắt đầu. Hãy kiểm tra lại camera.',
                     )}
                   </p>
                 )}
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    data-testid="mirrored-source"
-                    checked={selection.inputMirrored}
-                    onChange={(e) =>
-                      change({ ...selection, inputMirrored: e.currentTarget.checked })
-                    }
-                  />
-                  {tx(
-                    'The camera source is already mirrored. Swap labels.',
-                    'Nguồn camera đã đảo gương. Đổi nhãn hai bên.',
-                  )}
-                </label>
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    data-testid="eye-confirm"
-                    checked={confirmed}
-                    disabled={!status?.stable}
-                    onChange={(e) => confirm(e.currentTarget.checked)}
-                  />
-                  {tx(
-                    'I checked each labelled eye by briefly covering it.',
-                    'Tôi đã che lần lượt từng mắt để kiểm tra đúng nhãn.',
-                  )}
-                </label>
-                {mode !== 'both' && (
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      checked={oneOnly}
-                      data-testid="one-only"
-                      onChange={(e) => acceptOne(e.currentTarget.checked)}
-                    />
-                    {mode === 'left'
-                      ? tx(
-                          'Use only the left eye, even if both return.',
-                          'Chỉ dùng mắt trái, kể cả khi thấy lại cả hai.',
-                        )
-                      : tx(
-                          'Use only the right eye, even if both return.',
-                          'Chỉ dùng mắt phải, kể cả khi thấy lại cả hai.',
+                {waitingForPace && (
+                  <div id="analysis-busy" data-testid="analysis-busy" role="status">
+                    {status?.analysisReady ? (
+                      <p data-testid="pursuit-busy">
+                        {tx(
+                          'Hold steady for 1.8 seconds of continuous tracking in one eye.',
+                          'Cần theo dõi một mắt liên tục trong 1,8 giây.',
                         )}
-                  </label>
-                )}
-                {mode === 'both' && (
-                  <label className="check">
-                    <input
-                      type="checkbox"
-                      data-testid="full-check"
-                      checked={full}
-                      onChange={(e) => setFull(e.currentTarget.checked)}
-                    />
-                    {tx(
-                      'Add five independent checks for screen mapping.',
-                      'Thêm năm điểm kiểm tra độc lập để ánh xạ màn hình.',
+                      </p>
+                    ) : (
+                      <>
+                        <strong data-testid="analysis-progress">
+                          {status?.paceProgress ?? 0}/{PACE_REQUIRED}
+                        </strong>
+                        {tx(
+                          ' fresh analyses in the last ' +
+                            PACE_WINDOW_SECONDS +
+                            ' s. Need ' +
+                            MIN_ANALYSED_PER_SECOND +
+                            ' per second.',
+                          ' phân tích mới trong ' +
+                            PACE_WINDOW_SECONDS +
+                            ' giây qua. Cần ' +
+                            MIN_ANALYSED_PER_SECOND +
+                            ' mỗi giây.',
+                        )}
+                      </>
                     )}
-                  </label>
+                  </div>
                 )}
-                <label className="check">
-                  <input
-                    type="checkbox"
-                    data-testid="want-video"
-                    checked={replay}
-                    disabled={!canReplay()}
-                    onChange={(e) => setReplay(e.currentTarget.checked)}
-                  />
-                  {canReplay()
-                    ? tx(
-                        'Keep a temporary silent clip for slow replay on this screen only. Leave off if tracking is interrupted under load.',
-                        'Giữ tạm video không âm thanh để xem chậm trên màn hình này. Nếu máy bận và mất dấu mắt, hãy bỏ chọn khi thử lại.',
-                      )
-                    : tx(
-                        'Temporary recording is unavailable on this browser.',
-                        'Trình duyệt này không hỗ trợ ghi tạm.',
-                      )}
-                </label>
-                <small>
-                  {tx(
-                    'Follow each dot. Moving or resizing the window restarts alignment. This technical preview cannot establish clinical accuracy.',
-                    'Nhìn lần lượt từng chấm. Di chuyển hoặc đổi kích thước cửa sổ sẽ cần căn lại. Bản thử chưa xác minh độ chính xác lâm sàng.',
-                  )}
-                </small>
-                <button
-                  data-testid="calibrate"
-                  disabled={!canStart}
-                  onClick={() => begin('fixations')}
-                >
-                  {full
-                    ? tx('Start 14 positions', 'Bắt đầu 14 điểm')
-                    : tx('Start 9 positions', 'Bắt đầu 9 điểm')}
-                  <ArrowRight />
-                </button>
-              </>
-            ) : (
-              check && (
-                <>
-                  <h1>{tx('Alignment summary', 'Kết quả căn mắt')}</h1>
-                  <p role="status" data-testid="check-summary">
-                    {checkCopy(lang, check)}
-                  </p>
-                  <p>{testInfo(lang, test).look}</p>
-                  {check.result && !check.valid && !check.failedPoints && (
+                {page === 'align' ? (
+                  <>
+                    {test === 'npc' ? (
+                      <p className="notice">
+                        {tx(
+                          'NPC requires both eyes and a separate ruler.',
+                          'NPC cần cả hai mắt và thước đo riêng.',
+                        )}
+                      </p>
+                    ) : (
+                      <label className="capture-side">
+                        {tx('Eyes to track', 'Mắt cần theo dõi')}
+                        <select
+                          data-testid="eye-mode"
+                          value={mode}
+                          onChange={(e) =>
+                            change({ ...selection, mode: e.currentTarget.value as EyeMode })
+                          }
+                        >
+                          <option value="both">{tx('Both eyes', 'Cả hai mắt')}</option>
+                          <option value="left">{tx('Left only', 'Chỉ mắt trái')}</option>
+                          <option value="right">{tx('Right only', 'Chỉ mắt phải')}</option>
+                        </select>
+                      </label>
+                    )}
                     <label className="check">
                       <input
                         type="checkbox"
-                        data-testid="allow-relative"
-                        checked={relative}
-                        onChange={(e) => setRelative(e.currentTarget.checked)}
+                        data-testid="eye-confirm"
+                        checked={confirmed}
+                        disabled={!status?.stable}
+                        onChange={(e) => confirm(e.currentTarget.checked)}
                       />
-                      {tx(
-                        'Continue with relative movement only. No screen scores.',
-                        'Tiếp tục với chuyển động tương đối. Không chấm theo màn hình.',
-                      )}
+                      {mode === 'both'
+                        ? tx(
+                            'I covered each eye in turn and checked the labels from my side.',
+                            'Tôi đã che lần lượt từng mắt và kiểm tra nhãn theo phía của mình.',
+                          )
+                        : tx(
+                            'I covered the selected eye to confirm its label.',
+                            'Tôi đã che mắt được chọn để kiểm tra đúng bên.',
+                          )}
                     </label>
-                  )}
-                  <div className="action-line">
-                    {!check.failedPoints && (
-                      <button
-                        data-testid="begin-live"
-                        aria-describedby={waitingForPace ? 'analysis-busy' : undefined}
-                        disabled={
-                          !canStart || waitingForPace || (full && !check.valid && !relative)
-                        }
-                        onClick={() => begin('test')}
-                      >
-                        <Video />
-                        {tx('Start technical trial', 'Ghi thử kỹ thuật')}
-                      </button>
+                    {mode !== 'both' && (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          checked={oneOnly}
+                          data-testid="one-only"
+                          onChange={(e) => acceptOne(e.currentTarget.checked)}
+                        />
+                        {mode === 'left'
+                          ? tx(
+                              'Use only my left eye, even if both return.',
+                              'Chỉ dùng mắt trái, kể cả khi thấy lại cả hai.',
+                            )
+                          : tx(
+                              'Use only my right eye, even if both return.',
+                              'Chỉ dùng mắt phải, kể cả khi thấy lại cả hai.',
+                            )}
+                      </label>
                     )}
                     <button
-                      className="secondary"
-                      data-testid="redo-check"
-                      onClick={() => {
-                        setRetryStart(false);
-                        setCheck(null);
-                        setPage('align');
-                      }}
+                      data-testid="calibrate"
+                      disabled={!canStart}
+                      onClick={() => begin('fixations')}
                     >
-                      <RotateCcw />
-                      {tx('Repeat alignment', 'Căn lại mắt')}
+                      {full
+                        ? tx('Align at 14 points', 'Căn mắt 14 điểm')
+                        : tx('Align at 9 points', 'Căn mắt 9 điểm')}{' '}
+                      <ArrowRight />
                     </button>
-                  </div>
-                </>
-              )
+                    <details className="capture-adjust">
+                      <summary data-testid="alignment-options">
+                        {tx('Alignment options', 'Tùy chọn căn mắt')}
+                      </summary>
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          data-testid="mirrored-source"
+                          checked={selection.inputMirrored}
+                          onChange={(e) =>
+                            change({ ...selection, inputMirrored: e.currentTarget.checked })
+                          }
+                        />
+                        {tx(
+                          'The source is mirrored. Swap the labels.',
+                          'Nguồn đã đảo gương. Đổi nhãn hai bên.',
+                        )}
+                      </label>
+                      {mode === 'both' && (
+                        <label className="check">
+                          <input
+                            type="checkbox"
+                            data-testid="full-check"
+                            checked={full}
+                            onChange={(e) => setFull(e.currentTarget.checked)}
+                          />
+                          {tx(
+                            'Add five independent screen mapping checks.',
+                            'Thêm 5 điểm kiểm tra ánh xạ màn hình.',
+                          )}
+                        </label>
+                      )}
+                    </details>
+                  </>
+                ) : (
+                  check && (
+                    <>
+                      <strong>{side}</strong>
+                      <p data-testid="check-summary" role="status">
+                        {!verifiable && !check.reason && !check.failedPoints
+                          ? tx(
+                              'Alignment complete. No measurement was recorded.',
+                              'Đã căn mắt. Chưa ghi kết quả đo.',
+                            )
+                          : checkCopy(lang, check)}
+                      </p>
+                      {verifiable && !check.failedPoints && (
+                        <>
+                          <p>{testInfo(lang, test).look}</p>
+                          {check.result && !check.valid && (
+                            <label className="check">
+                              <input
+                                type="checkbox"
+                                data-testid="allow-relative"
+                                checked={relative}
+                                onChange={(e) => setRelative(e.currentTarget.checked)}
+                              />
+                              {tx(
+                                'Use relative movement only. No screen scores.',
+                                'Chỉ dùng chuyển động tương đối. Không chấm theo màn hình.',
+                              )}
+                            </label>
+                          )}
+                          {canReplay() && (
+                            <label className="check">
+                              <input
+                                type="checkbox"
+                                data-testid="want-video"
+                                checked={replay}
+                                onChange={(e) => setReplay(e.currentTarget.checked)}
+                              />
+                              {tx(
+                                'Keep a temporary silent replay on this screen only.',
+                                'Chỉ giữ tạm video không âm thanh để xem lại ở màn hình này.',
+                              )}
+                            </label>
+                          )}
+                        </>
+                      )}
+                      {!check.failedPoints && (
+                        <button
+                          data-testid="begin-live"
+                          aria-describedby={waitingForPace ? 'analysis-busy' : 'camera-verdict'}
+                          disabled={!allowedToRecord}
+                          onClick={() => begin('test')}
+                        >
+                          <Video />
+                          {tx('Start measurement', 'Bắt đầu đo')}
+                        </button>
+                      )}
+                      <button
+                        className={allowedToRecord ? 'secondary' : ''}
+                        data-testid="redo-check"
+                        onClick={() => {
+                          setRetryStart(false);
+                          setCheck(null);
+                          setReplay(false);
+                          confirm(false);
+                          acceptOne(false);
+                          setPage('align');
+                        }}
+                      >
+                        <RotateCcw />
+                        {tx('Repeat alignment', 'Căn lại mắt')}
+                      </button>
+                    </>
+                  )
+                )}
+              </>
             )}
-            <a
-              className="review-link"
-              href="https://vestibular-review.little-crater.workers.dev/"
-              target="_blank"
-              rel="noreferrer"
-              onClick={() => leave()}
-            >
-              {tx('Use the separate simulation with a code', 'Mở mô phỏng riêng bằng mã')}
-            </a>
+            {status && size && page === 'align' && (
+              <Timing
+                lang={lang}
+                status={status}
+                size={size}
+                facing={activeFacing}
+                toggle={toggleProbe}
+              />
+            )}
+            {!comparing && (
+              <small>
+                {tx('Close the camera to change the source.', 'Đóng camera để đổi nguồn hình.')}
+              </small>
+            )}
           </main>
         )}
         {page === 'fixations' && source && (

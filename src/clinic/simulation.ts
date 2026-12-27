@@ -27,7 +27,7 @@ export function sampleSignalAvailable(scenario: Scenario, tMs: number) {
 function transition(elapsed: number, start: number, duration: number) {
   return Math.min(1, Math.max(0, (elapsed - start) / duration));
 }
-function syntheticEye(testId: ClinicTestId, tMs: number, left: boolean) {
+export function syntheticEye(testId: ClinicTestId, tMs: number, left: boolean) {
   const phase = tMs % 1000;
   const difference = left ? 0 : 16;
   const previous = stimulusAt(testId, tMs - phase - 1);

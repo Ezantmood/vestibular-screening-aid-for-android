@@ -24,14 +24,34 @@ try {
   await copyFile('node_modules/axe-core/axe.min.js', t.root + '/axe.js');
   await page.addScriptTag({ url: '/axe.js' });
   await setInput(t, 'eye');
+  if (process.argv.includes('--vi')) {
+    await click('language');
+    await page.locator('html[lang=vi]').waitFor();
+  }
+  if (process.argv.includes('--30fps'))
+    await page.evaluate(() => {
+      window.fixtureCamera.limitTo30 = true;
+    });
   await click('test-horizontal-saccades');
+  await shot('source-' + (process.argv.includes('--vi') ? 'vi' : 'en'));
+  await page.evaluate(() => {
+    const log = (window.fixtureCamera.events = []);
+    new MutationObserver(() => {
+      const alert = document.querySelector('[data-testid=camera-error]')?.textContent;
+      const message = alert || document.querySelector('[data-testid=check-summary]')?.textContent;
+      if (message && log.at(-1)?.message !== message)
+        log.push({ ms: Math.round(performance.now()), message });
+    }).observe(document.body, { childList: true, subtree: true });
+  });
   for (const [width, height, font] of sizes) {
     await page.setViewportSize({ width, height });
     await page.evaluate((scale) => {
       document.documentElement.style.fontSize = scale + '%';
     }, font);
     await click('start');
-    await get('hint').filter({ hasText: 'Tracking' }).waitFor();
+    await get('hint')
+      .filter({ hasText: /Tracking|Đang theo dõi/ })
+      .waitFor();
     await page.evaluate(() => document.fonts.ready);
     const layout = await page.evaluate(() => {
       const video = document.querySelector('.camera-frame video').getBoundingClientRect();
@@ -71,6 +91,9 @@ try {
       );
       if (access.length) problems.push({ width, access });
     }
+    await get('rate-label')
+      .filter({ hasText: /Below target|not verified|Chưa đủ|Chưa xác minh/ })
+      .waitFor();
     await shot('eyes-' + width);
     await get('eye-confirm').check();
     await click('calibrate');
@@ -101,6 +124,8 @@ try {
     )
       problems.push({ width, height, scope });
     await shot('hold-' + width);
+    if (!(await get('cancel').isVisible()))
+      throw Error('Alignment disappeared before the stop tap');
     await click('cancel');
     await get('start').waitFor();
     assert.ok(await stopped(t));
@@ -108,6 +133,10 @@ try {
   t.assertClean();
   assert.deepEqual(problems, []);
   console.log('Mirrored camera and pupil markers, large text, target and controls passed.', t.name);
+} catch (e) {
+  console.error('Layout interrupted', await page.evaluate(() => window.fixtureCamera?.events));
+  await t.debug();
+  throw e;
 } finally {
   await t.finish();
 }

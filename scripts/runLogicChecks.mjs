@@ -30,6 +30,7 @@ const checks = [
   'clinicLogicCheck',
   'browserSignalLogicCheck',
   'liveSignalLogicCheck',
+  'measurementLogicCheck',
 ];
 console.log(
   'Evidence: computer logic/synthetic checks. Physical Redmi calibration and gaze accuracy are NOT evaluated by this command.',

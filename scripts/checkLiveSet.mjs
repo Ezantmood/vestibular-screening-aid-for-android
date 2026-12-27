@@ -1,3 +1,4 @@
+import { expectLocked, loadFixtures, seedDraft } from './cameraCheckpoints.mjs';
 import { strict as assert } from 'node:assert';
 import { setup } from './clinicHarness.mjs';
 import {
@@ -8,6 +9,12 @@ import {
   stopped,
   installDrawnLandmarks,
 } from './cameraFixture.mjs';
+for (const option of process.argv.slice(2)) {
+  assert.ok(
+    ['--webkit', '--recover'].includes(option),
+    'This drawing checks alignment locks and recovery. It cannot certify a live battery.',
+  );
+}
 const t = await setup({ context: { serviceWorkers: 'block' } });
 const { page, click, get, shot } = t;
 const tests = [
@@ -24,122 +31,6 @@ async function setupCamera() {
   await click('start');
   await hint('Tracking');
   await get('eye-confirm').check();
-}
-async function run(id, repeat = false, attempt = 0) {
-  const recover = process.argv.includes('--recover');
-  const interrupted = recover && id === 'anti-saccade' && attempt === 0;
-  await setupCamera();
-  if (id === 'vertical-saccades') {
-    await get('eye-mode').selectOption('right');
-    await hint('Tracking');
-    await get('eye-confirm').check();
-    await get('one-only').check();
-  }
-  if (id === 'horizontal-saccades') await get('full-check').check();
-  await tapWhenReady(t, 'calibrate');
-  await get('alignment').waitFor();
-  await get('check-summary').waitFor({ timeout: 58000 });
-  const configured = await page.evaluate(
-    () => window.fixtureCamera.streams.at(-1).getVideoTracks()[0].getSettings().frameRate,
-  );
-  if (id === 'horizontal-saccades' && !configured) {
-    assert.match(await get('check-summary').innerText(), /Camera or timing information is missing/);
-    assert.ok(await get('begin-live').isDisabled());
-    console.log(
-      t.name,
-      'No configured rate. Mapping rejected and explicit relative mode required.',
-    );
-  }
-  if (await get('allow-relative').count()) await get('allow-relative').check();
-  await tapWhenReady(t, 'begin-live');
-  await get('board').waitFor();
-  if (id === 'smooth-pursuit' && !repeat) {
-    await page.waitForFunction(() =>
-      document.querySelector('.stage .timer')?.innerText.startsWith('9 '),
-    );
-    await setInput(t, 'lost');
-    await get('live-status')
-      .filter({ hasText: /eyes|eye|lighting/i })
-      .waitFor();
-  }
-  if (id === 'anti-saccade') {
-    await page.waitForFunction(() =>
-      document.querySelector('.stage .timer')?.innerText.startsWith('8 '),
-    );
-    await setInput(t, 'lost');
-    await get('live-status')
-      .filter({ hasText: /eyes|lighting/i })
-      .waitFor();
-    await setInput(t, 'eye');
-    await get('live-status').filter({ hasText: 'Tracking' }).waitFor();
-    if (interrupted) {
-      // Simulate a missed display deadline in this isolated test tab.
-      // Neither the app clock nor the quality thresholds are changed.
-      await page.evaluate(() => {
-        const original = window.requestAnimationFrame;
-        const resume = performance.now() + 175;
-        window.requestAnimationFrame = (fn) => {
-          function wait(stamp) {
-            if (stamp >= resume) {
-              fn(stamp);
-              return;
-            }
-            original.call(window, wait);
-          }
-          return original.call(window, wait);
-        };
-        setTimeout(() => {
-          window.requestAnimationFrame = original;
-        }, 200);
-      });
-    }
-  }
-  await get('lab-result').waitFor({ timeout: 26000 });
-  assert.ok(await stopped(t));
-  const content = await get('lab-result').innerText();
-  if (id === 'vertical-saccades') assert.match(content, /Right eye only/);
-  if (id === 'smooth-pursuit' && !repeat) {
-    assert.equal(await page.locator('[data-metric]').count(), 0);
-    assert.match(content, /Recording unsuitable/);
-  }
-  await page.locator('.diagnostics summary').click();
-  console.log(
-    t.name,
-    id,
-    repeat || attempt ? 'retake' : 'first',
-    content.includes('Recording unsuitable') ? 'withheld' : 'processed',
-    await page.locator('[data-metric]').count(),
-    content.match(/Recording details[^\n]*/)?.[0],
-  );
-  if (interrupted)
-    assert.match(content, /Target animation was interrupted|Camera and target clocks drifted/);
-  if (content.includes('Recording unsuitable')) {
-    assert.equal(await page.locator('[data-metric]').count(), 0);
-    console.log('Withheld', id, await get('lab-result').locator('[role=alert]').allTextContents());
-    if (recover && (id !== 'smooth-pursuit' || repeat) && attempt < 2) {
-      await shot('series-' + id + '-withheld-' + attempt);
-      await get('checkpoint').filter({ hasText: 'Draft saved' }).waitFor({ timeout: 10000 });
-      await click('retake-live');
-      return run(id, repeat, attempt + 1);
-    }
-    if (process.argv.includes('--strict') && (id !== 'smooth-pursuit' || repeat))
-      assert.fail('Take withheld due to insufficient quality: ' + content.slice(0, 365));
-  }
-  if (!content.includes('Recording unsuitable') && id === 'horizontal-saccades') {
-    assert.match(content, configured ? /Checked screen mapping/ : /Relative positions only/);
-    assert.match(content, configured ? /Estimated latency/ : /Estimated response latency/);
-  }
-  await shot('series-' + id + (repeat ? '-retake' : ''));
-  assert.equal(await get('replay').count(), 0);
-  await t.fill('trial-note', 'NoteOnlyOnDevice ' + id + (repeat ? '-second' : ''));
-  await get('checkpoint').filter({ hasText: 'Draft saved' }).waitFor({ timeout: 10000 });
-  await click('next-live');
-  if (id === 'vertical-saccades') {
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await click('resume-draft');
-    await click('resume-live');
-    console.log(t.name, 'Resumed after third test');
-  }
 }
 try {
   await installDrawnLandmarks(t);
@@ -228,18 +119,85 @@ try {
     delete navigator.wakeLock;
   });
   console.log(t.name, 'A clock change stopped alignment and released the camera.');
-  for (const id of tests) await run(id);
+
+  for (const id of tests) {
+    await setupCamera();
+    if (id === 'vertical-saccades') {
+      await get('eye-mode').selectOption('right');
+      await hint('Tracking');
+      assert.ok(!(await get('eye-confirm').isChecked()));
+      await get('eye-confirm').check();
+      await get('one-only').check();
+    }
+    if (id === 'horizontal-saccades') {
+      await click('alignment-options');
+      await get('full-check').check();
+    }
+    if (id === 'anti-saccade') {
+      await setInput(t, 'lost');
+      await hint('lighting');
+      assert.ok(await get('calibrate').isDisabled());
+      await setInput(t, 'eye');
+      await hint('Tracking');
+    }
+    await tapWhenReady(t, 'calibrate');
+    await get('alignment').waitFor();
+    await expectLocked(t);
+    console.log(t.name, id, 'low-rate source locked after alignment');
+    await click('skip-test');
+  }
+  await get('slot-okn').waitFor();
+  assert.equal(await get('save-live').count(), 0);
+  assert.equal(await get('export').count(), 0);
+  assert.equal(await get('checkpoint').count(), 0);
+  await shot('series-unqualified');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await get('create').waitFor();
+  assert.equal(await get('resume-draft').count(), 0);
+  await click('tab-history');
+  assert.equal(await page.locator('button.entry').count(), 0);
+  // Independent 125 Hz mathematical examples go through the real analysis,
+  // storage, resume, history and PDF. They never open a camera.
+  await loadFixtures(t);
+  await seedDraft(t, tests);
   await get('save-live').waitFor();
+  for (const id of tests) {
+    await click('slot-' + id);
+    await get('lab-result').waitFor();
+    assert.equal(await get('trial-note').inputValue(), 'NoteOnlyOnDevice ' + id);
+    assert.match(await get('rate-result').innerText(), /frame checks passed/);
+    if (id === 'horizontal-saccades')
+      assert.match(await get('lab-result').innerText(), /Checked screen mapping/);
+    await t.fill('trial-note', 'Updated ' + id);
+    await get('checkpoint').filter({ hasText: 'Draft saved' }).waitFor({ timeout: 15000 });
+    await click('next-live');
+    if (id === 'vertical-saccades') {
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await click('resume-draft');
+    }
+  }
   await shot('series-before');
   await click('slot-smooth-pursuit');
+  const readings = await page.locator('[data-metric]').allInnerTexts();
   await click('retake-live');
-  await run('smooth-pursuit', true);
+  await setupCamera();
+  await tapWhenReady(t, 'calibrate');
+  await get('alignment').waitFor();
+  await interruptClock(t, 2000);
+  assert.match(await get('camera-error').innerText(), /prior result and note/);
+  await page.locator('.back').click();
+  await click('slot-smooth-pursuit');
+  assert.equal(await get('trial-note').inputValue(), 'Updated smooth-pursuit');
+  assert.deepEqual(await page.locator('[data-metric]').allInnerTexts(), readings);
+  await click('next-live');
   await get('save-live').waitFor();
   assert.match(await get('save-live').innerText(), /6\s*\/\s*6/);
   await shot('series-complete');
-  const download = page.waitForEvent('download', { timeout: 85000 });
-  await click('export');
-  await (await download).saveAs(t.output + '/set-live.pdf');
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 85000 }),
+    click('export'),
+  ]);
+  await download.saveAs(t.output + '/set-live.pdf');
   await click('save-live');
   await get('save-live').waitFor({ state: 'detached' });
   await page.reload({ waitUntil: 'domcontentloaded' });
@@ -250,8 +208,8 @@ try {
   assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 0);
   t.assertClean();
   console.log(
-    'Six separate live paths, multiple faces, losing/regaining signal, one-eye modes, retake slot, notes, report and reload passed on synthetic input.',
     t.name,
+    'Six camera alignment locks plus separate synthetic draft, interrupted retake, notes, report and history passed.',
   );
 } catch (e) {
   await t.debug();

@@ -28,7 +28,7 @@ export async function cameraFixture(t) {
       c.height = 480 * density;
       const ctx = c.getContext('2d');
       ctx.scale(density, density);
-      const stream = c.captureStream(60);
+      const stream = c.captureStream(test.limitTo30 ? 30 : 60);
       test.streams.push(stream);
       let n = 0,
         lastDraw = -Infinity;
@@ -38,6 +38,7 @@ export async function cameraFixture(t) {
         if (
           test.mode === 'frozen' ||
           (test.slow && performance.now() - lastDraw < 65) ||
+          (test.limitTo30 && performance.now() - lastDraw < 32) ||
           (test.fragmentedAt && (performance.now() - test.fragmentedAt) % 1000 < 90)
         ) {
           // Keep the track live. Only change the rate of the synthetic source.
@@ -163,6 +164,10 @@ export async function cameraLoad(t, stallStart, workersRequested = 2) {
         started: [],
         stopped: 0,
         running: 0,
+        pulses: Array(workersRequested).fill(0),
+        last: Array(workersRequested).fill(0),
+        maxSilence: Array(workersRequested).fill(0),
+        ended: 0,
         startMs: null,
         since: performance.now(),
       };
@@ -183,12 +188,17 @@ export async function cameraLoad(t, stallStart, workersRequested = 2) {
         }
       };
       const workerCode = `
-      const end = performance.now() + 120000;
+      const end = performance.now() + 600000;
+      let pulse=performance.now();
       function work() {
         const until = performance.now() + 16;
         while (performance.now() < until) {}
+        if(performance.now()-pulse>=250){
+          pulse=performance.now();
+          postMessage('working');
+        }
         if (performance.now() < end) setTimeout(work, 4);
-        else close();
+        else {postMessage('expired');close()}
       }
       postMessage('ready');
       work();
@@ -198,10 +208,28 @@ export async function cameraLoad(t, stallStart, workersRequested = 2) {
       window.fixtureCamera.endLoad = () => workers.forEach((w) => w.terminate());
       await Promise.all(
         workers.map(
-          (w) =>
+          (w, i) =>
             new Promise((resolve, reject) => {
-              w.onerror = () => reject(Error('Load worker unavailable'));
-              w.onmessage = () => {
+              w.onerror = () => {
+                record.ended++;
+                reject(Error('Load worker unavailable'));
+              };
+              w.onmessage = ({ data }) => {
+                const now = performance.now();
+                record.maxSilence[i] = Math.max(
+                  record.maxSilence[i],
+                  now - (record.last[i] || record.since),
+                );
+                record.last[i] = now;
+                if (data === 'expired') {
+                  record.ended++;
+                  return;
+                }
+                if (data === 'working') {
+                  record.pulses[i]++;
+                  return;
+                }
+                if (data !== 'ready') return;
                 record.running++;
                 resolve();
               };
@@ -214,66 +242,32 @@ export async function cameraLoad(t, stallStart, workersRequested = 2) {
   );
 }
 
-export async function checkCameraLoad(t, preflight, workersRequested = 2) {
-  const { prepared, started, stopped, running, startMs, elapsed } = await t.page.evaluate(() => {
-    window.fixtureCamera.endLoad();
+export async function confirmLoad(t, workersRequested) {
+  const evidence = await t.page.evaluate(() => {
     const load = window.fixtureCamera.load;
-    return { ...load, elapsed: performance.now() - load.since };
+    const now = performance.now();
+    const tail = load.last.map((last) => now - last);
+    window.fixtureCamera.endLoad();
+    return {
+      running: load.running,
+      pulses: load.pulses,
+      tail,
+      maxSilence: load.maxSilence,
+      ended: load.ended,
+      elapsed: now - load.since,
+      recordings: load.started.length,
+    };
   });
-  assert.equal(running, workersRequested);
-  assert.ok(elapsed < 120000, 'Competing workers must run throughout the trial');
-  assert.equal(prepared.length, preflight ? 2 : 1);
-  assert.equal(started.length, 1);
-  assert.equal(stopped, 1);
-  assert.ok(started[0] - prepared.at(-1) >= 3000, 'Recorder setup must precede the 3s countdown');
-  assert.ok(Number.isFinite(startMs));
-  console.log(
-    running,
-    'competing workers. Silent recorder prepared before countdown. Start took',
-    startMs,
-    'ms.',
+  console.log('Continuous load', JSON.stringify(evidence));
+  assert.equal(evidence.running, workersRequested);
+  assert.equal(evidence.ended, 0);
+  assert.ok(evidence.elapsed < 600000);
+  assert.ok(evidence.pulses.every((n) => n > 0));
+  assert.ok(
+    [...evidence.tail, ...evidence.maxSilence].every((v) => v < 1500),
+    'Load worker stopped or UI thread blocked',
   );
-}
-
-export async function slowCountdown(t) {
-  const { page, get } = t;
-  const throttle = (slow) =>
-    page.evaluate((slow) => {
-      window.fixtureCamera.slow = slow;
-    }, slow);
-  const held = async () => {
-    await get('analysis-busy').filter({ hasText: '30 fresh analyses' }).waitFor({ timeout: 8500 });
-    await get('hint').filter({ hasText: 'Tracking' }).waitFor({ timeout: 6000 });
-    assert.ok(await get('begin-live').isDisabled());
-    assert.equal(await get('begin-live').getAttribute('aria-describedby'), 'analysis-busy');
-    assert.match(
-      await get('analysis-progress').innerText(),
-      /^([0-9]|[1-5][0-9])\/60 fresh frames/,
-    );
-    assert.equal(await get('retry-start').count(), 0);
-    assert.equal(await get('board').count(), 0);
-    assert.equal(await get('lab-result').count(), 0);
-    assert.equal(await page.evaluate(() => window.fixtureCamera.load.started.length), 0);
-    assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 0);
-    assert.ok(
-      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
-    );
-    await t.shot('analysis-busy');
-    await throttle(false);
-    await page.waitForFunction(
-      () => document.querySelector('[data-testid=begin-live]')?.disabled === false,
-    );
-    assert.equal(await get('board').count(), 0);
-  };
-  await throttle(true);
-  await held();
-  await tapWhenReady(t, 'begin-live');
-  await throttle(true);
-  await held();
-  assert.equal(await page.evaluate(() => window.fixtureCamera.load.prepared.length), 1);
-  console.log(
-    'Slow input blocked before and during countdown. No take, clip or automatic restart.',
-  );
+  return evidence;
 }
 
 export function stopped(t) {

@@ -1,3 +1,4 @@
+import { measured } from './capture/measurement';
 import { retryCopy } from './capture/copy';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { analysisRateText, displayGapText, fpsText } from './strings';
@@ -14,6 +15,9 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
   if (
     !first ||
     entries.length > 6 ||
+    entries.some((s) => !measured(s) || (s.testId === 'npc' && s.npcCm === null)) ||
+    (entries.length > 1 && !first.batteryId) ||
+    new Set(entries.map((s) => s.testId)).size !== entries.length ||
     entries.some(
       (s) =>
         s.source !== 'browser-camera' ||
@@ -202,9 +206,7 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
         ' / ' +
         fpsText(ev.received) +
         '     ' +
-        (ev.result === 'below-target'
-          ? tx('Below target', 'Dưới mục tiêu')
-          : tx('Unverified', 'Chưa xác nhận')),
+        tx('Frame checks passed', 'Đạt kiểm tra khung hình'),
     );
     if (s.capture?.invalidReason) paragraph(retryCopy(lang, s));
     if (s.capture) {

@@ -50,6 +50,7 @@ export async function checkFramePipeline(page) {
             else if (mode !== 'early') reject(Error('Unexpected frame for ' + mode));
           };
           port2.onmessage = async ({ data }) => {
+            data.bitmap?.close();
             sent.push(data.frameIndex);
             if (data.frameIndex !== 1 && !firstReleased) {
               reject(Error('Detector ran a second job before returning the first'));
@@ -103,4 +104,100 @@ export async function checkFramePipeline(page) {
   console.log(
     'Rejected mismatched indices and timestamps. Only approved frames advanced detection.',
   );
+}
+
+// Run two fresh, ordered detector instances on the same artificial images.
+// The direct reference uses ImageData. Compare the actual landmarks used
+// for the eyes, per-eye readings and repeat flags through the worker pair.
+export async function checkDetectorTransfer(page) {
+  const result = await page.evaluate(async () => {
+    async function run(pipelined) {
+      const detector = new Worker('/vision/worker.js');
+      const prepare = pipelined ? new Worker('/vision/prepare.js') : undefined;
+      const source = prepare ?? detector;
+      const observations = [];
+      const input = document.createElement('canvas');
+      input.width = 1280;
+      input.height = 960;
+      const context = input.getContext('2d');
+      context.scale(2, 2);
+      let step;
+      const reply = () =>
+        new Promise((resolve, reject) => {
+          const id = setTimeout(() => reject(Error('No model response')), 35000);
+          step = (data) => {
+            if (data.kind === 'inferred') return;
+            clearTimeout(id);
+            if (data.kind === 'error') reject(Error('Detector failure ' + data.where));
+            else resolve(data);
+          };
+        });
+      const message = ({ data }) => step(data);
+      try {
+        detector.onmessage = message;
+        if (prepare) prepare.onmessage = message;
+        const { kind } = await reply();
+        if (kind !== 'ready') throw Error('Unexpected ready reply');
+        if (prepare) {
+          const lane = new MessageChannel();
+          prepare.postMessage({ port: lane.port1 }, [lane.port1]);
+          detector.postMessage({ port: lane.port2 }, [lane.port2]);
+        }
+        for (let frameIndex = 0; frameIndex < 14; frameIndex++) {
+          const i = Math.floor(frameIndex / 2);
+          const oval = (x, y, w, h, f) => {
+            context.fillStyle = f;
+            context.beginPath();
+            context.ellipse(x, y, w, h, 0, 0, 2 * Math.PI);
+            context.fill();
+          };
+          context.fillStyle = i === 6 ? '#080808' : '#bcdce3';
+          context.fillRect(0, 0, 640, 480);
+          if (i < 5) {
+            oval(320, 240, 124, 147, '#efcba9');
+            for (const x of [262, 378]) {
+              oval(x, 218, 36, 15, '#faf8f7');
+              oval(x + i - 2, 218, 11, 11, '#8f9f92');
+              oval(x + i - 2, 218, 6, 6, '#151924');
+            }
+            oval(320, 256, 6, 10, '#be8a6a');
+            oval(320, 310, 42, 5, '#994545');
+            context.fillStyle = '#266161';
+            context.fillRect(5 + i * 10, 20, 10, 18);
+          }
+          const decodedPtsUs = 1000000 + frameIndex * 16667;
+          const image =
+            typeof VideoFrame === 'function'
+              ? new VideoFrame(input, { timestamp: decodedPtsUs })
+              : await createImageBitmap(input);
+          const done = reply();
+          source.postMessage(
+            { image, width: input.width, height: input.height, frameIndex, decodedPtsUs },
+            [image],
+          );
+          const data = await done;
+          if (data.frameIndex !== frameIndex || data.decodedPtsUs !== decodedPtsUs)
+            throw Error('Response order');
+          observations.push({ frame: data.frame, same: data.same });
+        }
+        return observations;
+      } finally {
+        detector.terminate();
+        prepare?.terminate();
+      }
+    }
+    const a = await run(false);
+    const b = await run(true);
+    return {
+      ready: a.filter((f) => f.frame.hint === 'READY').length,
+      repeated: a.filter((f) => f.same).length,
+      differences: a.flatMap((f, i) => (JSON.stringify(f) === JSON.stringify(b[i]) ? [] : [i])),
+      length: b.length,
+    };
+  });
+  console.log('Original and transferred detector inputs', result);
+  assert.equal(result.length, 14);
+  assert.ok(result.ready > 0);
+  assert.equal(result.repeated, 7);
+  assert.deepEqual(result.differences, []);
 }

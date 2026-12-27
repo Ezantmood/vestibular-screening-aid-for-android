@@ -598,55 +598,383 @@ html[lang] .clinic .workspace:has(.findings)::before {
 .clinic .exam .entry-list .entry {
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
 }
+/* Camera controls sit outside the stimulus. Never scale the board or crop the preview. */
+.camera-visit.focusing,
+.clinic .exam.capture-intro {
+  --ink: #163b33;
+  --primary: #135b4f;
+  --muted: #516762;
+  --edge: #d7e1d7;
+  --paper: #faf9f4;
+  color: var(--ink);
+}
+body:has(.camera-visit.focusing),
+body:has(.exam.capture-intro) {
+  background: #faf9f4;
+}
+.camera-visit.focusing {
+  min-height: 100svh;
+  padding-inline: clamp(18px, 4vw, 52px);
+  padding-bottom: max(32px, env(safe-area-inset-bottom));
+  background: var(--paper);
+}
+.capture-head,
 .clinic .align-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
-  gap: clamp(18px, 3vw, 42px);
-  align-items: start;
-  max-width: 1160px;
+  width: min(1090px, 100%);
+  margin-inline: auto;
 }
-.align-layout > main h1 {
-  font-size: clamp(1.55rem, 3vw, 2.1rem);
-  line-height: 1.18;
-}
-.align-layout > main p,
-.align-layout .check {
-  font-size: 0.96rem;
-  line-height: 1.52;
-}
-.align-layout main .overline {
-  color: var(--primary);
-}
-.sensor-panel {
-  position: sticky;
-  top: 18px;
-  display: grid;
-  gap: 16px;
-  background: #0b353b;
-  color: white;
-  border-radius: 22px;
-  overflow: hidden;
-  padding: clamp(14px, 2vw, 24px);
-}
-.sensor-panel .line strong {
-  display: inline-flex;
+.capture-head,
+.capture-head > div,
+.capture-readout,
+.capture-verdict,
+.timing-actions,
+.camera-timing dl div {
+  display: flex;
   align-items: center;
   gap: 10px;
 }
-.sensor-panel .line .plain {
-  color: white;
-  border: 1px solid #8fb3b6;
+.capture-head,
+.capture-readout,
+.camera-timing dl div {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.capture-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-block: max(14px, env(safe-area-inset-top)) 14px;
+  background: var(--paper);
+  border-bottom: 1px solid var(--edge);
+}
+.capture-head > div {
+  flex-wrap: wrap;
+  color: var(--primary);
+  column-gap: 9px;
+  row-gap: 2px;
+}
+.capture-head span {
+  font-size: 0.82rem;
+  color: var(--muted);
+  border-left: 1px solid var(--edge);
+  padding-left: 12px;
+  margin-left: 4px;
+}
+.capture-head button.plain {
+  min-height: 44px;
   background: transparent;
+  border: 1px solid #b8cec3;
+  color: var(--ink);
+  padding: 8px 14px;
+  border-radius: 100px;
+  font-size: 0.88rem;
 }
-.sensor-panel .line .plain:hover {
-  background: #155257;
+.capture-head button.plain:hover {
+  background: #e9efe6;
 }
-.sensor-panel .line .plain:focus-visible {
-  outline-color: #ffe066;
+.clinic .align-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(310px, 1fr);
+  gap: clamp(28px, 5vw, 70px);
+  align-items: start;
+  padding-top: clamp(32px, 9vh, 100px);
 }
-.sensor-panel .line .plain svg {
+.sensor-panel {
+  position: sticky;
+  top: 100px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 15px;
+  min-width: 0;
+}
+.sensor-panel .camera-frame {
+  border-radius: 22px;
+}
+.sensor-panel .camera-frame video {
+  max-height: 59svh;
+}
+.sensor-panel .camera-frame.loading-video {
+  width: 100%;
+  aspect-ratio: 4/3;
+  background: #e9efe6;
+}
+
+.capture-readout {
+  gap: 8px 14px;
+  font-size: 0.92rem;
+}
+.capture-rate {
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+}
+.capture-rate strong {
+  font-size: 1rem;
+  letter-spacing: -0.028em;
+}
+.capture-rate small {
+  font-size: 0.79rem;
+}
+.sensor-panel .signal-state {
+  color: #855008;
+  font-size: 0.9rem;
+}
+.sensor-panel .signal-state.steady {
+  color: #135b4f;
+}
+.sensor-panel .signal-state::before {
+  width: 8px;
+  height: 8px;
+}
+.capture-options {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 17px;
+  font-size: 0.945rem;
+  line-height: 1.5;
+}
+.capture-options > *,
+.capture-options label,
+.capture-options details {
+  min-width: 0;
+}
+.capture-options h1 {
+  font-size: clamp(1.78rem, 3vw, 2.35rem);
+  font-weight: 600;
+  margin-top: 6px;
+}
+.capture-purpose small {
+  color: var(--primary);
+  font-size: 0.92rem;
+  font-weight: 600;
+}
+.capture-verdict {
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 0.9rem;
+  padding: 13px 15px;
+  border-radius: 14px;
+  color: #744409;
+  background: #faedcf;
+}
+.capture-verdict svg {
+  flex-shrink: 0;
   width: 18px;
   height: 18px;
+  margin-top: 1px;
+}
+.capture-verdict p {
+  line-height: 1.45;
+  font-size: 0.88rem;
+  margin-top: 3px;
+}
+.capture-verdict.clear {
+  background: #e7f1e6;
+  color: var(--primary);
+}
+.clinic .capture-options label.capture-side {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 12px;
+  font-weight: 400;
+}
+.clinic .capture-options .capture-side select {
+  width: auto;
+  max-width: 100%;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 0.93rem;
+  min-height: 44px;
+  border-radius: 12px;
+}
+.capture-options .check {
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+.capture-options .check input {
+  margin: 0;
+  accent-color: var(--primary);
+}
+.capture-options > button {
+  min-height: 50px;
+  font-size: 1rem;
+  border-radius: 14px;
+}
+.capture-options button:disabled {
+  background: #dce7df;
+  color: #425b54;
+  opacity: 1;
+  border-color: transparent;
+}
+.capture-options summary {
+  cursor: pointer;
+  display: list-item;
+  padding: 10px 0;
+  min-height: 44px;
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.capture-options details {
+  border-top: 1px solid var(--edge);
+}
+.capture-options details + details,
+.capture-options details + small {
+  margin-top: -14px;
+}
+.capture-options details[open] {
+  padding-bottom: 14px;
+}
+.capture-adjust label + label {
+  margin-top: 10px;
+}
+.camera-timing > div {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.camera-timing dl {
+  font-size: 0.87rem;
+  font-variant-numeric: tabular-nums;
+}
+.camera-timing dl div {
+  padding: 4px 0;
+  gap: 2px 8px;
+}
+.camera-timing dd {
+  font-weight: 600;
+}
+.timing-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.timing-actions button {
+  padding: 8px 11px;
+  min-height: 44px;
+  font-size: 0.87rem;
+}
+.timing-actions button svg {
+  flex-shrink: 0;
+}
+.sensor-panel .eye-mark b {
+  min-width: 0;
+  white-space: nowrap;
+  font-size: 13px;
+  line-height: 21px;
+  padding: 0 6px;
+  letter-spacing: -0.015em;
+  border-radius: 7px;
+}
+.sensor-panel .eye-mark.left b {
+  left: auto;
+  right: 0;
+  transform: translateX(25%);
+}
+.sensor-panel .eye-mark.right b {
+  left: 0;
+  transform: translateX(-25%);
+}
+@media (max-width: 800px) {
+  .capture-head,
+  .clinic .align-layout {
+    max-width: 540px;
+  }
+  .capture-head {
+    padding-block: max(9px, env(safe-area-inset-top)) 9px;
+    gap: 6px;
+  }
+  .capture-head span {
+    display: none;
+  }
+  .capture-head > div,
+  .capture-head button.plain {
+    font-size: 0.84rem;
+  }
+  .capture-head button.plain {
+    padding-inline: 10px;
+    gap: 5px;
+  }
+  .clinic .align-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+    padding-top: 18px;
+  }
+  .sensor-panel {
+    position: static;
+    gap: 10px;
+  }
+  .sensor-panel .camera-frame {
+    border-radius: 16px;
+  }
+  .sensor-panel .camera-frame video {
+    max-height: 37svh;
+  }
+  .capture-options {
+    gap: 13px;
+  }
+  .capture-options details + details,
+  .capture-options details + small {
+    margin-top: -10px;
+  }
+  .capture-purpose {
+    display: flex;
+    flex-wrap: wrap-reverse;
+    gap: 4px 14px;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-direction: row-reverse;
+  }
+  .capture-purpose h1 {
+    font-size: 1.53rem;
+    margin-top: 0;
+    margin-right: auto;
+  }
+  .capture-purpose small,
+  .sensor-panel .signal-state {
+    font-size: 0.84rem;
+  }
+  .capture-verdict {
+    padding: 10px 13px;
+  }
+}
+@media (max-width: 370px), (max-height: 450px) {
+  .capture-head {
+    position: static;
+  }
+  .capture-head > div {
+    gap: 4px;
+  }
+  .capture-head button.plain {
+    padding-inline: 7px;
+  }
+  .sensor-panel {
+    position: static;
+  }
+  .capture-options .check {
+    align-items: start;
+  }
+  .capture-readout {
+    gap: 4px 12px;
+  }
+}
+@media (min-width: 720px) and (max-height: 450px) {
+  .capture-head,
+  .clinic .align-layout {
+    max-width: none;
+  }
+  .clinic .align-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    padding-top: 16px;
+  }
+  .sensor-panel .camera-frame video {
+    max-height: 60svh;
+  }
 }
 .camera-frame,
 .review-video {
@@ -708,20 +1036,6 @@ html[lang] .clinic .workspace:has(.findings)::before {
   border-radius: 6px;
   text-align: center;
   background: #102b34;
-}
-.fps-box {
-  display: grid;
-  border-top: 1px solid #416366;
-  padding-top: 14px;
-  gap: 6px;
-}
-.camera-size,
-.fps-box small {
-  color: #d0e5e3;
-}
-.fps-box .line strong {
-  font-size: 1.24rem;
-  font-variant-numeric: tabular-nums;
 }
 .sensor-frame-only {
   position: fixed;
@@ -788,21 +1102,6 @@ html[lang] .clinic .workspace:has(.findings)::before {
   pointer-events: none;
 }
 @media (max-width: 800px) {
-  .clinic .align-layout {
-    grid-template-columns: minmax(0, 1fr);
-    max-width: 580px;
-  }
-  .sensor-panel {
-    position: relative;
-    top: 0;
-    gap: 12px;
-  }
-  .camera-frame video {
-    max-height: 36vh;
-  }
-  .clinic .align-layout main {
-    gap: 14px;
-  }
   .live-status {
     font-size: 0.81rem;
     gap: 6px;
@@ -818,10 +1117,6 @@ html[lang] .clinic .workspace:has(.findings)::before {
   }
   .clinic .stage header {
     height: 42px;
-  }
-  .sensor-panel {
-    position: relative;
-    top: 0;
   }
 }
 
@@ -851,29 +1146,6 @@ html[lang] .clinic .workspace:has(.findings)::before {
   margin-bottom: 7px;
 }
 
-.camera-timing {
-  font-size: 0.925rem;
-  font-variant-numeric: tabular-nums;
-}
-.camera-timing summary {
-  display: list-item;
-  cursor: pointer;
-  color: #d0e5e3;
-  padding-block: 9px;
-  min-height: 44px;
-}
-.camera-timing summary:focus-visible,
-.camera-timing button:focus-visible {
-  outline-color: #ffe066;
-}
-.camera-timing > div {
-  display: grid;
-  gap: 10px;
-}
-.camera-timing small {
-  color: #d0e5e3;
-}
-
 .sign-in .exit-preview {
   display: flex;
   margin: 0 auto;
@@ -901,4 +1173,50 @@ body:has(.recording-layout) .preview-expiry {
 }
 .clinic .offline-files small:last-child {
   font-variant-numeric: tabular-nums;
+}
+
+.clinic .exam.capture-intro {
+  max-width: 640px;
+  padding-bottom: 36px;
+}
+.camera-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+  margin-top: 20px;
+}
+.camera-setup > h1 {
+  font-size: clamp(1.7rem, 4.5vw, 2.25rem);
+  font-weight: 600;
+}
+.camera-setup > small {
+  font-size: 0.91rem;
+}
+.camera-setup > p {
+  color: var(--ink);
+  font-size: 1rem;
+}
+.camera-setup .setup-requirement {
+  background: #faedcf;
+  color: #744409;
+  font-size: 0.91rem;
+  border-radius: 14px;
+  padding: 12px 16px;
+}
+.camera-setup summary {
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 0.93rem;
+  min-height: 44px;
+  padding-block: 9px;
+  cursor: pointer;
+}
+.camera-setup details p {
+  font-size: 0.92rem;
+  line-height: 1.58;
+  margin: 6px 0;
+}
+.clinic .exam.capture-intro .action-line {
+  margin-top: 14px;
+  font-size: 0.9rem;
 }

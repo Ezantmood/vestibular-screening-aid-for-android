@@ -11,10 +11,22 @@ try {
   // created only here and is absent from the release and offline manifest.
   await build({
     stdin: {
-      contents: `export { chartCommand } from './web-clinic/storage';
-        export { retryCopy } from './web-clinic/capture/copy';
-        export { analysisRateText, displayGapText, fpsText } from './web-clinic/strings';`,
-      resolveDir: process.cwd(),
+      contents: `${await readFile('web-clinic/storage.ts', 'utf8')}
+        // Simulate upgrading a pre-gate local vault on this loopback origin.
+        export async function previousVault(name,row){
+          const db=await openDatabase(name);
+          try{
+            const {data,key,revision}=await read(db);
+            data.sessions.push(row);
+            await write(db,key,revision,data,()=>true);
+          }finally{db.close()}
+        }
+        export {syntheticRecord} from '../scripts/measurementFixture';
+        export {clinicalPdf} from './print';
+        export { retryCopy } from './capture/copy';
+        export { analysisRateText, displayGapText, fpsText } from './strings';`,
+      resolveDir: process.cwd() + '/web-clinic',
+      loader: 'ts',
     },
     outfile: app.root + '/test-only.js',
     platform: 'browser',
@@ -85,11 +97,13 @@ try {
   await app.enter();
   await app.add('a');
   await page.evaluate(async (name) => {
-    const { chartCommand } = await import(new URL('/test-only.js', location.href).href);
+    const { chartCommand, syntheticRecord, previousVault, clinicalPdf } = await import(
+      new URL('/test-only.js', location.href).href
+    );
     const who = { uid: 'a', email: 'staff-a@example.invalid', emailVerified: true };
     const run = (change) => chartCommand(name, who, () => true, change);
     const { patients } = await run(null);
-    const fixture = {
+    const low = {
       patientId: patients[0].id,
       ownerUid: 'a',
       source: 'browser-camera',
@@ -141,6 +155,54 @@ try {
       ],
       signal: { observedMs: 9966, observedFrames: 300 },
     };
+    const old = {
+      ...low,
+      id: 'legacy',
+      createdAt: new Date(1600000000000).toISOString(),
+      rows: [
+        {
+          id: 'relative-follow',
+          value: '9.87',
+          label: 'Eye and target correlation',
+          unit: 'ratio',
+          source: 'relative',
+          flag: 'unscored',
+        },
+      ],
+    };
+    const originalView = await run(null);
+    const denied = await Promise.allSettled([
+      run({ type: 'results', entries: [old] }),
+      run({
+        type: 'checkpoint',
+        value: {
+          id: 'old',
+          patientId: old.patientId,
+          plan: [old.testId],
+          skipped: [],
+          entries: [old],
+        },
+      }),
+      clinicalPdf([old], originalView),
+    ]);
+    if (
+      denied.some((r) => r.status !== 'rejected') ||
+      denied[0].reason.reason !== 'invalid' ||
+      denied[1].reason.reason !== 'invalid' ||
+      denied[2].reason.message !== 'Mixed report'
+    )
+      throw Error('Low rate record escaped a gate');
+    await previousVault(name, old);
+    const candidate = syntheticRecord('smooth-pursuit');
+    const fixture = {
+      ...candidate,
+      ownerUid: 'a',
+      patientId: patients[0].id,
+      deviceModel: 'Isolated test fixture',
+      quality: 'POOR_DATA',
+      mapping: 'relative',
+      display: undefined,
+    };
     for (let i = 0; i < 3; i++)
       await run({
         type: 'results',
@@ -148,6 +210,7 @@ try {
           {
             ...fixture,
             id: 'fixture-' + i,
+            trace: i === 0 ? fixture.trace.slice(0, 1) : fixture.trace,
             mode: i === 0 ? 'left' : 'both',
             rows: [
               {
@@ -166,7 +229,15 @@ try {
   }, 'vsa-clinic-' + projectId);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await click('person');
-  assert.equal(await get('history-item').count(), 3);
+  assert.equal(await get('history-item').count(), 4);
+  await get('history-item').last().click();
+  await get('legacy-result').waitFor();
+  await get('export-blocked').waitFor();
+  assert.equal(await get('export').count(), 0);
+  assert.equal(await page.locator('[data-metric]').count(), 0);
+  assert.equal(await get('session-note').inputValue(), 'Fixture only.');
+  assert.doesNotMatch(await get('legacy-result').innerText(), /9\.87/);
+  await page.locator('.back').click();
   await click('trends');
   await get('traces').waitFor();
   assert.equal(await get('traces').locator('circle').count(), 2);
@@ -176,7 +247,7 @@ try {
   await get('history-item').first().click();
   assert.equal(await page.locator('[data-metric=relative-follow]').innerText(), '0.53');
   await page.locator('.diagnostics summary').click();
-  assert.match(await page.locator('.diagnostics').innerText(), /598 \/ 44\.25 ms/);
+  assert.match(await page.locator('.diagnostics').innerText(), /600 \/ 16\.67 ms/);
   await fill('session-note', 'Lượt thử nội bộ. Check intervals.');
   await click('save-note');
   await get('export').waitFor();

@@ -1,3 +1,4 @@
+import { measured } from './capture/measurement';
 import { useState, useEffect, useRef } from 'react';
 import { Download, ExternalLink, Share2, FileText } from 'lucide-react';
 import { testInfo, readingFor } from '../src/clinic/copy';
@@ -39,6 +40,15 @@ export function LabExport({
     },
     [file],
   );
+  if (
+    !entries.length ||
+    entries.some((entry) => !measured(entry) || (entry.testId === 'npc' && entry.npcCm === null))
+  )
+    return (
+      <p role="status" data-testid="export-blocked">
+        {tx('PDF unavailable for unverified recordings.', 'Không xuất PDF cho lượt chưa xác minh.')}
+      </p>
+    );
   const onGet = async () => {
     // A pending autosave can change the chart revision while the PDF is
     // rendering. Start only after that exact draft has been acknowledged.
@@ -138,6 +148,29 @@ export function TechnicalResult({ entry }: { entry: Result }) {
   const { lang } = useClinic(),
     tx = tr(lang);
   const evidence = entry.evidence;
+  const verified = measured(entry);
+  if (!verified)
+    return (
+      <section className="stack" data-testid="legacy-result">
+        <h2>{testInfo(lang, entry.testId).title}</h2>
+        <small>{resultDate(entry.createdAt, lang)}</small>
+        <p className="notice" role="status">
+          {tx(
+            'Previous recording without verified 120 FPS. Excluded from measurements, comparisons and new reports.',
+            'Lượt cũ chưa xác minh 120 FPS. Không dùng để đo, so sánh hoặc lập báo cáo mới.',
+          )}
+        </p>
+        <details className="diagnostics">
+          <summary>{tx('Technical details', 'Thông tin kỹ thuật')}</summary>
+          <p>
+            {tx('Observed rate', 'Tốc độ quan sát')} · {fpsText(evidence.received)} FPS
+          </p>
+          <p>
+            {tx('Analysed frames', 'Khung đã phân tích')} · {entry.analysedFrames}
+          </p>
+        </details>
+      </section>
+    );
   const worst = worstFlag(entry.rows.map((r) => r.flag));
   const fmt = (n: number | null) => (n === null ? '—' : n.toFixed(2));
   return (
@@ -162,9 +195,7 @@ export function TechnicalResult({ entry }: { entry: Result }) {
       </p>
       {entry.capture && (
         <p className="notice" data-testid="rate-result">
-          {evidence.result === 'below-target'
-            ? tx('Below 120 FPS.', 'Dưới 120 FPS.')
-            : tx('120 FPS is unverified.', 'Chưa xác nhận 120 FPS.')}{' '}
+          {tx('120 FPS frame checks passed.', 'Đạt kiểm tra khung hình 120 FPS.')}{' '}
           {tx(
             'Technical values only. No clinical grading.',
             'Chỉ báo số liệu kỹ thuật. Không phân loại lâm sàng.',
@@ -260,12 +291,18 @@ export function TechnicalResult({ entry }: { entry: Result }) {
                     'Khung hiển thị, giới hạn bởi màn hình',
                   ),
             ],
+            [
+              tx('Minimum frames per second', 'Ít khung nhất trong một giây'),
+              String(entry.proof?.minimumInSecond),
+            ],
+            [
+              tx('Sensor cadence', 'Nhịp cảm biến'),
+              fpsText(entry.proof?.sensorHz ?? null) + ' FPS',
+            ],
             [tx('Calibration points', 'Điểm hiệu chỉnh'), String(entry.calibration?.points ?? 0)],
             [
               tx('Target of 120 received FPS', 'Mục tiêu 120 FPS thực nhận'),
-              evidence.result === 'below-target'
-                ? tx('Below target', 'Dưới mục tiêu')
-                : tx('Not verified', 'Chưa xác nhận'),
+              tx('Frame checks passed', 'Đạt kiểm tra khung hình'),
             ],
           ].map(([label, value]) => (
             <div key={label}>
@@ -344,7 +381,7 @@ export function SavedReport({ item, back }: { item: Result; back: () => void }) 
 export function Trends({ id, back }: { id: string; back: () => void }) {
   const { view, lang } = useClinic(),
     tx = tr(lang);
-  const list = view.sessions.filter((r) => r.patientId === id).reverse();
+  const list = view.sessions.filter((r) => r.patientId === id && measured(r)).reverse();
   const options = new Map<string, string>();
   const pairs = list.flatMap((r) =>
     r.rows

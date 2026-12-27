@@ -71,10 +71,13 @@ export const browserCamera: BrowserCameraService = {
     const life = new AbortController();
     const options = { signal: life.signal };
     let stream: MediaStream | undefined;
+    let openedTrack: MediaStreamTrack | undefined;
     const close = () => {
       if (life.signal.aborted) return;
       life.abort(interrupt());
       if (stream) stop(stream);
+      // The original camera can still be live after removeTrack().
+      if (openedTrack?.readyState === 'live') openedTrack.stop();
       if (video.srcObject === stream) {
         video.pause();
         video.srcObject = null;
@@ -119,18 +122,50 @@ export const browserCamera: BrowserCameraService = {
         throw interrupt();
       }
       const track = stream.getVideoTracks()[0];
-      if (!track || track.readyState !== 'live') throw interrupt('no-track');
+      if (!track || track.readyState !== 'live' || stream.getTracks().length !== 1)
+        throw interrupt('no-track');
+      openedTrack = track;
+      stream.addEventListener('addtrack', close, options);
+      stream.addEventListener('removetrack', close, options);
       track.addEventListener('ended', close, options);
       track.addEventListener('mute', close, options);
       video.playsInline = true;
       video.muted = true;
       video.srcObject = stream;
       await cancelable(video.play(), life.signal);
-      const subscribe = frameSource(track, video, life.signal);
+      const configured = track.getSettings();
+      const connected = () => {
+        if (
+          life.signal.aborted ||
+          !stream ||
+          stream !== video.srcObject ||
+          track.readyState !== 'live' ||
+          !track.enabled ||
+          track.muted
+        )
+          return false;
+        const tracks = stream.getTracks();
+        if (tracks.length !== 1 || tracks[0] !== track) return false;
+        const current = track.getSettings();
+        return (
+          current.deviceId === configured.deviceId && current.facingMode === configured.facingMode
+        );
+      };
+      if (!connected()) throw interrupt('source');
+      const frames = frameSource(track, video, life.signal);
+      const subscribe: Subscribe = (receive, fail) =>
+        frames((frame) => {
+          if (!connected()) {
+            close();
+            return;
+          }
+          receive(frame);
+        }, fail);
       return {
         stream,
         subscribe,
-        configured: track.getSettings(),
+        configured,
+        connected,
         signal: life.signal,
         close,
         measure: (duration) =>

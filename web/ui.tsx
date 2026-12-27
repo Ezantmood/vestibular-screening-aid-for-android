@@ -366,7 +366,33 @@ export function Details({
 }) {
   const tx = tr(lang);
   const info = testInfo(lang, id);
-  const npc = id === 'npc' && simulation;
+  if (!simulation)
+    return (
+      <>
+        <GoBack lang={lang} onClick={back} label={tx('Back', 'Quay lại')} />
+        <section className="camera-setup">
+          {number && <small>{tx('Test ', 'Bài ') + number}</small>}
+          <h1>{info.title}</h1>
+          <p>{info.look}</p>
+          {children}
+          <button data-testid="start" onClick={start}>
+            {tx('Open camera', 'Mở camera')}
+            <ArrowRight />
+          </button>
+          <details>
+            <summary>{tx('How the 10-second test works', 'Hướng dẫn bài đo 10 giây')}</summary>
+            <p>{info.steps}</p>
+            <p>
+              {tx(
+                'Stopping discards the unfinished recording.',
+                'Khi dừng, lượt ghi dở sẽ bị xóa.',
+              )}
+            </p>
+          </details>
+        </section>
+      </>
+    );
+  const npc = id === 'npc';
   return (
     <>
       <GoBack lang={lang} onClick={back} label={tx('Back', 'Quay lại')} />
@@ -399,18 +425,14 @@ export function Details({
           </p>
           {children}
           <button data-testid="start" onClick={start}>
-            {simulation
-              ? tx('Start simulation', 'Bắt đầu mô phỏng')
-              : tx('Check alignment', 'Căn mắt')}
+            {tx('Start simulation', 'Bắt đầu mô phỏng')}
             <ArrowRight />
           </button>
           <small>
-            {simulation
-              ? tx(
-                  'Sample data only. Pause or stop at any time.',
-                  'Chỉ dùng dữ liệu mẫu. Có thể dừng bất kỳ lúc nào.',
-                )
-              : tx('Processed on this device.', 'Xử lý trên thiết bị này.')}
+            {tx(
+              'Sample data only. Pause or stop at any time.',
+              'Chỉ dùng dữ liệu mẫu. Có thể dừng bất kỳ lúc nào.',
+            )}
           </small>
         </div>
       </section>

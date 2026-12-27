@@ -27,6 +27,10 @@ export function signalHint(lang: Lang, hint: LiveHint) {
 export function errorCopy(lang: Lang, reason: LiveFailure) {
   const tx = tr(lang);
   return {
+    rate: tx(
+      'Recording stopped. The stream no longer met the 120 FPS and timing checks. Nothing was saved. Align again.',
+      'Đã dừng vì không còn đủ bằng chứng 120 FPS và thời gian khung hình. Lượt này không được lưu. Hãy căn lại mắt.',
+    ),
     alignment: tx(
       'Tracking did not stabilise at the alignment point. Check lighting, close other apps and repeat alignment.',
       'Tín hiệu mắt chưa ổn định tại điểm căn. Kiểm tra ánh sáng, đóng bớt ứng dụng và căn lại mắt.',

@@ -10,27 +10,46 @@ import {
 // WebKit presentation frames can arrive while inference is still running.
 // Only draw the waiting image. The main thread must still authorise inference
 // using its original arrival time, queue limit and latency budget.
-type Job = { surface: ReturnType<typeof frameSurface>; input: ModelInput };
-type Request = (Frame & { prepare?: boolean }) | { use: Stamp };
+type Job = {
+  surface: ReturnType<typeof frameSurface>;
+  input: ModelInput;
+  drawMs: number;
+  started: number;
+};
+type Request = (Frame & { prepare?: boolean }) | { use: Stamp } | { ping: number };
 function fail(where: 'identity' | 'frame') {
   self.postMessage({ kind: 'error', where });
   self.close();
 }
 
 function connect(port: MessagePort) {
-  const first = frameSurface(),
-    second = frameSurface();
-  let pending: (Job & { thumbnail: ImageData['data'] }) | undefined;
+  const first = frameSurface(true),
+    second = frameSurface(true);
+  let pending:
+    (Job & { thumbnail: ImageData['data']; thumbnailMs: number; posted: number }) | undefined;
   let prepared: Job | undefined, admitted: Job | undefined;
   let inspect: ReturnType<typeof frameInspector> | undefined;
 
   function send(job: Job) {
     if (pending) throw Error('Detector busy');
     prepared = undefined;
-    port.postMessage(job.input, [job.input.pixels.buffer]);
+    const posted = performance.now();
+    const payload = 'bitmap' in job.input ? job.input.bitmap : job.input.pixels.buffer;
+    try {
+      port.postMessage(job.input, [payload]);
+    } catch (error) {
+      if ('bitmap' in job.input) job.input.bitmap.close();
+      throw error;
+    }
     // Overlap the synchronous thumbnail read with inference. Never read a
     // dropped image or advance the repeat check before its result arrives.
-    pending = { ...job, thumbnail: job.surface.thumbnail() };
+    const clock = performance.now();
+    pending = {
+      ...job,
+      posted,
+      thumbnail: job.surface.thumbnail(),
+      thumbnailMs: performance.now() - clock,
+    };
   }
   function matches(job: Job | undefined, stamp: Stamp): job is Job {
     return (
@@ -48,6 +67,7 @@ function connect(port: MessagePort) {
         return;
       }
       if (!inspect || !matches(pending, data)) return fail('identity');
+      const detectorRoundTripMs = performance.now() - pending.posted;
       const completed = pending;
       pending = undefined;
       // The page may have approved the waiting image before the private
@@ -56,16 +76,31 @@ function connect(port: MessagePort) {
         send(admitted);
         admitted = undefined;
       }
+      const clock = performance.now();
       const faces = data.faces.map((xy) =>
         Array.from({ length: xy.length / 2 }, (_, i) => ({ x: xy[i * 2], y: xy[i * 2 + 1] })),
       );
-      self.postMessage(inspect(completed.surface, data, faces, completed.thumbnail));
+      const response = inspect(completed.surface, data, faces, completed.thumbnail);
+      self.postMessage({
+        ...response,
+        cost: {
+          drawMs: completed.drawMs,
+          detectorRoundTripMs,
+          workerMs: performance.now() - completed.started,
+          inferenceMs: data.inferenceMs,
+          inspectMs: performance.now() - clock + completed.thumbnailMs,
+        },
+      });
     } catch {
       fail('frame');
     }
   };
   self.onmessage = ({ data }: MessageEvent<Request>) => {
     try {
+      if ('ping' in data) {
+        port.postMessage(data);
+        return;
+      }
       if (admitted) {
         if ('image' in data) data.image.close();
         return fail('identity');
@@ -78,18 +113,25 @@ function connect(port: MessagePort) {
         } else send(prepared);
         return;
       }
+      if (prepared && 'bitmap' in prepared.input) prepared.input.bitmap.close();
+      prepared = undefined;
       const surface = pending?.surface === first ? second : first;
+      const clock = performance.now();
       const image = surface.draw(data);
-      if (!(image instanceof ImageData)) throw Error('Unexpected detector input');
+      const drawMs = performance.now() - clock;
+      if (image instanceof OffscreenCanvas) throw Error('Unexpected detector input');
       const { frameIndex, decodedPtsUs } = data;
-      const input = {
-        frameIndex,
-        decodedPtsUs,
-        pixels: image.data,
-        width: image.width,
-        height: image.height,
-      };
-      const job = { surface, input };
+      const input: ModelInput =
+        image instanceof ImageBitmap
+          ? { frameIndex, decodedPtsUs, bitmap: image }
+          : {
+              frameIndex,
+              decodedPtsUs,
+              pixels: image.data,
+              width: image.width,
+              height: image.height,
+            };
+      const job = { surface, input, drawMs, started: clock };
       if (data.prepare) prepared = job;
       else send(job);
     } catch {
