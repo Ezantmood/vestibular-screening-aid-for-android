@@ -10,7 +10,12 @@ try {
   // A disposable database on a loopback test origin. The fixture entry is
   // created only here and is absent from the release and offline manifest.
   await build({
-    entryPoints: ['web-clinic/storage.ts'],
+    stdin: {
+      contents: `export { chartCommand } from './web-clinic/storage';
+        export { retryCopy } from './web-clinic/capture/copy';
+        export { analysisRateText, displayGapText, fpsText } from './web-clinic/strings';`,
+      resolveDir: process.cwd(),
+    },
     outfile: app.root + '/test-only.js',
     platform: 'browser',
     bundle: true,
@@ -35,6 +40,47 @@ try {
     });
   }
   await app.load();
+  const labels = await page.evaluate(async () => {
+    const { analysisRateText, displayGapText, fpsText } = await import(
+      new URL('/test-only.js', location.href).href
+    );
+    return [
+      analysisRateText(299, 10000),
+      analysisRateText(300, 10001),
+      analysisRateText(300, 10000),
+      analysisRateText(300, null),
+      displayGapText(100),
+      displayGapText(100.001),
+      displayGapText(101),
+      fpsText(119.999),
+      fpsText(120),
+    ];
+  });
+  assert.deepEqual(labels, [
+    '29.90',
+    '<30',
+    '30.00',
+    '—',
+    '100.00',
+    '>100',
+    '101.00',
+    '<120',
+    '120.00',
+  ]);
+  const messages = await page.evaluate(async () => {
+    const { retryCopy } = await import(new URL('/test-only.js', location.href).href);
+    const points = Array.from({ length: 41 }, (_, i) => ({ x: 0.5, y: 0.5, tMs: i * 44.99999 }));
+    const capture = { invalidReason: 'fragmented' };
+    const entry = { capture, trace: [{ eyeSide: 'left', points }] };
+    return [
+      retryCopy('en', entry),
+      retryCopy('vi', entry),
+      retryCopy('en', { capture, trace: [] }),
+    ];
+  });
+  assert.match(messages[0], /one eye was 1799 ms/);
+  assert.match(messages[1], /một mắt là 1799 ms/);
+  assert.doesNotMatch(messages[2], /interval in one eye/);
   await app.login('a');
   await app.enter();
   await app.add('a');
@@ -68,6 +114,17 @@ try {
         result: 'below-target',
       },
       analysedFrames: 300,
+      capture: {
+        width: 1280,
+        height: 960,
+        facing: 'user',
+        medianLatencyMs: 21,
+        p95LatencyMs: 31,
+        sameImages: 0,
+        displayFrames: 598,
+        maxDisplayGapMs: 44.25,
+        dropped: 0,
+      },
       processingMs: 6,
       fps: 29.97,
       npcCm: null,
@@ -118,6 +175,8 @@ try {
   await page.locator('.back').click();
   await get('history-item').first().click();
   assert.equal(await page.locator('[data-metric=relative-follow]').innerText(), '0.53');
+  await page.locator('.diagnostics summary').click();
+  assert.match(await page.locator('.diagnostics').innerText(), /598 \/ 44\.25 ms/);
   await fill('session-note', 'Lượt thử nội bộ. Check intervals.');
   await click('save-note');
   await get('export').waitFor();

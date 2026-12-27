@@ -46,7 +46,8 @@ export type Result = ExamSession & {
     displayFrames: number;
     maxDisplayGapMs: number;
     dropped: number;
-    invalidReason?: 'signal' | 'clock' | 'display' | 'calibration' | 'slow' | 'interruption';
+    invalidReason?:
+      'signal' | 'clock' | 'display' | 'calibration' | 'slow' | 'interruption' | 'fragmented';
   };
 };
 export type TrialDraft = {

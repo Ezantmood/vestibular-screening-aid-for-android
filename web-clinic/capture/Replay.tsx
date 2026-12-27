@@ -9,13 +9,14 @@ type Mark = NonNullable<ReturnType<typeof marker>>;
 type Moment = { ms: number; points: Mark[] };
 export type ReplayData = { clip: Blob; mirror: boolean; moments: Moment[] };
 
-export function canReplay() {
-  return (
-    typeof MediaRecorder !== 'undefined' &&
-    ['video/webm;codecs=vp8', 'video/mp4', 'video/webm'].some((type) =>
-      MediaRecorder.isTypeSupported(type),
-    )
+function replayType() {
+  if (typeof MediaRecorder === 'undefined') return;
+  return ['video/webm;codecs=vp8', 'video/mp4', 'video/webm'].find((type) =>
+    MediaRecorder.isTypeSupported(type),
   );
+}
+export function canReplay() {
+  return !!replayType();
 }
 export class TemporaryVideo {
   private recorder: MediaRecorder;
@@ -25,9 +26,7 @@ export class TemporaryVideo {
   private discarded = false;
   constructor(stream: MediaStream) {
     if (stream.getAudioTracks().length) throw Error('Only silent camera video is supported');
-    const mimeType = ['video/webm;codecs=vp8', 'video/mp4', 'video/webm'].find((type) =>
-      MediaRecorder.isTypeSupported(type),
-    );
+    const mimeType = replayType();
     if (!mimeType) throw Error('Recorder unavailable');
     const recorder = new MediaRecorder(stream, { mimeType });
     this.recorder = recorder;
@@ -46,7 +45,12 @@ export class TemporaryVideo {
       );
       this.pieces = [];
     };
-    recorder.start();
+  }
+  // Construction can initialise a codec synchronously. Only start the
+  // recorder after the countdown and the final eye/geometry checks.
+  start() {
+    if (this.discarded) throw Error('Recorder unavailable');
+    this.recorder.start();
   }
   discard() {
     this.discarded = true;

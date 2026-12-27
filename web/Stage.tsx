@@ -14,7 +14,7 @@ type Props = {
   cancel: () => void;
   finish: () => void;
   live?: {
-    start: (clock: number, width: number) => void;
+    start: (clock: number, width: number) => boolean;
     frame: (sample: DisplaySample) => void;
     abort: () => void;
   };
@@ -87,7 +87,10 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
           start = clock;
           t = 0;
         }
-        endpoint.live?.start(start, width);
+        if (endpoint.live && !endpoint.live.start(start, width)) {
+          stopped = true;
+          return;
+        }
       }
       // A display callback can arrive after its scheduled presentation time.
       // Never register a late camera target past the recording window.
@@ -117,9 +120,12 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
         });
       }
       if (progress.current) progress.current.value = Math.max(0, t);
-      const tenth = Math.floor(t / 100);
-      if (tenth !== shown) {
-        shown = tenth;
+      // The camera timer, countdown and NPC direction change on whole
+      // seconds. The target, progress and timing evidence still use every
+      // actual display callback, including late callbacks.
+      const step = Math.floor(t / (endpoint.live ? 1000 : 100));
+      if (step !== shown) {
+        shown = step;
         setElapsed(t);
       }
       handle = requestAnimationFrame(tick);
@@ -186,8 +192,9 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
         ) : null}
       </div>
       <progress
+        ref={live ? progress : undefined}
         aria-label={txt('Test progress', 'Tiến độ bài')}
-        value={Math.max(0, elapsed)}
+        value={live ? 0 : Math.max(0, elapsed)}
         max={RECORD_MS}
       />
       <footer>

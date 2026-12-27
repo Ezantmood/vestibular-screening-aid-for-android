@@ -12,6 +12,7 @@ import {
   CALIBRATION_TAKE_SECONDS,
 } from '../../src/eyetracking/calibration/protocol';
 import type { CalibrationTake } from '../../src/eyetracking/calibration/types';
+import { TEST_POLICY } from '../../src/tests/metrics/quality';
 import { tr } from '../../web/ui';
 import { checkFixations, contextFor, hold, type Check } from './calibration';
 import type { LiveStream, LiveFailure } from './liveStream';
@@ -51,6 +52,8 @@ export function Fixations({ stream, test, lang, mode, full, abort, cancel, finis
       if (e.key === 'Escape') fail('interrupted');
     };
     const takes: CalibrationTake[] = [];
+    const settleMs = CALIBRATION_POLICY.settleUs / 1000 + 25;
+    const holdMs = CALIBRATION_TAKE_SECONDS * 1000;
     function start() {
       const context = contextFor(stream, board);
       if (context.viewportHeight < 100 || context.viewportWidth < 140) {
@@ -73,14 +76,19 @@ export function Fixations({ stream, test, lang, mode, full, abort, cancel, finis
           }
           const now = performance.now();
           if (i < 0 && now - shown >= 1300) next();
-          else if (
-            i >= 0 &&
-            recording === null &&
-            now - shown >= CALIBRATION_POLICY.settleUs / 1000 + 25
-          ) {
-            recording = now;
-            stream.begin(now);
-          } else if (recording !== null && now - recording >= CALIBRATION_TAKE_SECONDS * 1000) {
+          else if (i >= 0 && recording === null && now - shown >= settleMs) {
+            // A busy detector may still be recovering when the target settles.
+            // Wait only BEFORE the fixed hold. Never pause, trim or join samples.
+            const cue = stream.tracking();
+            if (cue.hint === 'MULTIPLE') return fail('multiple');
+            if (now - shown > settleMs + 3000) return fail('alignment');
+            if (cue.stable) {
+              recording = now;
+              stream.begin(now);
+            }
+          } else if (recording !== null && now - recording >= holdMs) {
+            // Never count a suspended tab as an extended stationary hold.
+            if (now - recording - holdMs > TEST_POLICY.maxPresentationGapMs) return fail('clock');
             const tape = stream.end();
             const released = performance.now();
             takes.push(hold(i, mode, tape, shown, recording, now, released));

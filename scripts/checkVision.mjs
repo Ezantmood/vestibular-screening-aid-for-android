@@ -1,10 +1,12 @@
 import { strict as assert } from 'node:assert';
 import { readFile, writeFile } from 'node:fs/promises';
 import { setup } from './clinicHarness.mjs';
-import { cameraFixture, setInput, stopped } from './cameraFixture.mjs';
+import { checkFramePipeline } from './framePipelineCheck.mjs';
+import { cameraFixture, setInput, stopped, installReplyFault } from './cameraFixture.mjs';
 const t = await setup({ context: { serviceWorkers: 'block' } });
 try {
   await cameraFixture(t);
+  await checkFramePipeline(t.page);
   await t.click('test-smooth-pursuit');
   await t.shot('intro-camera');
   assert.equal(
@@ -21,6 +23,11 @@ try {
       mode === 'deny' ? /access is blocked/ : /video input/,
     );
     assert.ok(await stopped(t));
+  }
+  if (process.argv.includes('--sustained')) {
+    await t.page.evaluate(() => {
+      window.fixtureCamera.hd = true;
+    });
   }
   await setInput(t, 'blank');
   await t.click('start');
@@ -54,6 +61,15 @@ try {
   await writeFile(t.output + '/synthetic-timing.json', raw);
   console.log('Preview timing export', stats.source, stats.targetStatus);
   await t.shot('camera-timing');
+  if (process.argv.includes('--sustained')) {
+    // Keep the same detector alive beyond its first 60-second diagnostics
+    // interval. The harness rejects external requests and CSP violations.
+    await t.page.waitForTimeout(61000);
+    assert.equal(await stopped(t), false);
+    await hint('Face the camera');
+    t.assertClean();
+    console.log('Long preview stayed active without external requests or CSP violations.');
+  }
   await setInput(t, 'dark');
   await hint('Increase the lighting');
   await setInput(t, 'blank');
@@ -61,6 +77,23 @@ try {
   await t.page.evaluate(() => window.dispatchEvent(new Event('orientationchange')));
   await t.get('camera-error').waitFor();
   assert.ok(await stopped(t));
+  // Corrupt the very first reply after each restart. The main thread must
+  // reject it even if the other eye and all the other fields look correct.
+  await installReplyFault(t);
+  for (const fault of ['time', 'index', 'side', 'stamp', 'missing', 'repeat']) {
+    await t.page.evaluate((fault) => {
+      window.fixtureCamera.hd = ['time', 'stamp', 'missing'].includes(fault);
+      window.fixtureCamera.fault = fault;
+    }, fault);
+    await t.click('start');
+    await t.get('camera-error').filter({ hasText: 'did not match' }).waitFor();
+    assert.equal(await t.page.evaluate(() => window.fixtureCamera.fault), null);
+    assert.ok(await stopped(t));
+  }
+  await t.page.evaluate(() => {
+    window.fixtureCamera.hd = false;
+  });
+  console.log('Rejected mismatched or incomplete frame, eye and repeat data with camera release.');
   for (const failure of ['mute', 'ended', 'hidden', 'pagehide']) {
     await t.click('start');
     await hint('Face the camera');

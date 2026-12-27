@@ -1,6 +1,6 @@
 import { retryCopy } from './capture/copy';
 import { PDFDocument, rgb } from 'pdf-lib';
-import { fpsText } from './strings';
+import { analysisRateText, displayGapText, fpsText } from './strings';
 import fontkit from '@pdf-lib/fontkit';
 import { testInfo } from '../src/clinic/copy';
 import { tr } from '../web/ui';
@@ -164,8 +164,8 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
   paragraph(personLine, 'h2');
   paragraph(
     tx(
-      'The following charts use browser camera data. Frame timing is estimated. The target is 120 received frames per second. No device or clinical accuracy is certified.',
-      'Biểu đồ sử dụng tín hiệu camera trình duyệt. Thời gian chỉ ước tính. Mục tiêu là 120 khung hình thực nhận mỗi giây. Chưa xác nhận thiết bị hoặc độ chính xác lâm sàng.',
+      'These recordings use browser camera data. Frame timing is estimated. The target is 120 received frames per second. No device or clinical accuracy is certified.',
+      'Bản ghi sử dụng tín hiệu camera trình duyệt. Thời gian chỉ ước tính. Mục tiêu là 120 khung hình thực nhận mỗi giây. Chưa xác nhận thiết bị hoặc độ chính xác lâm sàng.',
     ),
   );
   for (const [i, s] of entries.entries()) {
@@ -178,7 +178,9 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       color: rgb(0.8, 0.88, 0.88),
       thickness: 0.8,
     });
-    paragraph(i + 1 + '. ' + testInfo(lang, s.testId).title, 'h2');
+    const status =
+      s.quality === 'INVALID' ? tx(' / Recording unsuitable', ' / Lượt ghi không đạt') : '';
+    paragraph(i + 1 + '. ' + testInfo(lang, s.testId).title + status, 'h2');
     const ev = s.evidence;
     const eyes =
       s.mode === 'both'
@@ -204,7 +206,7 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
           ? tx('Below target', 'Dưới mục tiêu')
           : tx('Unverified', 'Chưa xác nhận')),
     );
-    if (s.capture?.invalidReason) paragraph(retryCopy(lang, s.capture.invalidReason));
+    if (s.capture?.invalidReason) paragraph(retryCopy(lang, s));
     if (s.capture) {
       paragraph(
         tx(
@@ -221,19 +223,20 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
           (s.capture.p95LatencyMs?.toFixed(1) ?? '—') +
           ' ms',
       );
-      if (entries.length >= 3)
-        paragraph(
+      const timing = [
+        analysisRateText(s.analysedFrames, s.durationMs),
+        displayGapText(s.capture.maxDisplayGapMs) + ' ms',
+      ];
+      if (entries.length >= 3) timing.unshift(String(s.calibration?.points ?? '—'));
+      paragraph(
+        (entries.length >= 3 ? tx('Alignment points / ', 'Điểm căn mắt / ') : '') +
           tx(
-            'Alignment points / analysed per second / max display gap',
-            'Điểm căn mắt / phân tích mỗi giây / khoảng vẽ lớn nhất',
+            'Analysed per second / max display gap',
+            'Số khung phân tích mỗi giây / khoảng ngắt hiển thị dài nhất',
           ) +
-            '   ' +
-            [
-              s.calibration?.points ?? '—',
-              (s.durationMs ? (s.analysedFrames * 1000) / s.durationMs : 0).toFixed(1),
-              s.capture.maxDisplayGapMs.toFixed(1) + ' ms',
-            ].join(' / '),
-        );
+          '   ' +
+          timing.join(' / '),
+      );
       if (entries.length >= 3 && ev.path === 'video-presentation')
         paragraph(
           tx(

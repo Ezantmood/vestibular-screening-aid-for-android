@@ -19,12 +19,25 @@ function update(next: Status) {
   subscribers.forEach((fn) => fn());
 }
 let current = 0;
-async function present() {
-  if (!available || !navigator.serviceWorker.controller) return false;
+async function storedStatus(): Promise<Status> {
+  if (!available) return 'unsupported';
+  const worker = navigator.serviceWorker;
+  if (!worker.controller) return 'missing';
+  // While an update is waiting, the old offline manifest still controls
+  // this tab and cannot serve a new camera worker such as prepare.js.
+  // A status read can be interrupted when control changes. Repeat only
+  // this read once and still require the controller and full cached set.
+  const registration = await worker.getRegistration().catch(() => worker.getRegistration());
+  if (!registration || !registration.active || registration.active !== worker.controller)
+    return 'missing';
+  if (registration.waiting) return 'upgrade';
+  if (registration.installing) return 'loading';
   const key = 'vsa-static-' + version;
-  if (!(await caches.has(key))) return false;
+  if (!(await caches.has(key))) return 'missing';
   const all = await (await caches.open(key)).keys();
-  return all.length === count && all.every((r) => new URL(r.url).origin === location.origin);
+  return all.length === count && all.every((r) => new URL(r.url).origin === location.origin)
+    ? 'ready'
+    : 'missing';
 }
 export async function registerAssets() {
   if (!available) return;
@@ -36,31 +49,55 @@ export async function registerAssets() {
   let timer = 0;
   try {
     const worker = navigator.serviceWorker;
-    if (await present()) set('ready');
+    // A transient status lookup failure must not prevent registration.
+    // Only the verified manifest and active controller can establish readiness.
+    const previous = worker.controller;
+    const cached = await storedStatus().catch(() => 'missing' as const);
+    if (cached === 'ready' || cached === 'upgrade') set(cached);
     const reg = await worker.register('/offline.js', { scope: '/', updateViaCache: 'none' });
+    // register() can return the old registration before the browser's
+    // background update check starts. A new online build with no matching
+    // cached set must explicitly check for the replacement first.
+    if (
+      cached === 'missing' &&
+      navigator.onLine &&
+      previous &&
+      reg.active &&
+      !reg.waiting &&
+      !reg.installing
+    )
+      await reg.update();
     if (reg.waiting) {
       set('upgrade');
       return;
     }
-    if (reg.installing || !worker.controller) {
-      const installing = reg.installing;
+    const installing = reg.installing;
+    const replacing = !!reg.active && !!installing;
+    if (installing || !worker.controller) {
       await Promise.race([
-        worker.ready,
+        // ready already resolves to the previous worker during an upgrade.
+        // Wait for the replacement itself without forcing open tabs to switch.
+        ...(replacing ? [] : [worker.ready]),
         new Promise<void>((resolve, reject) => {
           timer = window.setTimeout(() => reject(Error('Installation timeout')), 90000);
           const check = () => {
             if (installing?.state === 'redundant') reject(Error('Incomplete installation'));
-            else if (installing?.state === 'activated') resolve();
+            else if (
+              installing?.state === 'activated' ||
+              (replacing && installing?.state === 'installed')
+            )
+              resolve();
           };
           installing?.addEventListener('statechange', check);
           check();
         }),
       ]);
     }
-    if (reg.waiting) set('upgrade');
-    else set((await present()) ? 'ready' : 'missing');
+    if (reg.waiting || (replacing && installing?.state === 'installed')) set('upgrade');
+    else set(await storedStatus());
   } catch {
-    set((await present().catch(() => false)) ? 'ready' : 'missing');
+    const cached = await storedStatus().catch(() => 'missing' as const);
+    set(cached === 'loading' ? 'missing' : cached);
   } finally {
     window.clearTimeout(timer);
   }
@@ -72,9 +109,15 @@ export function OfflineFiles({ lang }: { lang: Lang }) {
     if (!available) return;
     let active = true;
     async function check() {
-      const result = await present().catch(() => false);
-      if (active && state !== 'upgrade' && (state !== 'loading' || result))
-        update(result ? 'ready' : 'missing');
+      const job = current;
+      const result = await storedStatus().catch(() => 'missing' as const);
+      if (
+        active &&
+        job === current &&
+        state !== 'upgrade' &&
+        (state !== 'loading' || result === 'ready' || result === 'upgrade')
+      )
+        update(result);
     }
     void check();
     navigator.serviceWorker.addEventListener('controllerchange', check);

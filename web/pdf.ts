@@ -279,7 +279,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
           11,
           width,
         ) + 12;
-    if (session.rows.length) {
+    if (!invalid && session.rows.length) {
       box(edge, cursor, width, 26, '#F1F6F6');
       const cols = [edge + 8, edge + 259, edge + 424];
       [tx('Metric', 'Chỉ số'), tx('Value', 'Kết quả'), tx('Band', 'Ngưỡng')].forEach((v, k) =>
@@ -303,7 +303,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       }
     }
     cursor += 13;
-    if (session.testId === 'npc')
+    if (session.testId === 'npc' && !invalid)
       cursor =
         paragraph(
           session.npcCm === null
@@ -346,10 +346,15 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
             'Colours use trial thresholds. The curves show relative positions.',
             'Màu chỉ ngưỡng thử nghiệm. Đường biểu diễn vị trí tương đối.',
           )
-        : tx(
-            'The curves show relative positions. Clinical grading is disabled.',
-            'Đường biểu diễn vị trí tương đối. Đã tắt phân loại lâm sàng.',
-          ),
+        : invalid
+          ? tx(
+              'No metrics or curves are reported for this recording.',
+              'Lượt ghi này không có chỉ số hoặc đồ thị kết quả.',
+            )
+          : tx(
+              'The curves show relative positions. Clinical grading is disabled.',
+              'Đường biểu diễn vị trí tương đối. Đã tắt phân loại lâm sàng.',
+            ),
       758,
       9.2,
       width,

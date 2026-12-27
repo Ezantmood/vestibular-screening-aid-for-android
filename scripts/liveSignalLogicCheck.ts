@@ -1,5 +1,6 @@
 import assert from './assert';
 import { formatMetric } from '../src/clinic/rules';
+import { hasPursuitWindow, longestPursuitIntervalMs } from '../src/clinic/protocols';
 import { BATTERY, type ClinicTestId } from '../src/clinic/types';
 import { FrameRateMeter } from '../src/camera/frameRate';
 import {
@@ -17,7 +18,16 @@ import {
 } from '../src/tests/validation/selfChecks';
 import { alignmentRate, checkFixations, mapperFor } from '../web-clinic/capture/calibration';
 import { analyseRecording, noteRuler } from '../web-clinic/capture/analyse';
-import type { Visit } from '../web-clinic/capture/liveStream';
+import {
+  AnalysisPace,
+  clocksAgree,
+  freshAnalysis,
+  MIN_ANALYSED_PER_SECOND,
+  PursuitReadiness,
+  queuedFrame,
+  STALE_ANALYSIS_MS,
+  type Visit,
+} from '../web-clinic/capture/liveStream';
 import { simulateTrial } from '../src/clinic/simulation';
 
 for (const value of [0.94499999999999984, 0.945, 0.94500000000000117]) {
@@ -189,6 +199,7 @@ function reference(id: ClinicTestId, scenario: 'complete' | 'gap' | 'lost' = 'co
     selection: { mode: 'both', inputMirrored: false },
     display: sample.display,
     start: 200,
+    stoppedAt: 10200,
     group: 'adult',
     ownerUid: 'synthetic',
     patientId: null,
@@ -248,6 +259,151 @@ for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
     return analyseRecording({ ...request, mapper: null, tape: { frames, evidence } });
   }
   const raw = request.tape.frames;
+  if (id === 'smooth-pursuit') {
+    const points = Array.from({ length: 41 }, (_, i) => ({ tMs: i * 45, x: i / 50, y: 0.5 }));
+    assert.ok(hasPursuitWindow([{ eyeSide: 'left', points }]));
+    const short = points.map((p, i) => (i === 40 ? { ...p, tMs: 1799 } : p));
+    const gap = points.map((p, i) => (i === 20 ? { ...p, tMs: p.tMs + 1 } : p));
+    const preview = new PursuitReadiness();
+    const split = new PursuitReadiness();
+    const switched = new PursuitReadiness();
+    const repeated = new PursuitReadiness();
+    for (let i = 0; i < points.length; i++) {
+      const item = {
+        ...raw[i],
+        receivedMs: i * 45,
+        decodedPtsUs: i * 45000,
+        eyes: [{ ...eye, estimated: false, eyeSide: 'left' as const }],
+      };
+      preview.add(item);
+      split.add({ ...item, decodedPtsUs: gap[i].tMs * 1000 });
+      switched.add(i < 20 ? item : { ...item, eyes: [{ ...item.eyes[0], eyeSide: 'right' }] });
+      repeated.add({ ...item, repeated: i === 20 });
+      if (i < 40) assert.ok(!preview.ready(item.receivedMs));
+    }
+    assert.ok(preview.ready(1800));
+    assert.ok(preview.ready(10000));
+    assert.ok(!preview.ready(10000.001));
+    for (const broken of [split, switched, repeated]) assert.ok(!broken.ready(1800));
+    assert.equal(longestPursuitIntervalMs([]), null);
+    assert.equal(longestPursuitIntervalMs([{ eyeSide: 'left', points: [points[0]] }]), null);
+    assert.equal(longestPursuitIntervalMs([{ eyeSide: 'left', points }]), 1800);
+    assert.equal(longestPursuitIntervalMs([{ eyeSide: 'left', points: gap }]), 899);
+    assert.equal(
+      longestPursuitIntervalMs([
+        { eyeSide: 'left', points: points.slice(0, 22) },
+        { eyeSide: 'right', points: points.slice(21) },
+      ]),
+      945,
+    );
+    assert.ok(!hasPursuitWindow([{ eyeSide: 'left', points: short }]));
+    assert.ok(!hasPursuitWindow([{ eyeSide: 'left', points: gap }]));
+    assert.ok(
+      !hasPursuitWindow([
+        { eyeSide: 'left', points: points.slice(0, 22) },
+        { eyeSide: 'right', points: points.slice(21) },
+      ]),
+    );
+    const fragmented = recorded(raw.filter((_, i) => i % 120 < 110));
+    assert.ok(fragmented.analysedFrames > 1000);
+    assert.equal(fragmented.capture?.invalidReason, 'fragmented');
+    assert.equal(fragmented.quality, 'INVALID');
+    assert.equal(fragmented.rows.length, 0);
+  }
+  if (id === 'npc') {
+    assert.equal(STALE_ANALYSIS_MS, 400);
+    assert.equal(MIN_ANALYSED_PER_SECOND, 30);
+    for (const change of [-100, 0, 100]) assert.ok(clocksAgree(4000, 4000 + change));
+    for (const change of [-101, 101, 900000, Infinity, NaN])
+      assert.ok(!clocksAgree(4000, 4000 + change));
+    const pace = new AnalysisPace();
+    for (let i = 0; i < 59; i++) pace.add({ ...raw[i], receivedMs: i * 33 });
+    const next = { ...raw[59], receivedMs: 1947 };
+    assert.ok(freshAnalysis({ ...next, latencyMs: 400 }));
+    assert.ok(queuedFrame(12.5, 20.5));
+    assert.ok(!queuedFrame(12.5001, 15));
+    assert.ok(queuedFrame(8, 25));
+    assert.ok(!queuedFrame(8, 25.0001));
+    assert.ok(!queuedFrame(8, 26));
+    assert.ok(!queuedFrame(0, 33));
+    for (const invalid of [-1, Infinity, NaN]) {
+      assert.ok(!queuedFrame(invalid, 15));
+      assert.ok(!queuedFrame(5, invalid));
+    }
+    for (const bad of [
+      { ...next, latencyMs: 400.01 },
+      { ...next, latencyMs: -1 },
+      { ...next, latencyMs: NaN },
+      { ...next, latencyMs: undefined },
+      { ...next, eyes: undefined },
+      { ...next, repeated: true },
+      { ...next, hint: 'STALE' as const },
+    ]) {
+      assert.ok(!freshAnalysis(bad));
+      pace.add(bad);
+    }
+    pace.add({ ...next, receivedMs: NaN });
+    assert.ok(!pace.ready(1947));
+    assert.equal(pace.progress(1947), 59);
+    pace.add(next);
+    assert.ok(pace.ready(1999));
+    assert.equal(pace.progress(1999), 60);
+    assert.ok(!pace.ready(2000));
+    assert.equal(pace.progress(2000), 59);
+    pace.add({ ...raw[60], receivedMs: 2001 });
+    assert.ok(pace.ready(2001));
+    assert.ok(!pace.ready(2033));
+    assert.ok(!pace.ready(6000));
+    assert.equal(pace.progress(6000), 0);
+
+    // Use exact 25 ms steps to isolate the clocks from rounding of 120 Hz timestamps.
+    const regular = raw.filter((_, i) => i % 3 === 0);
+    const hold = regular.filter((_, i) => i <= 160 || i >= 176);
+    assert.notEqual(recorded(hold).quality, 'INVALID');
+    for (const clock of ['decodedPtsUs', 'receivedMs'] as const) {
+      const gap = hold.map((v, i) =>
+        i === 161 ? { ...v, [clock]: v[clock] + (clock === 'decodedPtsUs' ? 1000 : 1) } : v,
+      );
+      const interrupted = recorded(gap);
+      assert.equal(interrupted.capture?.invalidReason, 'interruption');
+      assert.equal(interrupted.quality, 'INVALID');
+      assert.throws(() => noteRuler(interrupted, '4.7'));
+    }
+    const drift = (ms: number) =>
+      recorded(regular.map((v, i) => (i < 200 ? v : { ...v, receivedMs: v.receivedMs + ms })));
+    assert.notEqual(drift(100).quality, 'INVALID');
+    assert.equal(drift(101).capture?.invalidReason, 'clock');
+
+    // Commit gaps include the wait for the first target, the last frame
+    // until the endpoint, and every interval in between.
+    const display = Array.from({ length: 100 }, (_, i) => ({
+      ...request.display[0],
+      tMs: i * 100,
+      requestedMs: i * 100,
+    }));
+    const atLimit = analyseRecording({ ...request, mapper: null, display });
+    assert.equal(atLimit.capture?.maxDisplayGapMs, 100);
+    assert.notEqual(atLimit.quality, 'INVALID');
+    const suspendedEnd = analyseRecording({ ...request, mapper: null, display, stoppedAt: 10201 });
+    assert.equal(suspendedEnd.capture?.maxDisplayGapMs, 101);
+    assert.equal(suspendedEnd.capture?.invalidReason, 'display');
+    assert.equal(suspendedEnd.rows.length, 0);
+    assert.throws(() => noteRuler(suspendedEnd, '4.7'));
+    for (const [index, delta] of [
+      [1, 1],
+      [46, 1],
+      [99, -1],
+    ]) {
+      const late = display.map((d, i) => ({ ...d, tMs: d.tMs + (i === index ? delta : 0) }));
+      if (index === 1) late.shift();
+      const blocked = analyseRecording({ ...request, mapper: null, display: late });
+      assert.equal(blocked.capture?.maxDisplayGapMs, 101);
+      assert.equal(blocked.capture?.invalidReason, 'display');
+      assert.equal(blocked.quality, 'INVALID');
+      assert.equal(blocked.rows.length, 0);
+      assert.throws(() => noteRuler(blocked, '4.7'));
+    }
+  }
   const middle = (i: number) => i >= 610 && i < 690;
   for (const frames of [
     raw.slice(84),
@@ -256,6 +412,7 @@ for (const id of [...BATTERY, 'npc'] as ClinicTestId[]) {
     raw.map((v, i) => (middle(i) ? { ...v, eyes: undefined } : v)),
     raw.map((v, i) => (middle(i) ? { ...v, repeated: true } : v)),
     raw.map((v, i) => (middle(i) ? { ...v, latencyMs: 500 } : v)),
+    raw.map((v, i) => (middle(i) ? { ...v, latencyMs: -1 } : v)),
     raw.map((v, i) => (middle(i) ? { ...v, latencyMs: undefined } : v)),
     raw.map((v, i) => (middle(i) ? { ...v, hint: 'STALE' as const } : v)),
   ]) {

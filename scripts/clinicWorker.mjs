@@ -21,6 +21,7 @@ const required = [
   '/600.ttf',
   '/700.ttf',
   '/vision/worker.js',
+  '/vision/prepare.js',
   '/vision/track.js',
   '/vision/face_landmarker.task',
   '/vision/vision_wasm_internal.js',

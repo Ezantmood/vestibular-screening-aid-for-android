@@ -13,6 +13,12 @@ let block = false;
 const sent = [];
 let privatePaths = [];
 let wrongAsset = false;
+let previousWorker = false;
+let replacing = false;
+const upgrade = process.argv.includes('--upgrade');
+const lookupFailure = process.argv.includes('--failed-lookup');
+if (upgrade && process.argv.includes('--stale'))
+  throw Error('Test upgrade and stale download separately');
 async function prepare(root, config) {
   const pack = await clinicWorker(root, config);
   const {
@@ -38,6 +44,14 @@ async function prepare(root, config) {
         const file = new URL(req.url).pathname;
         assert(!req.headers.has('cookie'));
         sent.push(file);
+        // Loopback only. Give the tab an active previous service worker.
+        // Its ready promise resolves before the replacement has all files.
+        if (previousWorker && file === '/offline.js')
+          return new Response(
+            "self.addEventListener('activate', e => e.waitUntil(self.clients.claim()))",
+          );
+        if (replacing && file === '/vision/prepare.js')
+          await new Promise((done) => setTimeout(done, 800));
         if (wrongAsset && file === '/vision/face_landmarker.task') return new Response('obsolete');
         const entry = files.get(manifest[file]?.hash);
         return entry ? new Response(entry.data) : new Response(null, { status: 404 });
@@ -193,8 +207,60 @@ try {
   await cachesEmpty();
   assert.equal(await page.evaluate(() => navigator.serviceWorker.controller), null);
   wrongAsset = process.argv.includes('--stale');
+  previousWorker = upgrade;
+  if (lookupFailure) {
+    await page.evaluate(() => {
+      const service = navigator.serviceWorker;
+      const get = service.getRegistration.bind(service);
+      service.getRegistration = async (...args) => {
+        if (!window.lookupFailed) {
+          window.lookupFailed = true;
+          throw new DOMException('Transient status failure', 'AbortError');
+        }
+        return get(...args);
+      };
+    });
+  }
   await login('a');
   await enter();
+  if (lookupFailure) {
+    await offlineReady();
+    await click('tab-settings');
+    await get('offline-status')
+      .filter({ hasText: 'Offline files ready' })
+      .waitFor({ timeout: 16000 });
+    assert.equal(await page.evaluate(() => window.lookupFailed), true);
+    await click('tab-records');
+    console.log(
+      'A failed initial status lookup did not block installation or bypass asset verification.',
+    );
+  }
+  if (upgrade) {
+    await offlineReady();
+    previousWorker = false;
+    replacing = true;
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await get('create').waitFor();
+    await click('tab-settings');
+    await get('offline-status')
+      .filter({ hasText: 'An update is waiting' })
+      .waitFor({ timeout: 22000 });
+    assert.equal(await get('retry-offline').count(), 0);
+    assert.ok(
+      await page.evaluate(async () => !!(await navigator.serviceWorker.getRegistration())?.waiting),
+    );
+    replacing = false;
+    // Navigate away to release the old controller, then reopen online.
+    await page.goto('about:blank');
+    await page.goto(server.url);
+    await get('create').waitFor();
+    await click('tab-settings');
+    await get('offline-status')
+      .filter({ hasText: 'Offline files ready' })
+      .waitFor({ timeout: 18000 });
+    await click('tab-records');
+    console.log('The update waited for the old tab to close before reporting offline readiness.');
+  }
   if (wrongAsset) {
     await click('tab-settings');
     await get('retry-offline').waitFor({ timeout: 22000 });

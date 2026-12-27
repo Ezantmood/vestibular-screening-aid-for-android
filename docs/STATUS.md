@@ -45,19 +45,22 @@ Use `--webkit --mobile` for the mobile layout. Never publish a code or a key.
 
 ## Clinician browser preview
 
-The hosted camera preview runs client `3223dfa836e7be14` (Worker
-`cf7483c63a324820`). It includes the alignment and interrupted-recording
-fixes through `992c5c54`. Check the web build in Settings after reopening
-online. The separate simulation and Android 0.4.0 beta are unchanged.
+The hosted camera preview runs client `ccaa188a031c55da` (Worker
+`6f2a1e54123b889d`). It includes the WebKit scheduling and interruption
+checks below. Save work, close all preview tabs and reopen online. Check
+the web build in Settings. The simulation and Android 0.4.0 beta are unchanged.
 
 The separate hosted preview has its own 30-minute code and a verified account
-step. All 20 assets pass through the server gate. The code, signed cookie and
+step. All 21 assets pass through the server gate. The code, signed cookie and
 session key stay out of the URL and offline files. Only a verified login
 installs the hosted offline cache. Settings shows its availability. A mismatched
 asset blocks installation. Explicit logout clears the preview files and locks
 the account. Only a confirmed local wipe is allowed to delete the charts.
 
 Use `npm run test:preview -- --stale` with Chromium and add `--webkit` for WebKit.
+Run separately with `--upgrade` to check that the previous offline worker
+cannot signal readiness while new camera files are waiting for activation.
+Use `--failed-lookup` to interrupt the initial offline status lookup.
 For a deployed build, `node scripts/verifyHosted.mjs preview` checks every file
 with and without a session. Supply the code on stdin. The `review` and `stage`
 checks compare with the latest local `npm run build:web` output. Never log stdin.
@@ -84,10 +87,58 @@ after `--` to use its writer. These tests do not exercise a physical upgrade.
 
 ## Browser camera checks
 
-Under load, synthetic trials have lost alignment samples or exceeded the
-display timing limit. The app blocked those attempts. Keep failed runs in
-the evaluation and measure completion rates on the target devices. A successful
-retry does not establish reliability under sustained load.
+WebKit profiling found delays in replay setup and synchronous pixel reads.
+Prepare the optional recorder before the countdown and start only after the
+final checks. For HD presentation frames up to 1920 × 1080 pixels, a second
+worker can prepare one waiting image while the same detector runs. Keep the
+original model, detector resolution, two-face check and native pupil pixels.
+Only approved frames advance detection or repeat checks. A mismatched frame,
+timestamp or eye label stops capture. A detector completion notice can
+schedule the next image while reading the previous eyes. It cannot count as
+a sample. Keep the 12.5 ms queue cap and 33 ms scheduling budget, including
+the full estimated work even when pixels are already prepared.
+The vision worker accepts only the three packaged asset URLs during loading
+and rejects fetches once ready, including the runtime's periodic log request.
+
+Before each alignment hold the tracker can wait up to three extra seconds for
+stability. The hold itself stays continuous. Starting a trial needs 60 fresh
+analyses in the preceding two seconds at the tap and again after the countdown.
+A slowdown there requires another tap. During a trial never extend the ten
+seconds, stitch fragments or ignore a late frame. A display gap over 100 ms,
+including the final callback, or clock drift over 100 ms blocks results.
+During alignment and recording, request a screen wake lock where available.
+Check for device sleep even if it was granted. Wall time can invalidate an
+attempt but never supplies frame times. PDF export waits for the current
+draft so its own autosave cannot invalidate the chart revision.
+
+Relative smooth pursuit needs a continuous 1.8 s interval in a single eye.
+A missing position or gap over 45 ms splits the trace. Check that such an
+interval occurred in the last ten seconds before starting. Then check the
+independent trial alone. A fragmented trial shows the longest interval in
+the live report, history and PDF and withholds the metric. Use
+`npm run test:live -- --webkit --strict --fragmented` to check this case.
+
+Desktop WebKit 2413 on M1 used a 1280 × 960 drawing, the packaged detector
+and four competing CPU workers. The final local checks completed 14 of 16
+attempts across two six-test sets, two NPC trials and two sustained pursuit
+trials. OKN and one pursuit start were blocked at 23/60 and 56/60 fresh
+analyses respectively. No recording began in either case. The intermittent
+slowdown is unresolved. At lighter load one display gap reached 94 ms.
+Earlier versions lost alignment or lacked continuous tracking.
+
+In a separate instrumented WebKit preview, eight competing CPU workers
+increased mean model time from 13.5 to 20.4 ms. Input stayed above 56 fps,
+but fresh analyses fell to 52 in a two-second window and starting was blocked.
+Reducing contention restored 56.9 analyses/s without an automatic start.
+
+One offline startup timed out before camera access. Its cause is unconfirmed.
+After the status change, 30 fresh starts and four interrupted status lookups
+worked offline. Retain failed runs. Real-device load, 120 received fps and
+clinical accuracy remain unverified.
+
+Across 1,442 paired synthetic cases against `8aff59e`, all 284 prior rejections
+remained rejected. The 1,038 common accepted cases had identical traces and
+metrics. Another 84 late endings and 36 fragmented traces were withheld.
 
 Start a test with a consenting tester and fictional details only. A secure
 origin and explicit video permission are required. Select Frame timing in the
@@ -125,7 +176,7 @@ the next chart access.
 Use Playwright Chromium and WebKit with synthetic inputs only:
 
 - `npm run test:vision` and `npm run test:camera-layout` check interruptions,
-  the aggregate export, eye labels and controls.
+  the aggregate export, mismatched images, eye labels and controls.
 - `npm run test:live -- --model --offline` runs the production model on a drawn
   face. The tests below supply fixed eyelid contours to isolate pupil processing.
 - `npm run test:live -- --full --strict`, `npm run test:live -- --npc --strict`
@@ -139,6 +190,17 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 - `npm run test:live -- --strict --freeze-end` stops the synthetic image
   source in the final second while keeping its track live. Repeat with
   `--npc --webkit` to check manual entry, history and replay suppression.
+- `npm run test:live -- --webkit --strict --npc --load --model --offline`
+  runs the packaged detector against a drawing with two competing workers
+  and a 180 ms recorder setup. Use `--heavy-load` for four workers.
+  Append `--sustained` to keep the same load for 65 seconds before alignment.
+  Replace `--model --offline` with `--preflight`, `--stall-start`, `--stall-end`,
+  `--slow-take` or `--freeze-end` separately to check recovery before the take
+  and refusal of broken recordings, including history and PDF.
+- `npm run test:live -- --webkit --strict --failed-retake --clock-jump`
+  checks an interrupted repeat. Use `--lost-countdown` for a cancelled start
+  or `--wrong-frame` for a mismatched eye timestamp during recording.
+  Run `npm run test:vision -- --webkit --sustained` past the first minute.
 
 ## Android clinician build
 

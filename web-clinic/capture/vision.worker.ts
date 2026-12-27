@@ -1,15 +1,35 @@
 import { FaceLandmarker, FilesetResolver } from '@mediapipe/tasks-vision';
-import { eyelidIndices, inspectFrame, luminance, type Stamp } from '../../src/camera/landmarkFrame';
+import { eyelidIndices } from '../../src/camera/landmarkFrame';
+import {
+  frameInspector,
+  frameSurface,
+  type Frame,
+  type ModelInput,
+  type ModelOutput,
+} from './framePixels';
 
-// Classic, same-origin worker. A single in-flight image bounds memory and
-// does not delay target animation. All pixel buffers die with this worker.
-type Frame = Stamp & { image: VideoFrame | ImageBitmap; width: number; height: number };
+// Classic, same-origin worker. Never share model state between visits.
 async function initialise() {
   const indices = {
     left: eyelidIndices(FaceLandmarker.FACE_LANDMARKS_LEFT_EYE),
     right: eyelidIndices(FaceLandmarker.FACE_LANDMARKS_RIGHT_EYE),
   };
   const base = new URL('/vision/', self.location.href).href;
+  // The bundled runtime tries to post diagnostics during long sessions.
+  // Restrict fetch in this dedicated worker before model initialisation.
+  // The page and its account requests run in a separate global context.
+  const assets = new Set([
+    base + 'vision_wasm_internal.js',
+    base + 'vision_wasm_internal.wasm',
+    base + 'face_landmarker.task',
+  ]);
+  const read = self.fetch.bind(self);
+  self.fetch = async (input, init) => {
+    const request = new Request(input, init);
+    if (request.method !== 'GET' || !assets.has(request.url))
+      throw new TypeError('Only packaged vision assets can be loaded');
+    return read(request, { mode: 'same-origin', redirect: 'error' });
+  };
   const files = await FilesetResolver.forVisionTasks(base.slice(0, -1));
   const detector = await FaceLandmarker.createFromOptions(files, {
     baseOptions: { modelAssetPath: base + 'face_landmarker.task', delegate: 'CPU' },
@@ -18,64 +38,52 @@ async function initialise() {
     outputFaceBlendshapes: false,
     outputFacialTransformationMatrixes: false,
   });
-  const canvas = new OffscreenCanvas(1, 1),
-    thumb = new OffscreenCanvas(96, 54);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  const small = thumb.getContext('2d', { willReadFrequently: true });
-  if (!ctx || !small) throw Error('Canvas unavailable');
-  // Scale only the detector input. Read every pupil on the original frame.
-  const reduced = new OffscreenCanvas(1, 1);
-  const scale = reduced.getContext('2d');
-  let previous: Uint8Array | null = null;
-  self.onmessage = (event: MessageEvent<Frame>) => {
-    const { image, width, height, frameIndex, decodedPtsUs } = event.data;
+  assets.clear();
+  let direct: ReturnType<typeof frameSurface> | undefined;
+  const inspect = frameInspector(indices);
+  const fail = () => self.postMessage({ kind: 'error', where: 'frame' });
+  self.onmessage = (event: MessageEvent<Frame | { port: MessagePort }>) => {
     try {
-      if (canvas.width !== width || canvas.height !== height) {
-        canvas.width = width;
-        canvas.height = height;
-        previous = null;
+      if ('port' in event.data) {
+        // One detector, in capture order. Only the other worker can see
+        // intermediate landmarks. Keep original x/y precision and face count.
+        if (direct) throw Error('Cannot switch paths during capture');
+        const { port } = event.data;
+        port.onmessageerror = fail;
+        port.onmessage = ({ data }: MessageEvent<ModelInput>) => {
+          try {
+            const { pixels, width, height, frameIndex, decodedPtsUs } = data;
+            const input = new ImageData(pixels, width, height);
+            const result = detector.detectForVideo(input, decodedPtsUs / 1000);
+            // A scheduling notice only. Samples come from the pixel worker
+            // after matching this stamp and reading both eyes.
+            self.postMessage({ kind: 'inferred', frameIndex, decodedPtsUs });
+            const faces = result.faceLandmarks.map((points) => {
+              const xy = new Float64Array(2 * points.length);
+              for (let i = 0; i < points.length; i++) {
+                xy[2 * i] = points[i].x;
+                xy[2 * i + 1] = points[i].y;
+              }
+              return xy;
+            });
+            const output: ModelOutput = { frameIndex, decodedPtsUs, faces };
+            port.postMessage(
+              output,
+              faces.map((face) => face.buffer),
+            );
+          } catch {
+            fail();
+          }
+        };
+        port.postMessage({ indices });
+        return;
       }
-      ctx.drawImage(image, 0, 0, width, height);
-      small.drawImage(canvas, 0, 0, thumb.width, thumb.height);
-      const raw = small.getImageData(0, 0, thumb.width, thumb.height).data;
-      let total = 0;
-      let same = previous !== null;
-      const current = new Uint8Array(raw.length / 4);
-      for (let i = 0; i < current.length; i++) {
-        const y = luminance(raw, i * 4);
-        current[i] = y;
-        total += y;
-        if (y !== previous?.[i]) same = false;
-      }
-      previous = current;
-      const mean = total / current.length;
-      let input = canvas;
-      const factor = 512 / Math.max(width, height);
-      if (scale && factor < 0.8) {
-        const w = Math.round(width * factor),
-          h = Math.round(height * factor);
-        if (w !== reduced.width || h !== reduced.height) {
-          reduced.width = w;
-          reduced.height = h;
-        }
-        scale.drawImage(canvas, 0, 0, w, h);
-        input = reduced;
-      }
-      const result = detector.detectForVideo(input, decodedPtsUs / 1000);
-      const frame = inspectFrame(
-        result.faceLandmarks,
-        indices,
-        { frameIndex, decodedPtsUs },
-        width,
-        height,
-        mean,
-        (x, y, w, h) => ctx.getImageData(x, y, w, h).data,
-      );
-      self.postMessage({ kind: 'frame', frameIndex, frame, same });
+      direct ??= frameSurface();
+      const input = direct.draw(event.data);
+      const result = detector.detectForVideo(input, event.data.decodedPtsUs / 1000);
+      self.postMessage(inspect(direct, event.data, result.faceLandmarks));
     } catch {
-      self.postMessage({ kind: 'error', where: 'frame' });
-    } finally {
-      image.close();
+      fail();
     }
   };
   self.postMessage({ kind: 'ready' });

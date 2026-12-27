@@ -53,6 +53,7 @@ export async function visionAssets(target) {
     target: ['chrome105', 'safari16', 'firefox110'],
     entryPoints: {
       worker: 'web-clinic/capture/vision.worker.ts',
+      prepare: 'web-clinic/capture/prepare.worker.ts',
       track: 'web-clinic/capture/track.worker.ts',
     },
     outdir: dir,

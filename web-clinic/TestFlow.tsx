@@ -196,7 +196,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
       <div className="lab-meta">
         <span>{tx('Technical preview', 'Bản thử kỹ thuật')}</span>
         {entries.length > 0 && (
-          <span role="status" data-testid="checkpoint">
+          <span id="draft-state" role="status" data-testid="checkpoint">
             {!pending ? (
               tx('Draft saved here for 24 hours', 'Đã lưu nháp tại máy trong 24 giờ')
             ) : failed === checkpoint ? (
@@ -375,6 +375,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
               <LabExport
                 key={current.id + '-' + current.npcCm + '-' + current.clinicianNote}
                 entries={entries}
+                draftPending={pending}
               />
             )}
           </section>
@@ -433,7 +434,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
                   <Save />
                   {tx('Save', 'Lưu')} {entries.length}/{plan.length}
                 </button>
-                <LabExport entries={entries} />
+                <LabExport entries={entries} draftPending={pending} />
               </>
             )
           )}

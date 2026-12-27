@@ -434,6 +434,9 @@ function presentedSteps(presented: readonly PresentedPosition[], axis: 'x' | 'y'
   });
 }
 
+export const CONTINUOUS_GAP_MS = 45;
+export const RELATIVE_PURSUIT_MIN_MS = 1800;
+
 function continuousSegments(points: readonly TracePoint[], axis: 'x' | 'y'): TracePoint[][] {
   const segments: TracePoint[][] = [];
   let current: TracePoint[] = [];
@@ -443,7 +446,7 @@ function continuousSegments(points: readonly TracePoint[], axis: 'x' | 'y'): Tra
       point[axis] === null ||
       !Number.isFinite(point[axis]) ||
       !Number.isFinite(point.tMs) ||
-      (previous && (point.tMs <= previous.tMs || point.tMs - previous.tMs > 45))
+      (previous && (point.tMs <= previous.tMs || point.tMs - previous.tMs > CONTINUOUS_GAP_MS))
     ) {
       if (current.length > 0) segments.push(current);
       current = [];
@@ -479,6 +482,25 @@ function reading(
   digits = 2,
 ): MetricRow {
   return { id, label, value: formatMetric(value, digits), unit, source, flag: 'unscored' };
+}
+
+// Check each eye separately. A high average sample rate can still hide
+// frequent gaps that leave no uninterrupted interval for correlation.
+export function longestPursuitIntervalMs(traces: readonly EyeTrace[]): number | null {
+  let longest: number | null = null;
+  for (const trace of traces) {
+    for (const points of continuousSegments(trace.points, 'x')) {
+      if (points.length < 2) continue;
+      const span = points.at(-1)!.tMs - points[0].tMs;
+      if (longest === null || span > longest) longest = span;
+    }
+  }
+  return longest;
+}
+
+export function hasPursuitWindow(traces: readonly EyeTrace[]): boolean {
+  const span = longestPursuitIntervalMs(traces);
+  return span !== null && span >= RELATIVE_PURSUIT_MIN_MS;
 }
 
 /** Relative front-camera results, intentionally separate from calibrated results. */
@@ -517,7 +539,9 @@ export function relativeCoreRows(
       }
       return pairs;
     })
-    .filter((pairs) => pairs.length > 10 && pairs.at(-1)![2] - pairs[0][2] >= 1800)
+    .filter(
+      (pairs) => pairs.length > 10 && pairs.at(-1)![2] - pairs[0][2] >= RELATIVE_PURSUIT_MIN_MS,
+    )
     .sort((a, b) => b.at(-1)![2] - b[0][2] - (a.at(-1)![2] - a[0][2]));
   for (const pairs of candidates) {
     const xs = pairs.map(([eye]) => eye);

@@ -12,10 +12,16 @@ import { Findings, GoBack, tr } from '../web/ui';
 import type { Result } from './records';
 import { useClinic } from './context';
 import { retryCopy } from './capture/copy';
-import { fpsText } from './strings';
+import { analysisRateText, displayGapText, fpsText } from './strings';
 import { playConfirmation } from './services';
 
-export function LabExport({ entries }: { entries: Result[] }) {
+export function LabExport({
+  entries,
+  draftPending = false,
+}: {
+  entries: Result[];
+  draftPending?: boolean;
+}) {
   const { view, lang, busy, notify, commit } = useClinic(),
     tx = tr(lang);
   const [making, setMaking] = useState(false);
@@ -34,7 +40,9 @@ export function LabExport({ entries }: { entries: Result[] }) {
     [file],
   );
   const onGet = async () => {
-    if (busy || making || !entries.length) return;
+    // A pending autosave can change the chart revision while the PDF is
+    // rendering. Start only after that exact draft has been acknowledged.
+    if (busy || making || draftPending || !entries.length) return;
     setMaking(true);
     try {
       const { clinicalPdf } = await import('./print');
@@ -94,7 +102,12 @@ export function LabExport({ entries }: { entries: Result[] }) {
   return (
     <div className="stack exports">
       <div className="action-line">
-        <button data-testid="export" disabled={busy || making} onClick={() => void onGet()}>
+        <button
+          data-testid="export"
+          aria-describedby={draftPending ? 'draft-state' : undefined}
+          disabled={busy || making || draftPending}
+          onClick={() => void onGet()}
+        >
           <Download />
           {making ? tx('Preparing…', 'Đang tạo…') : tx('Download PDF', 'Tải PDF')}
         </button>
@@ -158,9 +171,7 @@ export function TechnicalResult({ entry }: { entry: Result }) {
           )}
         </p>
       )}
-      {entry.capture?.invalidReason && (
-        <p role="alert">{retryCopy(lang, entry.capture.invalidReason)}</p>
-      )}
+      {entry.capture?.invalidReason && <p role="alert">{retryCopy(lang, entry)}</p>}
       {entry.capture &&
         entry.quality !== 'INVALID' &&
         entry.testId !== 'npc' &&
@@ -207,7 +218,7 @@ export function TechnicalResult({ entry }: { entry: Result }) {
                   ],
                   [
                     tx('Analysed per second', 'Số khung phân tích mỗi giây'),
-                    fmt((entry.analysedFrames * 1000) / (entry.durationMs || 10000)),
+                    analysisRateText(entry.analysedFrames, entry.durationMs),
                   ],
                   [
                     tx('Tracking latency, median / p95', 'Độ trễ theo dõi, trung vị / p95'),
@@ -230,7 +241,7 @@ export function TechnicalResult({ entry }: { entry: Result }) {
                     ),
                     entry.capture.displayFrames +
                       ' / ' +
-                      fmt(entry.capture.maxDisplayGapMs) +
+                      displayGapText(entry.capture.maxDisplayGapMs) +
                       ' ms',
                   ],
                   [tx('Result preparation', 'Xử lý kết quả'), fmt(entry.processingMs) + ' ms'],

@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { setup } from './clinicHarness.mjs';
 import {
   cameraFixture,
+  interruptClock,
   tapWhenReady,
   setInput,
   stopped,
@@ -144,6 +145,29 @@ try {
   await installDrawnLandmarks(t);
   await cameraFixture(t);
   await click('battery');
+  // Denied and late screen locks must never keep the session alive.
+  await page.evaluate(() => {
+    const probe = { requested: 0, released: 0 };
+    window.fixtureCamera.screen = probe;
+    Object.defineProperty(navigator, 'wakeLock', {
+      configurable: true,
+      value: {
+        async request(kind) {
+          if (kind !== 'screen') throw Error('Unexpected wake lock');
+          if (++probe.requested === 1) throw new DOMException('Denied', 'NotAllowedError');
+          if (probe.requested === 2)
+            await new Promise((resolve) => {
+              probe.grant = resolve;
+            });
+          return {
+            release: async () => {
+              probe.released++;
+            },
+          };
+        },
+      },
+    });
+  });
   // Simulate a change of rate on the same synthetic track. Tiny fluctuations
   // may be reported while the video mode and the 9-point view remain fixed.
   await setupCamera();
@@ -175,6 +199,7 @@ try {
   await get('camera-error').filter({ hasText: 'steady frame rate' }).waitFor({ timeout: 10000 });
   assert.ok(await stopped(t));
   assert.equal(await get('lab-result').count(), 0);
+  assert.equal(await page.evaluate(() => window.fixtureCamera.screen.requested), 1);
   console.log(t.name, 'Kept alignment for metadata jitter, stopped on a change from 120 to 60.');
   // A second face while collecting must end the take and release camera access.
   await setupCamera();
@@ -183,7 +208,26 @@ try {
   await setInput(t, 'multiple');
   await get('camera-error').filter({ hasText: 'More than one face' }).waitFor({ timeout: 14000 });
   assert.ok(await stopped(t));
+  await page.evaluate(() => window.fixtureCamera.screen.grant());
+  await page.waitForFunction(() => window.fixtureCamera.screen.released === 1);
   console.log(t.name, 'Second face discarded');
+  await setupCamera();
+  await tapWhenReady(t, 'calibrate');
+  await setInput(t, 'lost');
+  await get('camera-error').filter({ hasText: 'did not stabilise' }).waitFor({ timeout: 12000 });
+  assert.ok(await stopped(t));
+  assert.equal(await get('lab-result').count(), 0);
+  assert.equal(await get('begin-live').count(), 0);
+  console.log(t.name, 'Persistent tracking loss stopped alignment without a result.');
+  await setupCamera();
+  await tapWhenReady(t, 'calibrate');
+  await get('alignment').waitFor();
+  await interruptClock(t, -2000);
+  await page.waitForFunction(() => window.fixtureCamera.screen.released === 3);
+  await page.evaluate(() => {
+    delete navigator.wakeLock;
+  });
+  console.log(t.name, 'A clock change stopped alignment and released the camera.');
   for (const id of tests) await run(id);
   await get('save-live').waitFor();
   await shot('series-before');

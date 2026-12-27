@@ -1,5 +1,6 @@
 import type { LiveHint } from '../../src/camera/landmarkFrame';
 import type { Lang } from '../../src/clinic/types';
+import { longestPursuitIntervalMs } from '../../src/clinic/protocols';
 import type { LiveFailure } from './liveStream';
 import type { Check } from './calibration';
 import type { Result } from '../records';
@@ -26,9 +27,17 @@ export function signalHint(lang: Lang, hint: LiveHint) {
 export function errorCopy(lang: Lang, reason: LiveFailure) {
   const tx = tr(lang);
   return {
+    alignment: tx(
+      'Tracking did not stabilise at the alignment point. Check lighting, close other apps and repeat alignment.',
+      'Tín hiệu mắt chưa ổn định tại điểm căn. Kiểm tra ánh sáng, đóng bớt ứng dụng và căn lại mắt.',
+    ),
     permission: tx(
       'Camera access is blocked. Allow camera access for this site in browser settings and try again.',
       'Camera bị chặn. Cho phép trang này dùng camera trong cài đặt trình duyệt rồi thử lại.',
+    ),
+    identity: tx(
+      'The eye data did not match the camera frame. Recording stopped. Check alignment again.',
+      'Dữ liệu mắt không khớp với khung hình camera. Đã dừng ghi. Hãy căn chỉnh lại.',
     ),
     engine: tx(
       'Eye tracking could not load. Reconnect, reload and check WebGL support in this browser.',
@@ -41,6 +50,10 @@ export function errorCopy(lang: Lang, reason: LiveFailure) {
     countdown: tx(
       'Tracking was lost during the countdown. No recording was saved. Check lighting and hold still through the countdown.',
       'Mất tín hiệu lúc đếm ngược. Chưa lưu lượt ghi. Kiểm tra ánh sáng và giữ yên trong thời gian đếm ngược.',
+    ),
+    clock: tx(
+      'Timing changed, possibly after device sleep. This attempt was discarded. Keep the device awake and repeat alignment.',
+      'Thời gian trên thiết bị và thời gian ghi không khớp. Đã hủy lượt này. Giữ thiết bị hoạt động và căn lại mắt.',
     ),
     interrupted: tx(
       'Recording stopped and the unfinished take was discarded. Check alignment again to restart.',
@@ -108,9 +121,23 @@ export function checkCopy(lang: Lang, check: Check) {
     ),
   }[check.reason];
 }
-export function retryCopy(lang: Lang, reason: NonNullable<Result['capture']>['invalidReason']) {
+export function retryCopy(lang: Lang, entry: Result) {
   const tx = tr(lang);
+  const reason = entry.capture?.invalidReason;
   if (!reason) return '';
+  if (reason === 'fragmented') {
+    const span = longestPursuitIntervalMs(entry.trace);
+    // Never round a short interval up to the required 1,800 ms.
+    const ms = span === null ? null : span < 1 ? '<1' : String(Math.floor(span));
+    return tx(
+      'No continuous 1.8 seconds of eye tracking. ' +
+        (ms ? 'Longest uninterrupted interval in one eye was ' + ms + ' ms. ' : '') +
+        'Missing positions or gaps over 45 ms break the signal. Check lighting, close other apps and repeat.',
+      'Không đủ 1,8 giây theo dõi mắt liên tục. ' +
+        (ms ? 'Đoạn liên tục dài nhất ở một mắt là ' + ms + ' ms. ' : '') +
+        'Mất dấu mắt hoặc khoảng ngắt trên 45 ms làm đứt tín hiệu. Kiểm tra ánh sáng, đóng bớt ứng dụng và thử lại.',
+    );
+  }
   return {
     signal: tx(
       'Check both the light and the selected eye. Keep the head centred throughout.',

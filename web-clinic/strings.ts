@@ -1,4 +1,6 @@
 import { tr } from '../web/ui';
+import { TEST_POLICY } from '../src/tests/metrics/quality';
+import { MIN_ANALYSED_PER_SECOND } from './capture/liveStream';
 import { ClinicProblem } from './records';
 import type { Lang, Sex, AuditEvent } from '../src/clinic/types';
 
@@ -92,4 +94,26 @@ export function actionLabel(lang: Lang, action: AuditEvent['action']) {
 export function fpsText(value: number | null) {
   if (value === null || !Number.isFinite(value)) return '—';
   return value < 120 && Number(value.toFixed(2)) >= 120 ? '<120' : value.toFixed(2);
+}
+
+export function analysisRateText(frames: number, durationMs: number | null) {
+  if (
+    durationMs === null ||
+    !Number.isFinite(frames) ||
+    !Number.isFinite(durationMs) ||
+    durationMs <= 0
+  )
+    return '—';
+  const rate = (frames * 1000) / durationMs;
+  const text = rate.toFixed(2);
+  return rate < MIN_ANALYSED_PER_SECOND && Number(text) >= MIN_ANALYSED_PER_SECOND
+    ? '<' + MIN_ANALYSED_PER_SECOND
+    : text;
+}
+
+// Keep a just-over-limit gap distinguishable from an accepted one after rounding.
+export function displayGapText(ms: number) {
+  if (!Number.isFinite(ms)) return '—';
+  const limit = TEST_POLICY.maxPresentationGapMs;
+  return ms > limit && Number(ms.toFixed(2)) <= limit ? '>' + limit : ms.toFixed(2);
 }

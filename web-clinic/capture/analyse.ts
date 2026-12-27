@@ -1,5 +1,11 @@
 import { analyseMappedTrial, coreTest, type DisplaySample } from '../../src/clinic/assessment';
-import { extendedRows, relativeCoreRows, RECORD_MS, parseNpcCm } from '../../src/clinic/protocols';
+import {
+  extendedRows,
+  hasPursuitWindow,
+  relativeCoreRows,
+  RECORD_MS,
+  parseNpcCm,
+} from '../../src/clinic/protocols';
 import { median, newId } from '../../src/clinic/rules';
 import { summarizeEyeSignal } from '../../src/clinic/trace';
 import type { ClinicTestId, EyeTrace, NormGroup, MetricRow } from '../../src/clinic/types';
@@ -8,7 +14,14 @@ import type { CalibrationMapper } from '../../src/eyetracking/calibration/calibr
 import { processTrajectory } from '../../src/signals/processing';
 import { TEST_POLICY } from '../../src/tests/metrics/quality';
 import type { Result } from '../records';
-import { STALE_ANALYSIS_MS, type Selection, type Tape } from './liveStream';
+import {
+  freshAnalysis,
+  MAX_CLOCK_DRIFT_MS,
+  MIN_ANALYSED_PER_SECOND,
+  STALE_ANALYSIS_MS,
+  type Selection,
+  type Tape,
+} from './liveStream';
 import { readEye, selectedSides, type Check } from './calibration';
 
 type Request = {
@@ -18,6 +31,7 @@ type Request = {
   check: Check;
   mapper: CalibrationMapper | null;
   start: number;
+  stoppedAt: number;
   display: DisplaySample[];
   group: NormGroup;
   ownerUid: string;
@@ -25,8 +39,6 @@ type Request = {
   batteryId?: string;
   facing: 'user' | 'environment' | 'unknown';
 };
-// The analysis requirement is independent of the requested 120 FPS input.
-const MIN_ANALYSED_PER_SECOND = 30;
 const neutral = (rows: MetricRow[]) => rows.map((row) => ({ ...row, flag: 'unscored' as const }));
 export function noteRuler(entry: Result, value: string): Result {
   const cm = parseNpcCm(value);
@@ -57,20 +69,13 @@ export function analyseRecording(req: Request): Result {
       (i > 0 &&
         (f.decodedPtsUs <= frames[i - 1].decodedPtsUs ||
           f.receivedMs < frames[i - 1].receivedMs)) ||
-      Math.abs(f.receivedMs - start - tMs) > 100,
+      Math.abs(f.receivedMs - start - tMs) > MAX_CLOCK_DRIFT_MS,
   );
   const observed = timed
     .filter((p) => p.f.eyes && p.tMs >= 0 && p.tMs < RECORD_MS)
     .map(({ f, tMs }) => {
       const arrival = f.receivedMs - start;
-      const fresh =
-        !f.repeated &&
-        f.hint !== 'STALE' &&
-        f.latencyMs !== undefined &&
-        f.latencyMs >= 0 &&
-        f.latencyMs <= STALE_ANALYSIS_MS &&
-        arrival >= 0 &&
-        arrival < RECORD_MS;
+      const fresh = freshAnalysis(f) && arrival >= 0 && arrival < RECORD_MS;
       return { f, tMs, arrival, fresh };
     });
   // The live watchdog may fire after the ten-second take has already ended.
@@ -135,7 +140,10 @@ export function analyseRecording(req: Request): Result {
   });
   const signal = summarizeEyeSignal(eyes);
   const gaps = display.map((p, i) => p.tMs - (i ? display[i - 1].tMs : 0));
-  gaps.push(RECORD_MS - (display.at(-1)?.tMs ?? 0));
+  // The callback ending the trial can itself be delayed. Keep that gap
+  // even though the ten-second sample window must never be extended.
+  const lastDisplay = display.at(-1)?.tMs ?? 0;
+  gaps.push(RECORD_MS - lastDisplay, req.stoppedAt - start - lastDisplay);
   const maxDisplayGapMs = Math.max(...gaps);
   const tooLittle = eyes.some((eye) => {
     const available = summarizeEyeSignal([eye]);
@@ -154,6 +162,8 @@ export function analyseRecording(req: Request): Result {
   else if (interrupted) invalidReason = 'interruption';
   else if (freshCount * 1000 < MIN_ANALYSED_PER_SECOND * RECORD_MS) invalidReason = 'slow';
   else if (tooLittle) invalidReason = mapped ? 'calibration' : 'signal';
+  else if (!mapped && testId === 'smooth-pursuit' && !hasPursuitWindow(eyes))
+    invalidReason = 'fragmented';
   let rows: MetricRow[] = [];
   let trace = eyes;
   let quality: Result['quality'] = 'RECORDED';

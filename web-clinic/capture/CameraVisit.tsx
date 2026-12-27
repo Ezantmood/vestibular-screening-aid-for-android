@@ -11,7 +11,15 @@ import { Stage } from '../../web/Stage';
 import { useClinic } from '../context';
 import { fpsText } from '../strings';
 import type { Result } from '../records';
-import { LiveStream, type LiveFailure, type Status, type Selection } from './liveStream';
+import {
+  LiveStream,
+  MIN_ANALYSED_PER_SECOND,
+  PACE_REQUIRED,
+  PACE_WINDOW_SECONDS,
+  type LiveFailure,
+  type Status,
+  type Selection,
+} from './liveStream';
 import { TemporaryVideo, canReplay, type ReplayData, replayData } from './Replay';
 import { analyseRecording } from './analyse';
 import { contextFor, mapperFor, type Check } from './calibration';
@@ -87,6 +95,7 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
   const [relative, setRelative] = useState(false);
   const [retryStart, setRetryStart] = useState(false);
   const active = useRef(false);
+  const preview = page === 'align' || page === 'confirm';
   const onBack = useRef(back);
   useEffect(() => {
     onBack.current = back;
@@ -100,12 +109,9 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
   };
   useEffect(() => {
     active.current = true;
-    const source = new LiveStream((reason) => leave(reason));
+    const source = new LiveStream((reason) => leave(reason), test === 'smooth-pursuit');
     live.current = source;
     void source.open(video.current!, facing);
-    const tick = setInterval(() => {
-      if (active.current && source.stream) setStatus({ ...source.status(), source });
-    }, 120);
     const hidden = () => {
       if (document.hidden) leave('interrupted');
     };
@@ -113,14 +119,50 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
     document.addEventListener('visibilitychange', hidden);
     window.addEventListener('pagehide', hide);
     return () => {
-      clearInterval(tick);
       document.removeEventListener('visibilitychange', hidden);
       window.removeEventListener('pagehide', hide);
       active.current = false;
       clip.current?.discard();
       source.close();
     };
-  }, [facing]);
+  }, [facing, test]);
+  useEffect(() => {
+    // While the stimulus is on screen only the tracking cue is visible.
+    // Keep sampling the camera independently of React and its preview UI.
+    const refresh = () => {
+      const source = live.current;
+      if (!active.current || !source?.stream) return;
+      if (preview) setStatus({ ...source.status(), source });
+      else {
+        const cue = source.tracking();
+        setStatus((current) =>
+          current && (current.hint !== cue.hint || current.stable !== cue.stable)
+            ? { ...current, ...cue }
+            : current,
+        );
+      }
+    };
+    refresh();
+    const tick = setInterval(refresh, 120);
+    return () => clearInterval(tick);
+  }, [preview, facing]);
+  useEffect(() => {
+    if (page !== 'fixations' && page !== 'test') return;
+    // Ask only while the participant follows a stimulus. Denial, revocation
+    // and missing support leave all interruption checks in force.
+    const request = async () => {
+      try {
+        return await navigator.wakeLock?.request('screen');
+      } catch {
+        return undefined;
+      }
+    };
+    const pending = request();
+    return () => {
+      // The permission decision may arrive after cancellation or unmount.
+      void pending.then((lock) => lock?.release()).catch(() => {});
+    };
+  }, [page]);
   useEffect(() => {
     window.scrollTo(0, 0);
     document.querySelector<HTMLElement>('.camera-visit main')?.focus({ preventScroll: true });
@@ -138,7 +180,9 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
   };
   const size = source?.size;
   const mirror = !selection.inputMirrored;
-  const activeFacing = source?.stream?.getVideoTracks()[0]?.getSettings().facingMode;
+  const activeFacing = preview
+    ? source?.stream?.getVideoTracks()[0]?.getSettings().facingMode
+    : undefined;
   const { mode } = selection;
   const canStart =
     status?.stable &&
@@ -146,19 +190,32 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
     confirmed &&
     (mode === 'both' || oneOnly);
   const hint = tracking(lang, status);
+  const needsContinuity = test === 'smooth-pursuit' && (!check?.valid || relative);
+  const readyToRecord = (cue: Pick<Status, 'analysisReady' | 'pursuitReady'>) =>
+    cue.analysisReady && (!needsContinuity || cue.pursuitReady);
+  const waitingForPace =
+    page === 'confirm' && !check?.failedPoints && (!status || !readyToRecord(status));
   function begin(next: 'test' | 'fixations') {
     // The preview repaints at 120 ms intervals. Recheck the latest capture at the tap.
     const current = source?.status();
-    if (!source || !current?.stable) {
+    if (!source || !current?.stable || (next === 'test' && !readyToRecord(current))) {
       setRetryStart(true);
       if (source && current) setStatus({ ...current, source });
       return;
     }
     setRetryStart(false);
     if (next === 'fixations') setRelative(false);
+    if (next === 'test' && replay && source.stream) {
+      // Prepare the optional silent replay outside the presentation loop.
+      // No capture occurs during preparation or the countdown.
+      try {
+        clip.current = new TemporaryVideo(source.stream);
+      } catch {
+        clip.current = null;
+      }
+    }
     setPage(next);
   }
-  const preview = page === 'align' || page === 'confirm';
   function geometry() {
     const area = board.current?.querySelector<HTMLElement>('.stage-board');
     if (!area || !source) throw Error('No board');
@@ -166,27 +223,42 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
   }
   function start(clock: number, width: number) {
     try {
-      if (!source?.stream || !check || !source.status().stable) {
+      const cue = source?.tracking();
+      if (!source?.stream || !check || !cue?.stable) {
         leave('countdown');
-        return;
+        return false;
       }
       const context = geometry();
       if (context.viewportWidth !== width) throw Error('Width changed');
       const mapper = mapperFor(check, context, check.valid && !relative);
-      source.begin(clock);
-      if (replay) {
+      if (!readyToRecord(cue)) {
+        // The detector slowed during the countdown. Do not begin a take,
+        // draw a target or record a clip. A new explicit tap is required.
+        clip.current?.discard();
+        clip.current = null;
+        setStatus({ ...source.status(), source });
+        setRetryStart(true);
+        setPage('confirm');
+        return false;
+      }
+      source.begin(clock, 'test');
+      if (clip.current) {
         try {
-          clip.current = new TemporaryVideo(source.stream);
+          clip.current.start();
         } catch {
+          clip.current.discard();
           clip.current = null;
         }
       }
       take.current = { start: clock, mapper, display: [] };
+      return true;
     } catch {
       leave('geometry');
+      return false;
     }
   }
   async function finish() {
+    const stoppedAt = performance.now();
     if (!active.current || !source || !check || !size || !take.current) {
       leave('interrupted');
       return;
@@ -204,6 +276,7 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
       const time = performance.now();
       const result = analyseRecording({
         ...take.current,
+        stoppedAt,
         tape,
         check,
         selection,
@@ -309,13 +382,42 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
         </div>
         {preview && (
           <main tabIndex={-1} className="sheet stack">
-            {retryStart && (
-              <p className="notice" role="alert" data-testid="retry-start">
-                {tx(
-                  'Tracking changed before the start. Hold still and press Start again when tracking is stable.',
-                  'Tín hiệu vừa thay đổi. Giữ yên và nhấn bắt đầu lại khi tín hiệu ổn định.',
+            {waitingForPace ? (
+              <div className="notice" id="analysis-busy" data-testid="analysis-busy">
+                {status?.analysisReady ? (
+                  <p role="status" data-testid="pursuit-busy">
+                    {tx(
+                      'Waiting for 1.8 seconds of continuous tracking in one eye. Check the lighting and close other apps. Start when the button is available.',
+                      'Đang chờ theo dõi liên tục 1,8 giây ở cùng một mắt. Hãy kiểm tra ánh sáng, đóng bớt ứng dụng và nhấn ghi khi nút khả dụng.',
+                    )}
+                  </p>
+                ) : (
+                  <>
+                    <strong aria-live="off" data-testid="analysis-progress">
+                      {status?.paceProgress ?? '—'}/{PACE_REQUIRED}{' '}
+                      {tx(
+                        `fresh frames analysed in the last ${PACE_WINDOW_SECONDS} s`,
+                        `khung hình mới đã phân tích trong ${PACE_WINDOW_SECONDS} giây qua`,
+                      )}
+                    </strong>
+                    <p role="status">
+                      {tx(
+                        `Waiting for ${MIN_ANALYSED_PER_SECOND} fresh analyses per second. Close other apps, then press Start when available.`,
+                        `Cần phân tích trung bình ${MIN_ANALYSED_PER_SECOND} khung hình mới mỗi giây. Hãy đóng bớt ứng dụng rồi nhấn ghi khi nút khả dụng.`,
+                      )}
+                    </p>
+                  </>
                 )}
-              </p>
+              </div>
+            ) : (
+              retryStart && (
+                <p className="notice" role="alert" data-testid="retry-start">
+                  {tx(
+                    'The trial did not start. Hold still and press Start again when the button is available.',
+                    'Chưa bắt đầu ghi. Giữ đầu yên và nhấn lại khi nút bắt đầu khả dụng.',
+                  )}
+                </p>
+              )
             )}
             <span className="overline">{testInfo(lang, test).title}</span>
             {page === 'align' ? (
@@ -420,8 +522,8 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
                   />
                   {canReplay()
                     ? tx(
-                        'Keep a temporary silent clip for slow replay on this screen only.',
-                        'Giữ tạm video không âm thanh để xem chậm trên màn hình này.',
+                        'Keep a temporary silent clip for slow replay on this screen only. Leave off if tracking is interrupted under load.',
+                        'Giữ tạm video không âm thanh để xem chậm trên màn hình này. Nếu máy bận và mất dấu mắt, hãy bỏ chọn khi thử lại.',
                       )
                     : tx(
                         'Temporary recording is unavailable on this browser.',
@@ -471,7 +573,10 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
                     {!check.failedPoints && (
                       <button
                         data-testid="begin-live"
-                        disabled={!canStart || (full && !check.valid && !relative)}
+                        aria-describedby={waitingForPace ? 'analysis-busy' : undefined}
+                        disabled={
+                          !canStart || waitingForPace || (full && !check.valid && !relative)
+                        }
                         onClick={() => begin('test')}
                       >
                         <Video />
