@@ -45,10 +45,11 @@ Use `--webkit --mobile` for the mobile layout. Never publish a code or a key.
 
 ## Clinician browser preview
 
-The hosted camera preview runs client `ccaa188a031c55da` (Worker
-`6f2a1e54123b889d`). It includes the WebKit scheduling and interruption
-checks below. Save work, close all preview tabs and reopen online. Check
-the web build in Settings. The simulation and Android 0.4.0 beta are unchanged.
+The hosted camera preview runs client `3d5a3afc2f7c3e73` (Worker
+`c0c409512fc4275b`, source `5e422b4`). All 21 protected files matched the local
+build after deployment. Access, session expiry attributes, permissions and
+logout were checked. Save work, close old tabs and reopen online. Confirm the
+web build in Settings. The separate simulation is unchanged.
 
 The separate hosted preview has its own 30-minute code and a verified account
 step. All 21 assets pass through the server gate. The code, signed cookie and
