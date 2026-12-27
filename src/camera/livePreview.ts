@@ -40,6 +40,8 @@ interface ExpoCamera2HighSpeedPreviewNativeModule {
     clinicianTemporary?: boolean,
   ): Promise<OpenPreviewReport>;
   startPreviewRecording(durationSec: number): Promise<PreviewRecordingReport>;
+  startSourceRecording?(): Promise<PreviewRecordingReport>;
+  interruptSourceCheck?(): Promise<boolean>;
   stopPreviewRecording(): Promise<{ recording: boolean; stopRequested: boolean }>;
   closePreviewCamera(): Promise<boolean>;
   getPreviewState(): Promise<PreviewStateSnapshot>;
@@ -104,6 +106,22 @@ export async function startPreviewRecording(durationSec: number): Promise<Previe
   } catch (e) {
     throw new Error(`startPreviewRecording failed: ${e instanceof Error ? e.message : String(e)}`);
   }
+}
+
+export function hasSourceRecorder() {
+  return (
+    isLivePreviewAvailable() &&
+    typeof nativeModule?.startSourceRecording === 'function' &&
+    typeof nativeModule?.interruptSourceCheck === 'function'
+  );
+}
+
+export function interruptSourceCheck() {
+  return nativeModule?.interruptSourceCheck?.().catch(() => false);
+}
+export async function startSourceRecording(): Promise<PreviewRecordingReport> {
+  if (!nativeModule?.startSourceRecording) throw Error('No technical recorder');
+  return nativeModule.startSourceRecording();
 }
 
 export async function stopPreviewRecording(): Promise<boolean> {

@@ -1,3 +1,4 @@
+import { fileRate } from './fileRate';
 import { Directory, File, Paths } from 'expo-file-system';
 import type { PupilTrackingResult } from '../eyetracking/tracking/trackingTypes';
 import type { TracePoint } from '../clinic/types';
@@ -14,8 +15,7 @@ export function recordingStats(report: PreviewRecordingReport) {
   const durationMs = report.extractorDurationUs == null ? null : report.extractorDurationUs / 1000;
   const frames = report.extractorSampleCount;
   return {
-    fps:
-      durationMs && frames && frames > 1 ? Math.round((frames * 10_000) / durationMs) / 10 : null,
+    fps: fileRate(frames, report.extractorDurationUs),
     durationMs,
   };
 }
@@ -28,6 +28,26 @@ export function deleteTemporaryFile(path: string | null | undefined) {
   if (path) {
     const file = new File(localFileUri(path));
     if (file.exists) file.delete();
+    if (file.exists) throw Error('Temporary file not removed');
+  }
+}
+
+const rearSample = /^preview_clinic-[^/%?#\\]+_1280x720_240fps_[0-9]+[.]mp4$/;
+export function deleteSourceFile(path: string | null | undefined) {
+  if (!path) return;
+  const root = new Directory(Paths.cache, 'highspeed').uri.replace(/\/+$/, '') + '/';
+  const uri = localFileUri(path);
+  if (!uri.startsWith(root) || !rearSample.test(uri.slice(root.length)))
+    throw Error('Unexpected source file');
+  deleteTemporaryFile(uri);
+}
+
+// Call only before opening a new camera, while no recorder owns the cache.
+export function cleanAbandonedSourceFiles() {
+  const directory = new Directory(Paths.cache, 'highspeed');
+  if (!directory.exists) return;
+  for (const entry of directory.list()) {
+    if (entry instanceof File && rearSample.test(entry.name)) deleteSourceFile(entry.uri);
   }
 }
 
@@ -40,7 +60,7 @@ export function cleanAbandonedRecordings() {
     const directory = new Directory(Paths.cache, folder);
     if (!directory.exists) continue;
     for (const entry of directory.list()) {
-      if (entry instanceof File && pattern.test(entry.name)) entry.delete();
+      if (entry instanceof File && pattern.test(entry.name)) deleteTemporaryFile(entry.uri);
     }
   }
 }

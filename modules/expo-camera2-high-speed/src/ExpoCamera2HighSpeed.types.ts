@@ -44,6 +44,12 @@ export interface PreviewRecordingReport extends OpenPreviewReport {
   apiLevel: number;
   testStartNs: number;
   testEndNs: number;
+  /** Optional on older binaries. REALTIME does not imply unique exposures. */
+  sensorClock?: 'realtime' | 'unknown';
+  thermalBefore?: number | null;
+  thermalAfter?: number | null;
+  callbackArrivalNs?: number[];
+  missingSensorTimestamps?: number;
   /** Batched Camera2 callback timing, not encoded-frame timing. */
   frameNumbers: number[];
   sensorTimestampsNs: number[];

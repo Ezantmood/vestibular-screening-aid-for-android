@@ -3,6 +3,10 @@
 Scope: Calibration → Smooth Pursuit → Horizontal Saccade. The owner operates the
 Redmi; no Wireless Debugging, ADB, remote inspection, CLI install or CLI launch.
 
+**Measurement is locked on 0.4.1.** Follow [the owner’s source check](STATUS.md#android-clinician-build)
+on this build. The calibration and trial procedures below apply only after source
+qualification. Do not use older builds to bypass the lock.
+
 ## One APK
 
 Download only **vestibular-clinic.apk** from
@@ -29,7 +33,7 @@ Output: `artifacts/clinician/vestibular-clinic.apk`, with the same APK copied to
 native self-checks remain computer verification; they do not establish human gaze
 accuracy. [Release packaging](RELEASING.md).
 
-## Owner-operated acceptance
+## Owner-operated acceptance after source qualification
 
 1. Keep/export existing evidence needed for comparison. Install the clinician
    update and check its version against the Release. Open a clinician exam or

@@ -71,7 +71,7 @@ assert.ok(
   'Current JS coordinate contract missing',
 );
 assert.ok(
-  measurementBundle.includes(Buffer.from('batch3-20261028-replay-boundary-v14')),
+  measurementBundle.includes(Buffer.from('batch3-20261227-source-timing-v15')),
   'Current diagnostic build missing',
 );
 assert.ok(
@@ -94,6 +94,13 @@ assert.ok(
 );
 for (const method of [
   'writeClinicVault',
+  'startSourceRecording',
+  'interruptSourceCheck',
+  'inspectSourceSample',
+  'cancelSourceInspection',
+  'exportTechnicalReport',
+  'vestibular-source-timing-1',
+  app.version + '-' + app.android.versionCode,
   'retainCalibrationCapture',
   'loadCalibrationCapture',
   'loadCalibrationEvidence',
@@ -104,6 +111,18 @@ for (const method of [
   );
   assert.ok(measurementBundle.includes(Buffer.from(method)), `JS ${method} missing`);
 }
+assert.ok(
+  [
+    'native-home-lock',
+    'source-check',
+    'native-legacy',
+    'independentExposureEvidence',
+    'webReceivedFps',
+    'measurementAllowed',
+    'lanAllowed',
+  ].every((label) => measurementBundle.includes(Buffer.from(label))),
+  'Clinician source check or locks missing',
+);
 assert.ok(
   nativeDex.some((dex) => dex.includes(Buffer.from('leftPupilX'))),
   'Live pupil overlay missing',

@@ -1,3 +1,4 @@
+import { fileRateText } from '../camera/fileRate';
 import { flagLabel, readingFor, t, testInfo } from './copy';
 import { logoMarkup } from './logo';
 import {
@@ -88,7 +89,7 @@ export function reportHtml(args: {
       const interpretation = readingFor(lang, worstFlag(entry.rows.map((row) => row.flag)));
       return `<section>
       <h2>${escapeHtml(testInfo(lang, entry.testId).title)}</h2>
-      <p class="muted">${escapeHtml(resultDate(entry.createdAt, lang))}, ${escapeHtml(entry.deviceModel)}${entry.durationMs === null ? '' : ', ' + (entry.durationMs / 1000).toFixed(1) + ' s'}${entry.fps === null ? '' : ', ' + entry.fps + ' fps'}</p>
+      <p class="muted">${escapeHtml(resultDate(entry.createdAt, lang))}, ${escapeHtml(entry.deviceModel)}${entry.durationMs === null ? '' : ', ' + (entry.durationMs / 1000).toFixed(1) + ' s'}${entry.fps === null ? '' : ', ' + escapeHtml(fileRateText(entry.fps)) + ' fps'}</p>
       <p>${escapeHtml(signal ?? resultQuality(lang, entry.quality))}</p>
       ${entry.normGroup ? `<p class="muted">${escapeHtml(t(lang, 'norm'))}: ${escapeHtml(t(lang, entry.normGroup === 'adult' ? 'adult' : 'older'))}</p>` : ''}
       ${spark(entry, lang)}

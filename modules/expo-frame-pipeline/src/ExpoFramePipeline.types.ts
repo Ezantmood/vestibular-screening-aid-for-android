@@ -35,6 +35,8 @@ export interface FramePipelineFaceSample {
   frameIndex: number;
   ptsUs: number | null;
   faceDetected: boolean;
+  /** Technical source probe only. The contour pass alone cannot rule out multiple faces. */
+  independentFaceCount?: number | null;
   faceBox: { x: number; y: number; width: number; height: number } | null;
   leftEye: FramePipelineEyeBox | null;
   rightEye: FramePipelineEyeBox | null;
@@ -56,6 +58,7 @@ export interface FramePipelineReport {
   height: number;
   // Encoded (MediaExtractor sample) timeline — media PTS, NOT sensor exposure.
   encodedSampleCount: number;
+  encodedPtsUs?: number[];
   encodedFirstPtsUs: number | null;
   encodedLastPtsUs: number | null;
   encodedDurationUs: number | null;

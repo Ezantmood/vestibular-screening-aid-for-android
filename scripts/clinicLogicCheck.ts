@@ -563,11 +563,13 @@ function checks() {
       clinicianNote: 'ổn',
       deviceModel: 'phone',
       durationMs: 10000,
-      fps: 120,
+      fps: 119.999,
       npcCm: null,
     },
     disclaimer: 'not a diagnosis',
   });
+  assert.ok(html.includes('119.99 fps'));
+  assert.ok(!html.includes('120 fps'));
   assert.ok(html.includes('&lt;b&gt;Nguyễn&lt;/b&gt;'));
   assert.ok(!html.includes('<b>Nguyễn'));
   assert.ok(html.includes('not a diagnosis'));

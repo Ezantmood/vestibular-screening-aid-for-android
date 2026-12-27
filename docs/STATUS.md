@@ -9,7 +9,9 @@ The evaluation build is for synthetic data and must not accept real patient reco
 Phases 09 and 10 remain open. See the [hospital evaluation plan](ROADMAP.md#hospital-evaluation)
 for the evidence and review needed before any patient use.
 
-On Android 0.4.0, a locked chart can be retried without deleting the vault.
+Android 0.4.1 adds an owner-operated rear camera check. Live clinical trials
+are locked on both camera products, including in Android training mode.
+A locked chart can still be retried without deleting the vault.
 Missing encryption keys and invalid collections block updates. The manifest
 excludes overlay, external storage and microphone permissions.
 
@@ -146,7 +148,13 @@ but minimum fresh counts still fell below 60 in two seconds. One sustained
 run with four competitors failed every one of ten continuous windows.
 Another high-load comparison also failed the load heartbeat check and
 must not count toward acceptance. Preserve failures and rerun per build.
-These observations do not establish hardware limits or a single root cause.
+On the hosted source with synthetic input, four out of eleven ten-second
+intervals met the preview cadence during 111 s of continuous competition.
+The minimum fell to 38 fresh analyses in two seconds. Inference alone
+typically took 16–20 ms. At 120 fps each frame arrives about every 8.33 ms.
+Additional canvas, worker and allocation changes all missed cadence in
+at least one interval and were excluded. These observations do not establish
+hardware limits or a single root cause.
 
 Before the new gate, desktop WebKit 2413 on M1 used a 1280 × 960 drawing, the packaged detector
 and four competing CPU workers. The final local checks completed 14 of 16
@@ -228,10 +236,37 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 
 ## Android clinician build
 
-The clinician app includes a six-test set, individual tests and a separate NPC
-test. Accounts and local patient history support Vietnamese and English. Reports
-open from results and saved history, with comparable trends, PDF printing and
-Android sharing.
+**0.4.1, code 23.** Use only fictional records. From Home or Settings open
+**Camera check**. The front camera may align eyes. To test a Redmi Note 13 Pro
+5G, fix the rear camera upright beside the Mac with a moving, independently
+timed reference in view. Only a single, fixed 1280 × 720 rear [240, 240] mode
+can start the check. Opening the camera does not start recording. A second tap
+requests a silent ten-second local sample. Stop, leave the screen or switch
+apps to cancel. The app closes the camera and deletes the temporary sample
+after inspection or cancellation. Failed cleanup must be investigated before
+trying again. Startup cleanup retries interrupted files after sign-in.
+
+Compare Camera2 reports, callback arrivals, encoded timestamps, decoded
+timestamps, the full elapsed device time, thermal status where available and
+every adjacent luminance pair. Batched [Camera2 timestamps](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/core/java/android/hardware/camera2/impl/CameraDeviceImpl.java#2610)
+can be derived. [Media timestamps](<https://developer.android.com/reference/android/media/MediaExtractor#getSampleTime()>)
+do not identify optical exposures. Ten evenly spaced samples check eye-region
+feasibility with a separate face count because [contour detection](https://developers.google.com/ml-kit/vision/face-detection/android)
+can return just one face. This cannot confirm eye identity or gaze accuracy.
+In **Timing details**, the optional local JSON includes aggregate counts,
+rates and gaps only, no paths, images, raw timestamps or identifiers.
+No camera check authorizes a trial, LAN pairing, a chart entry or a PDF.
+
+Run `npm run test:android-source` on the computer for an isolated React Native
+Web exercise with mocked Android services, including permission denial, source
+change, large text, cancellation, old notes and missing measurements. The
+clinical routes remain locked. Unverified historical results remain on disk
+with readable notes and dates, excluded from metrics, comparisons and PDFs.
+
+### Trial behavior before the camera lock
+
+These are reference behaviors for future regression testing. Do not exercise
+them on patients or revert the gate to access them.
 
 - Repeating a saved item in a set replaces that slot after confirmation. An
   invalid retake cannot overwrite an earlier usable recording. Independent
@@ -277,9 +312,11 @@ measurements. Reference colors use project trial bands pending the teacher's
 full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
-The owner tests on Redmi Note 13 Pro 5G with the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.0-beta.1).
-Check each test independently before running the full set. Compare each test
-with its own v0.3.1 run, including image continuity at countdown, reacquisition,
-recorded signal and result. Confirm one-eye consent, pause, retakes and NPC.
-Physical tracking and measurement accuracy are pending.
+On the Redmi, the owner must first verify a data-preserving upgrade of the
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.1-beta.1).
+Do not uninstall to resolve a signature or vault error. Stop on any evidence
+of record loss. Confirm the technical camera behavior, local cleanup after
+backgrounding, large text and TalkBack. The independent source, Web reception,
+LAN pairing, native 240 fps and measurement accuracy remain unverified. The
+[acceptance sequence](ROADMAP.md#camera-acceptance) applies before any future
+test, battery, NPC, report or parity signoff.

@@ -1,3 +1,10 @@
+import { fileRateText } from '../../camera/fileRate';
+import {
+  eligibleNativeResult,
+  nativeMeasurementAvailable,
+  requiresNativeMeasurement,
+} from '../../clinic/nativeMeasurement';
+import SourceCheck from './SourceCheck';
 import { useAudioPlayer } from 'expo-audio';
 import { BrandIcon, Hero, HomeAction, LocalNotice, TestTile, faces } from './Visual';
 import FeedbackDialog from './FeedbackDialog';
@@ -97,6 +104,7 @@ type Screen =
         | 'patients'
         | 'deleted'
         | 'settings'
+        | 'source-check'
         | 'audit'
         | 'instructions'
         | 'calibrate'
@@ -302,6 +310,15 @@ export default function ClinicApp() {
   const settings = (uid && vault.settingsByUid[uid]) || defaultSettings();
   const lang = settings.language;
   const vi = lang === 'vi';
+  const canMeasure = nativeMeasurementAvailable();
+  const measurementNotice = vi
+    ? 'Chưa xác minh 240 khung gốc mỗi giây. Chỉ căn mắt và kiểm tra camera.'
+    : '240 original frames per second are unverified. Only alignment and camera checks are available.';
+  const sourceTitle = vi ? 'Kiểm tra camera' : 'Camera check';
+  function openSource() {
+    setBanner(null);
+    setScreen({ id: 'source-check' });
+  }
   const player = useAudioPlayer(require('../../../assets/confirm.wav'));
   function confirmSave() {
     if (!settings.confirmationSound || fullScreen) return;
@@ -334,6 +351,8 @@ export default function ClinicApp() {
     };
   }, [nowMs, vault.patients]);
 
+  const cameraCheck =
+    screen.id === 'source-check' || (!canMeasure && requiresNativeMeasurement(screen.id));
   const fullScreen = ['run', 'extended', 'calibrate'].includes(screen.id);
 
   async function commit(change: (data: VaultData) => void): Promise<VaultData> {
@@ -496,6 +515,7 @@ export default function ClinicApp() {
   }
 
   function openSetup(patientId: string | null, anonymous: boolean) {
+    if (!canMeasure) return openSource();
     setPicked([]);
     setDraft(null);
     setOutcomes({});
@@ -512,7 +532,7 @@ export default function ClinicApp() {
   }
 
   function beginInstructions() {
-    if (screen.id !== 'setup') return;
+    if (!canMeasure || screen.id !== 'setup') return;
     if (picked.length === 0) {
       setBanner(t(lang, 'pickTest'));
       return;
@@ -531,7 +551,7 @@ export default function ClinicApp() {
   }
 
   function beginCalibration(technical = false) {
-    if (!draft?.tests[draft.index]) return;
+    if (!canMeasure || !draft?.tests[draft.index]) return;
     setBanner(null);
     setCalibration(undefined);
     setTestCalibration(null);
@@ -555,6 +575,7 @@ export default function ClinicApp() {
   }
 
   function acceptResult(next: Pending) {
+    if (!canMeasure) return;
     setNpcInput(next.npcCm === null ? '' : String(next.npcCm));
     setNote('');
     setShowClip(false);
@@ -654,6 +675,7 @@ export default function ClinicApp() {
   }
 
   async function storeAttempts(attempts: ExamSession[]) {
+    if (!canMeasure || !attempts.length || !attempts.every(eligibleNativeResult)) return false;
     const replacing = sessions.filter(
       (old) =>
         old.issue !== 'skipped' &&
@@ -767,7 +789,15 @@ export default function ClinicApp() {
 
   async function exportPdf(action: 'print' | 'share', reportSessions?: readonly ExamSession[]) {
     const session = reportSessions?.[0] ?? buildPreview();
-    if (!session || !uid || settings.demoMode || pdfBusy) return;
+    if (
+      !session ||
+      !uid ||
+      settings.demoMode ||
+      pdfBusy ||
+      !eligibleNativeResult(session) ||
+      reportSessions?.some((entry) => !eligibleNativeResult(entry))
+    )
+      return;
     setPdfBusy(true);
     let temporaryPdf: string | undefined;
     try {
@@ -1001,7 +1031,9 @@ export default function ClinicApp() {
   }
 
   let body = null;
-  if (screen.id === 'tutorial') {
+  if (cameraCheck) {
+    body = <SourceCheck key={uid} lang={lang} back={() => setScreen({ id: 'home' })} />;
+  } else if (screen.id === 'tutorial') {
     body = (
       <View style={styles.stack}>
         <Text style={styles.title}>{t(lang, 'tutorial')}</Text>
@@ -1033,9 +1065,22 @@ export default function ClinicApp() {
                 ? 'PHÒNG KHÁM'
                 : 'CLINIC WORKSPACE'
           }
-          title={vi ? 'Khám vận nhãn' : 'Eye movement tests'}
+          title={
+            !canMeasure
+              ? vi
+                ? 'Bản thử kỹ thuật'
+                : 'Technical preview'
+              : vi
+                ? 'Khám vận nhãn'
+                : 'Eye movement tests'
+          }
           detail={t(lang, 'screening')}
         />
+        {!canMeasure && (
+          <Text style={styles.warn} testID="native-home-lock">
+            {measurementNotice}
+          </Text>
+        )}
         {settings.demoMode && <Text style={styles.warn}>{t(lang, 'demoOn')}</Text>}
         {!settings.demoMode && <LocalNotice>{t(lang, 'nothingUploaded')}</LocalNotice>}
         {!settings.demoMode && (
@@ -1048,9 +1093,17 @@ export default function ClinicApp() {
         )}
         <HomeAction
           type="anonymous"
-          title={t(lang, 'anonymous')}
-          detail={vi ? 'Bắt đầu không cần hồ sơ' : 'Start without a patient record'}
-          onPress={() => openSetup(null, true)}
+          title={canMeasure ? t(lang, 'anonymous') : sourceTitle}
+          detail={
+            !canMeasure
+              ? vi
+                ? 'Không gắn với hồ sơ'
+                : 'Separate from charts'
+              : vi
+                ? 'Bắt đầu không cần hồ sơ'
+                : 'Start without a patient record'
+          }
+          onPress={() => (canMeasure ? openSetup(null, true) : openSource())}
         />
         <HomeAction
           type="guide"
@@ -1072,7 +1125,7 @@ export default function ClinicApp() {
           }}
         />
         {!settings.demoMode && <Text style={styles.section}>{t(lang, 'anonymousRuns')}</Text>}
-        {!settings.demoMode && settings.lastCalibration && (
+        {canMeasure && !settings.demoMode && settings.lastCalibration && (
           <Text style={styles.body}>
             {t(lang, 'calibrationRecorded')} {resultDate(settings.lastCalibration.recordedAt, lang)}
           </Text>
@@ -1203,20 +1256,26 @@ export default function ClinicApp() {
           </Text>
         )}
         {patient?.notes ? <Text style={styles.body}>{patient.notes}</Text> : null}
-        <CameraButton
-          title={t(lang, 'startExam')}
-          onPress={() => patient && openSetup(patient.id, false)}
-        />
+        {canMeasure ? (
+          <CameraButton
+            title={t(lang, 'startExam')}
+            onPress={() => patient && openSetup(patient.id, false)}
+          />
+        ) : (
+          <Text style={styles.warn}>{measurementNotice}</Text>
+        )}
         <CameraButton
           title={t(lang, 'edit')}
           tone="secondary"
           onPress={() => patient && openForm(patient)}
         />
-        <CameraButton
-          title={t(lang, 'compare')}
-          tone="secondary"
-          onPress={() => patient && setScreen({ id: 'compare', patientId: patient.id })}
-        />
+        {canMeasure && history.some(eligibleNativeResult) && (
+          <CameraButton
+            title={t(lang, 'compare')}
+            tone="secondary"
+            onPress={() => patient && setScreen({ id: 'compare', patientId: patient.id })}
+          />
+        )}
         <Text style={styles.section}>{t(lang, 'history')}</Text>
         {history.length === 0 && (
           <View style={styles.card}>
@@ -1384,7 +1443,7 @@ export default function ClinicApp() {
             setScreen({ id: calibrationReturn });
           }}
         />
-        {advanceAfterCalibration && (
+        {canMeasure && advanceAfterCalibration && (
           <CameraButton
             title={t(lang, 'resumeTest')}
             onPress={() => {
@@ -1404,6 +1463,7 @@ export default function ClinicApp() {
             calibrationReturn === 'home'
               ? undefined
               : async (observation, result) => {
+                  if (!canMeasure) return;
                   if (!settings.demoMode) await patchSettings({ lastCalibration: observation });
                   setCalibration(observation);
                   setTestCalibration(result?.verdict === 'VALID' ? result : null);
@@ -1624,7 +1684,7 @@ export default function ClinicApp() {
       </View>
     );
   } else if (screen.id === 'compare') {
-    const history = sessionsFor(sessions, screen.patientId);
+    const history = sessionsFor(sessions, screen.patientId).filter(eligibleNativeResult);
     const ids = TEST_ORDER.filter((id) => history.some((session) => session.testId === id));
     body = (
       <View style={styles.stack}>
@@ -1687,7 +1747,26 @@ export default function ClinicApp() {
     const battery = batteryResults(sessions, session?.batteryId);
     body = (
       <View style={styles.stack}>
-        {session ? (
+        {session && !eligibleNativeResult(session) ? (
+          <>
+            <Text style={styles.title}>{testInfo(lang, session.testId).title}</Text>
+            {patient && <Text style={styles.cardTitle}>{patient.name}</Text>}
+            <Text style={styles.body}>{resultDate(session.createdAt, lang)}</Text>
+            <Text style={styles.warn} testID="native-legacy">
+              {vi
+                ? 'Lượt cũ thiếu bằng chứng từng khung. Giữ nguyên hồ sơ và ghi chú. Đã ẩn chỉ số, biểu đồ và PDF.'
+                : 'This earlier recording lacks per-frame evidence. The record and notes are preserved. Metrics, charts and PDF are unavailable.'}
+            </Text>
+            {!!session.clinicianNote && (
+              <>
+                <Text style={styles.section}>{t(lang, 'note')}</Text>
+                <Text selectable style={styles.body}>
+                  {session.clinicianNote}
+                </Text>
+              </>
+            )}
+          </>
+        ) : session ? (
           <>
             <ResultDetails session={session} patientName={patient?.name} lang={lang} />
             {session.clinicianNote.length > 0 && (
@@ -1707,7 +1786,7 @@ export default function ClinicApp() {
               disabled={pdfBusy}
               onPress={() => void exportPdf('share', [session])}
             />
-            {battery.length > 1 && (
+            {battery.length > 1 && battery.every(eligibleNativeResult) && (
               <CameraButton
                 title={t(lang, 'finishBattery') + ' PDF'}
                 tone="secondary"
@@ -1915,7 +1994,10 @@ export default function ClinicApp() {
           <FeedbackDialog key={uid} uid={uid} lang={lang} onClose={() => setFeedbackOpen(false)} />
         )}
         <Text style={styles.body}>{t(lang, 'offlineNote')}</Text>
-        {role === 'admin' && !settings.demoMode && (
+        {!canMeasure && (
+          <CameraButton title={sourceTitle} onPress={openSource} testID="source-settings" />
+        )}
+        {canMeasure && role === 'admin' && !settings.demoMode && (
           <CameraButton
             title={lang === 'vi' ? 'Công cụ hiệu chỉnh kỹ thuật' : 'Technical calibration tools'}
             tone="secondary"
@@ -1971,6 +2053,10 @@ export default function ClinicApp() {
     );
   }
 
+  // Keep account details out of the camera view. Return home for account
+  // controls and any queued biometric offer.
+  if (cameraCheck) return <View style={[styles.root, { paddingTop: topInset }]}>{body}</View>;
+
   return (
     <View style={styles.root}>
       <View style={styles.bar}>
@@ -2022,7 +2108,7 @@ export default function ClinicApp() {
           {body}
         </ScrollView>
       )}
-      {screen.id === 'setup' && (
+      {canMeasure && screen.id === 'setup' && (
         <View style={styles.bottomActions}>
           <View style={{ flex: 1, minWidth: 104 }}>
             <CameraButton
@@ -2092,7 +2178,7 @@ function ResultDetails({
         {[
           session.deviceModel,
           session.durationMs === null ? null : (session.durationMs / 1000).toFixed(1) + ' s',
-          session.fps === null ? null : session.fps + ' fps',
+          session.fps === null ? null : fileRateText(session.fps) + ' fps',
         ]
           .filter(Boolean)
           .join(', ')}
@@ -2145,9 +2231,15 @@ function SessionLine({
   return (
     <Pressable accessibilityRole="button" onPress={onPress} style={styles.card}>
       <Text style={styles.cardTitle}>{testInfo(lang, session.testId).title}</Text>
-      <Text style={{ color: flagColor[qualityRank(session)] }}>
-        {resultDate(session.createdAt, lang)}, {batteryItemSummary(lang, session)}
-      </Text>
+      {eligibleNativeResult(session) ? (
+        <Text style={{ color: flagColor[qualityRank(session)] }}>
+          {resultDate(session.createdAt, lang)}, {batteryItemSummary(lang, session)}
+        </Text>
+      ) : (
+        <Text style={styles.body}>
+          {resultDate(session.createdAt, lang)} | {lang === 'vi' ? 'Chưa xác minh' : 'Unverified'}
+        </Text>
+      )}
     </Pressable>
   );
 }

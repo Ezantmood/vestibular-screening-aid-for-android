@@ -14,6 +14,8 @@ export type { FramePipelineParams, FramePipelineReport };
 
 interface ExpoFramePipelineNativeModule {
   readonly measurementVersion?: string;
+  inspectSourceSample?(path: string, rotation: number): Promise<FramePipelineReport>;
+  cancelSourceInspection?(): Promise<boolean>;
   analyzeVideoFile(
     filePath: string,
     expectedFps: number,
@@ -35,6 +37,27 @@ export function assertCurrentFramePipeline(): void {
     throw new Error(
       'Cần cập nhật APK có frame geometry eye-contour-pupil-v11. Fast Refresh không cập nhật native.',
     );
+}
+
+export function assertSourceInspection() {
+  assertCurrentFramePipeline();
+  if (
+    typeof nativeModule?.inspectSourceSample !== 'function' ||
+    typeof nativeModule?.cancelSourceInspection !== 'function'
+  )
+    throw Error('Native probe unavailable');
+}
+
+export function cancelSourceInspection() {
+  return nativeModule?.cancelSourceInspection?.().catch(() => false);
+}
+
+/** Fixed 720p240 diagnostic. No debug images or fallback to a legacy build. */
+export async function inspectSourceSample(path: string, rotation: number) {
+  assertSourceInspection();
+  if (!nativeModule?.inspectSourceSample || ![0, 90, 180, 270].includes(rotation))
+    throw Error('Invalid probe');
+  return nativeModule.inspectSourceSample(path, rotation);
 }
 
 /** Default offline face subset: 9 evenly-spaced frames (no 120fps realtime). */

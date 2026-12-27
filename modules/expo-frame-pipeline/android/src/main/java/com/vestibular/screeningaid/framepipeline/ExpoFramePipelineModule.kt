@@ -15,14 +15,13 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceLandmark
 import expo.modules.kotlin.exception.CodedException
+import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.nio.ByteBuffer
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 
@@ -60,6 +59,7 @@ import kotlin.math.min
  * or diagnosis.
  */
 class ExpoFramePipelineModule : Module() {
+  private val inspection = SourceInspection()
 
   override fun definition() = ModuleDefinition {
     Name("ExpoFramePipeline")
@@ -68,6 +68,33 @@ class ExpoFramePipelineModule : Module() {
     AsyncFunction("analyzeVideoFile") { filePath: String, expectedFps: Int,
       faceSampleCount: Int, saveDebugFrames: Boolean, faceRotationDegrees: Int? ->
       analyzeVideoFile(filePath, expectedFps, faceSampleCount, saveDebugFrames, faceRotationDegrees)
+    }
+
+    // Interrupt on the UI queue even while the codec occupies the module queue.
+    AsyncFunction("cancelSourceInspection") {
+      inspection.cancel()
+      true
+    }.runOnQueue(Queues.MAIN)
+    OnActivityEntersBackground { inspection.foreground(false) }
+    OnActivityEntersForeground { inspection.foreground(true) }
+    OnDestroy { inspection.foreground(false) }
+
+    // Source checks never write debug images. Restrict this path to a temporary
+    // rear-camera sample and delete it even if JS is gone when decoding finishes.
+    AsyncFunction("inspectSourceSample") { path: String, rotation: Int ->
+      val dir = File(appContext.reactContext?.cacheDir ?: appContext.cacheDirectory, "highspeed")
+      val file = File(path).canonicalFile
+      require(file.parentFile == dir.canonicalFile && file.path == path &&
+        file.name.startsWith("preview_clinic-") &&
+        file.name.matches(Regex("""preview_clinic-.+_1280x720_240fps_[0-9]+[.]mp4""")))
+      try {
+        val cancelled = inspection.begin()
+        val report = analyzeVideoFile(path, 240, 10, false, rotation, checkFaceCount = true, cancelled = cancelled)
+        check(!cancelled())
+        report
+      } finally {
+        check(!file.exists() || file.delete() || !file.exists()) { "Source check cleanup failed" }
+      }
     }
   }
 
@@ -103,6 +130,8 @@ class ExpoFramePipelineModule : Module() {
     faceSampleCount: Int,
     saveDebugFrames: Boolean,
     faceRotationDegrees: Int?,
+    checkFaceCount: Boolean = false,
+    cancelled: () -> Boolean = { false },
   ): Map<String, Any?> {
     FrameGeometry.detectionRotations(faceRotationDegrees) // validate before decoding
     if (expectedFps <= 0 || expectedFps > 1000) {
@@ -119,7 +148,7 @@ class ExpoFramePipelineModule : Module() {
     val faceCount = faceSampleCount.coerceIn(1, 120)
 
     // --- 1. Extractor scan: encoded/media timeline. ---
-    val scan = scanVideoTrack(filePath)
+    val scan = scanVideoTrack(filePath, cancelled)
       ?: throw CodedException("ERR_NO_VIDEO_TRACK", "No video track in $filePath.", null)
     val nominalIntervalUs = 1_000_000.0 / expectedFps.toDouble()
     val largeGapThresholdUs = (LARGE_GAP_FACTOR * nominalIntervalUs).toLong()
@@ -135,6 +164,7 @@ class ExpoFramePipelineModule : Module() {
       format = scan.format,
       sampleIndices = sampleIndices,
       warnings = warnings,
+      cancelled = cancelled,
     )
 
     // --- 3. Decoded PTS timeline stats (decode order; us internally). ---
@@ -150,6 +180,8 @@ class ExpoFramePipelineModule : Module() {
       frameHeight = decoded.height,
       warnings = warnings,
       faceRotationDegrees = faceRotationDegrees,
+      checkFaceCount = checkFaceCount,
+      cancelled = cancelled,
     )
 
     // --- 6. Debug artifacts (device-local cache only). ---
@@ -219,6 +251,7 @@ class ExpoFramePipelineModule : Module() {
       "width" to decoded.width,
       "height" to decoded.height,
       "encodedSampleCount" to scan.sampleCount,
+      "encodedPtsUs" to scan.encodedPtsUs,
       "encodedFirstPtsUs" to scan.firstPtsUs,
       "encodedLastPtsUs" to scan.lastPtsUs,
       "encodedDurationUs" to scan.durationUs,
@@ -269,9 +302,10 @@ class ExpoFramePipelineModule : Module() {
     val firstPtsUs: Long?,
     val lastPtsUs: Long?,
     val durationUs: Long?,
+    val encodedPtsUs: List<Long>,
   )
 
-  private fun scanVideoTrack(path: String): TrackScan? {
+  private fun scanVideoTrack(path: String, cancelled: () -> Boolean): TrackScan? {
     val extractor = MediaExtractor()
     try {
       extractor.setDataSource(path)
@@ -296,24 +330,19 @@ class ExpoFramePipelineModule : Module() {
         return null
       }
       extractor.selectTrack(track)
-      val buf = ByteBuffer.allocate(256 * 1024)
+      val encodedPtsUs = mutableListOf<Long>()
       var count = 0
       var first: Long? = null
       var last: Long? = null
-      while (true) {
-        val size = try {
-          extractor.readSampleData(buf, 0)
-        } catch (_: Exception) {
-          -1
-        }
-        if (size < 0) {
-          break
-        }
+      // Walk metadata, independent of compressed I-frame byte size.
+      while (extractor.sampleTrackIndex == track) {
+        if (cancelled()) return null
         val pts = try {
           extractor.sampleTime
         } catch (_: Exception) {
           -1L
         }
+        encodedPtsUs.add(pts) // Preserve missing and out-of-order samples for rejection.
         if (pts >= 0) {
           if (first == null) {
             first = pts
@@ -333,7 +362,7 @@ class ExpoFramePipelineModule : Module() {
       } else {
         null
       }
-      return TrackScan(mime, format, count, first, last, duration)
+      return TrackScan(mime, format, count, first, last, duration, encodedPtsUs)
     } catch (_: Exception) {
       return null
     } finally {
@@ -384,11 +413,12 @@ class ExpoFramePipelineModule : Module() {
     format: MediaFormat,
     sampleIndices: Set<Int>,
     warnings: MutableList<String>,
+    cancelled: () -> Boolean,
   ): DecodedResult {
     val extractor = MediaExtractor()
     var codec: MediaCodec? = null
     val decodedPts = mutableListOf<Long>()
-    val mads = mutableListOf<Double>()
+    val luma = AdjacentLuma()
     val faceSamples = mutableListOf<FaceBitmapSample>()
     var width = try {
       format.getInteger(MediaFormat.KEY_WIDTH)
@@ -400,7 +430,6 @@ class ExpoFramePipelineModule : Module() {
     } catch (_: Exception) {
       -1
     }
-    var prevGrid: FloatArray? = null
     var imageMissing = 0
     var decodeError: String? = null
     try {
@@ -420,7 +449,7 @@ class ExpoFramePipelineModule : Module() {
       }
       if (track < 0) {
         warnings.add("No video track for decode.")
-        return DecodedResult(width, height, decodedPts, mads, faceSamples)
+        return DecodedResult(width, height, decodedPts, luma.values, faceSamples)
       }
       extractor.selectTrack(track)
       extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
@@ -434,7 +463,7 @@ class ExpoFramePipelineModule : Module() {
       var frameIndex = 0
       val startMs = android.os.SystemClock.elapsedRealtime()
       val info = MediaCodec.BufferInfo()
-      while (!outputDone) {
+      while (!outputDone && !cancelled()) {
         if (android.os.SystemClock.elapsedRealtime() - startMs > 180_000) {
           warnings.add("Decode wall-clock timeout; partial results.")
           decodeError = "DECODE_TIMEOUT"
@@ -526,14 +555,7 @@ class ExpoFramePipelineModule : Module() {
               } catch (_: Exception) {
                 imageMissing++
               }
-              if (prevGrid != null && grid != null) {
-                mads.add(meanAbsDiff(prevGrid, grid))
-              } else if (prevGrid != null || grid != null) {
-                // One side missing (decoder gave no Image): sentinel, excluded
-                // from duplicate stats; run breaks here.
-                mads.add(-1.0)
-              }
-              prevGrid = grid
+              luma.add(grid)
               if (sampleIndices.contains(frameIndex)) {
                 // Re-fetch is not possible (buffer released below), so convert
                 // from a second lightweight pass? No — instead decode the
@@ -602,9 +624,9 @@ class ExpoFramePipelineModule : Module() {
     }
 
     // Post-pass: render just the sampled frames to bitmaps (cheap, seeked).
-    fillSampleBitmaps(filePath, sampleIndices, decodedPts, faceSamples, warnings)
+    if (!cancelled()) fillSampleBitmaps(filePath, sampleIndices, decodedPts, faceSamples, warnings, cancelled)
 
-    return DecodedResult(width, height, decodedPts.toList(), mads.toList(), faceSamples.toList(), decodeError)
+    return DecodedResult(width, height, decodedPts.toList(), luma.values.toList(), faceSamples.toList(), decodeError)
   }
 
   /** Seeked lightweight pass that renders only sampled frames to Bitmaps. */
@@ -615,6 +637,7 @@ class ExpoFramePipelineModule : Module() {
     decodedPts: List<Long>,
     faceSamples: MutableList<FaceBitmapSample>,
     warnings: MutableList<String>,
+    cancelled: () -> Boolean,
   ) {
     if (faceSamples.isEmpty()) {
       return
@@ -662,7 +685,7 @@ class ExpoFramePipelineModule : Module() {
       var quietDrain = 0
       val info = MediaCodec.BufferInfo()
       val startMs = android.os.SystemClock.elapsedRealtime()
-      while (!outputDone && wantPos < wanted.size) {
+      while (!outputDone && wantPos < wanted.size && !cancelled()) {
         if (android.os.SystemClock.elapsedRealtime() - startMs > 120_000) {
           warnings.add("Bitmap pass timeout; some face samples missing.")
           break
@@ -783,14 +806,6 @@ class ExpoFramePipelineModule : Module() {
       val y = crop.top + (i / GRID_W) * crop.height() / GRID_H
       (buffer.get(base + y * p.rowStride + x * p.pixelStride).toInt() and 0xff).toFloat()
     }
-  }
-
-  private fun meanAbsDiff(a: FloatArray, b: FloatArray): Double {
-    var sum = 0.0
-    for (i in a.indices) {
-      sum += abs(a[i] - b[i])
-    }
-    return sum / a.size.toDouble()
   }
 
   // ---------- YUV -> Bitmap helpers ----------
@@ -965,8 +980,10 @@ class ExpoFramePipelineModule : Module() {
     frameHeight: Int,
     warnings: MutableList<String>,
     faceRotationDegrees: Int?,
+    checkFaceCount: Boolean,
+    cancelled: () -> Boolean,
   ): FaceOut {
-    if (samples.isEmpty()) {
+    if (samples.isEmpty() || cancelled()) {
       return FaceOut("FAILED", "No face samples decoded.", emptyList(), null, null)
     }
     // Keep full-frame JPEG bytes only for the begin/middle/end artifact picks
@@ -1003,6 +1020,17 @@ class ExpoFramePipelineModule : Module() {
         0.0, 0.0,
       )
     }
+    // Contour mode can select just the most prominent face. Count faces
+    // with an independent, non-contour pass for technical samples only.
+    val counter = if (!checkFaceCount) null else try {
+      FaceDetection.getClient(FaceDetectorOptions.Builder()
+        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+        .setContourMode(FaceDetectorOptions.CONTOUR_MODE_NONE)
+        .build())
+    } catch (_: Exception) {
+      warnings.add("Independent face count unavailable.")
+      null
+    }
     val outs = mutableListOf<FaceSampleOut>()
     val rotations = FrameGeometry.detectionRotations(faceRotationDegrees)
     warnings.add(if (faceRotationDegrees == null)
@@ -1014,6 +1042,7 @@ class ExpoFramePipelineModule : Module() {
     var keptBitmaps = 0
     try {
       for (s in samples) {
+        if (cancelled()) break
         val bmp = s.bitmap
         if (bmp == null) {
           outs.add(
@@ -1038,6 +1067,7 @@ class ExpoFramePipelineModule : Module() {
           // boxes/landmarks are mapped back to original frame coords.
           // Left/right labels are positional in the analyzed frame
           // (front-camera mirroring may swap anatomy) — ROI feasibility only.
+          var otherPassCount: Int? = null
           var hitDeg = -1
           var headPose: Map<String, Float>? = null
           var hitL = 0
@@ -1071,8 +1101,24 @@ class ExpoFramePipelineModule : Module() {
                 attemptErrors++
                 null
               }
+              if (cancelled()) break
               if (faces != null && faces.isNotEmpty()) {
-                // Largest face wins (closest to a self-test user facing the phone).
+                if (checkFaceCount) {
+                  otherPassCount = if (counter == null) null else try {
+                    com.google.android.gms.tasks.Tasks.await(
+                      counter.process(InputImage.fromBitmap(candidate, 0)),
+                      FACE_TIMEOUT_SEC, TimeUnit.SECONDS,
+                    ).size
+                  } catch (_: Exception) {
+                    null
+                  }
+                  if (cancelled()) break
+                  if (faces.size != 1 || otherPassCount != 1) {
+                    attemptErrors++
+                    continue
+                  }
+                }
+                // Legacy/debug files retain their existing largest-face policy.
                 val face = faces.maxByOrNull {
                   it.boundingBox.width() * it.boundingBox.height()
                 }!!
@@ -1184,6 +1230,7 @@ class ExpoFramePipelineModule : Module() {
                 "frameIndex" to s.frameIndex,
                 "ptsUs" to s.ptsUs,
                 "faceDetected" to true,
+                "independentFaceCount" to otherPassCount,
                 "faceBox" to mapOf("x" to fx, "y" to fy, "width" to fw, "height" to fh),
                 "leftEye" to left.map,
                 "rightEye" to right.map,
@@ -1232,6 +1279,10 @@ class ExpoFramePipelineModule : Module() {
       detail = e.message
       warnings.add("Face pass failed: ${e.message}")
     } finally {
+      try {
+        counter?.close()
+      } catch (_: Exception) {
+      }
       try {
         detector.close()
       } catch (_: Exception) {

@@ -22,6 +22,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Range
 import android.view.Surface
@@ -31,7 +32,6 @@ import expo.modules.kotlin.functions.Queues
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
-import java.nio.ByteBuffer
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -67,6 +67,34 @@ class ExpoCamera2HighSpeedModule : Module() {
   // Values: null (free) | "oneshot" | "preview".
   private val cameraOwner = AtomicReference<String?>(null)
   private val previewState = AtomicReference<PreviewSession?>(null)
+  private val sourceFile = AtomicReference<File?>(null)
+  private val previewGeneration = java.util.concurrent.atomic.AtomicLong()
+  private val backgrounded = AtomicBoolean(false)
+
+  // A recorder can be queued when the owner cancels. Invalidate the
+  // preview even before recording starts. Never wait behind the recorder.
+  private fun interruptClinicPreview() {
+    previewGeneration.incrementAndGet()
+    previewState.get()?.let { session ->
+      if (session.recorderTag.startsWith("clinic-")) {
+        session.interrupted.set(true)
+        session.stopRequested.set(true)
+      }
+    }
+    discardSourceFile()
+  }
+
+  private fun discardSourceFile(): Boolean {
+    val file = sourceFile.get() ?: return true
+    return try {
+      if (file.exists() && !file.delete() && file.exists()) false else {
+        sourceFile.compareAndSet(file, null)
+        true
+      }
+    } catch (_: Exception) {
+      false
+    }
+  }
   private val pendingReport = AtomicReference<Pair<String, Promise>?>(null)
   private val reportRequestCode = 7313
   private val priorKeepAwake = AtomicReference<Boolean?>(null)
@@ -78,21 +106,39 @@ class ExpoCamera2HighSpeedModule : Module() {
     // storage permission. Only the small allowlisted technical summary is accepted.
     AsyncFunction("exportTechnicalReport") { json: String, promise: Promise ->
       try {
+        val size = json.toByteArray(Charsets.UTF_8).size
+        require(size <= 512_000)
         val data = org.json.JSONObject(json)
-        if (json.toByteArray(Charsets.UTF_8).size > 512_000 ||
-          data.optString("kind") != "batch3-technical-report" || data.optInt("schemaVersion") !in listOf(1, 2) ||
-          !data.getJSONObject("privacy").getBoolean("aggregateOnly"))
+        val sourceCheck = data.optString("format") == "vestibular-source-timing-1"
+        if (sourceCheck) {
+          fun fields(obj: org.json.JSONObject, depth: Int): Map<String, Any?> {
+            require(depth <= 1)
+            return obj.keys().asSequence().associateWith { key ->
+              when (val item = obj.get(key)) {
+                org.json.JSONObject.NULL -> null
+                is org.json.JSONObject -> fields(item, depth + 1)
+                else -> item
+              }
+            }
+          }
+          require(size <= 8192 && SourceTimingExport.permits(fields(data, 0)))
+        } else if (data.optString("kind") != "batch3-technical-report" ||
+          data.optInt("schemaVersion") !in listOf(1, 2) ||
+          !data.getJSONObject("privacy").getBoolean("aggregateOnly")) {
           throw CodedException("ERR_REPORT_SCHEMA", "Invalid technical report", null)
+        }
+        val payload = if (sourceCheck) data.toString() else json
+        val name = if (sourceCheck) "vestibular-source-timing.json" else "batch3-technical-report.json"
         val activity = appContext.currentActivity
           ?: throw CodedException("ERR_ACTIVITY", "Activity unavailable", null)
-        if (!pendingReport.compareAndSet(null, Pair(json, promise)))
+        if (!pendingReport.compareAndSet(null, Pair(payload, promise)))
           throw CodedException("ERR_REPORT_BUSY", "An export is already pending", null)
         try {
           activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "application/json"
             putExtra(Intent.EXTRA_LOCAL_ONLY, true)
-            putExtra(Intent.EXTRA_TITLE, "batch3-technical-report.json")
+            putExtra(Intent.EXTRA_TITLE, name)
           }, reportRequestCode)
         } catch (e: Exception) {
           pendingReport.set(null)
@@ -257,6 +303,17 @@ class ExpoCamera2HighSpeedModule : Module() {
       startPreviewRecording(durationSec)
     }
 
+    // Only this entry point can request the temporary rear check. It closes
+    // the hardware at the end of the sample instead of opening another burst.
+    AsyncFunction("startSourceRecording") {
+      startPreviewRecording(10.0, sourceCheck = true)
+    }
+
+    AsyncFunction("interruptSourceCheck") {
+      interruptClinicPreview()
+      true
+    }.runOnQueue(Queues.MAIN)
+
     AsyncFunction("stopPreviewRecording") {
       stopPreviewRecording()
     }.runOnQueue(Queues.MAIN)
@@ -296,7 +353,16 @@ class ExpoCamera2HighSpeedModule : Module() {
         )
     }
 
+    OnActivityEntersForeground { backgrounded.set(false) }
+
+    OnActivityEntersBackground {
+      backgrounded.set(true)
+      interruptClinicPreview()
+    }
+
     OnDestroy {
+      backgrounded.set(true)
+      interruptClinicPreview()
       pendingReport.getAndSet(null)?.second?.reject("ERR_REPORT_CANCELLED", "Export interrupted", null)
       appContext.currentActivity?.let { activity ->
         activity.runOnUiThread {
@@ -783,6 +849,10 @@ class ExpoCamera2HighSpeedModule : Module() {
     @Volatile var collectTiming = false
     val frameNumbers = mutableListOf<Long>()
     val sensorTimestampsNs = mutableListOf<Long>()
+    val callbackArrivalNs = mutableListOf<Long>()
+    val interrupted = AtomicBoolean(false)
+    var sensorClock = "unknown"
+    var missingTimestamps = 0
     var cameraId: String = ""
     var recorderTag: String = ""
     var lensFacing: String = ""
@@ -801,7 +871,11 @@ class ExpoCamera2HighSpeedModule : Module() {
     override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
       synchronized(s.timingLock) {
         if (s.collectTiming) {
-          result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { timestamp ->
+          s.callbackArrivalNs.add(SystemClock.elapsedRealtimeNanos())
+          val timestamp = result.get(CaptureResult.SENSOR_TIMESTAMP)
+          if (timestamp == null) {
+            s.missingTimestamps++
+          } else {
             s.frameNumbers.add(result.frameNumber)
             s.sensorTimestampsNs.add(timestamp)
           }
@@ -863,6 +937,7 @@ class ExpoCamera2HighSpeedModule : Module() {
         recorder.release()
       } catch (_: Exception) {
       }
+      if (tag.startsWith("clinic-")) runCatching { file.delete() }
       throw CodedException(
         "ERR_RECORDER_SETUP",
         "Preview MediaRecorder setup failed for ${width}x$height @ $fpsMax fps: ${e.message}",
@@ -892,11 +967,14 @@ class ExpoCamera2HighSpeedModule : Module() {
 
           override fun onDisconnected(camera: CameraDevice) {
             onEvent("cameraDisconnected")
+            camera.close()
             latch.countDown()
           }
 
           override fun onError(camera: CameraDevice, errorCode: Int) {
             error.set("onError code=$errorCode")
+            onEvent("cameraError")
+            camera.close()
             latch.countDown()
           }
         },
@@ -1066,6 +1144,10 @@ class ExpoCamera2HighSpeedModule : Module() {
     validateHighSpeedMode(characteristics, cameraId, width, height, fpsMin, fpsMax)
     val lensFacing = lensFacingString(characteristics)
 
+    val generation = previewGeneration.get()
+    fun stillRequested() = !clinicianTemporary ||
+      (!backgrounded.get() && previewGeneration.get() == generation)
+    check(stillRequested())
     // Wait for the mounted preview view (surface created on the UI thread).
     val previewSurface = PreviewSurfaceRegistry.await(8000)
       ?: throw CodedException(
@@ -1094,6 +1176,10 @@ class ExpoCamera2HighSpeedModule : Module() {
       this.cameraId = cameraId
       this.recorderTag = if (clinicianTemporary) "clinic-$cameraId" else cameraId
       this.lensFacing = lensFacing
+      if (characteristics.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE) ==
+        CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) {
+        this.sensorClock = "realtime"
+      }
       this.width = width
       this.height = height
       this.fpsMin = fpsMin
@@ -1113,8 +1199,13 @@ class ExpoCamera2HighSpeedModule : Module() {
       s.recorder = recorder
       s.pendingFile = pendingFile
       previewEvent(s, "recorderPreparedPending")
+      check(stillRequested())
       val camera = openCameraBlocking(manager, cameraId, bgHandler) { label ->
         previewEvent(s, label)
+        if (label == "cameraDisconnected" || label == "cameraError") {
+          s.interrupted.set(true)
+          s.stopRequested.set(true)
+        }
       }
       s.camera = camera
       previewEvent(s, "cameraOpened")
@@ -1129,6 +1220,9 @@ class ExpoCamera2HighSpeedModule : Module() {
       session.setRepeatingBurst(requests, previewCaptureCallback(s), bgHandler)
       previewEvent(s, "previewBurstStarted")
       previewState.set(s)
+      check(stillRequested() && !s.interrupted.get() &&
+        previewState.get() === s && previewSurface.isValid &&
+        PreviewSurfaceRegistry.current() === previewSurface) { "Camera disconnected" }
       // SurfaceView/TextureView buffers must match the HS size, else the
       // session would not have configured — reaching here means both outputs
       // satisfied the device's high-speed requirements.
@@ -1192,6 +1286,8 @@ class ExpoCamera2HighSpeedModule : Module() {
       s.cameraThread = null
       s.bgHandler = null
       s.recording = false
+      runCatching { s.pendingFile?.delete() }
+      s.pendingFile = null
     }
   }
 
@@ -1205,17 +1301,25 @@ class ExpoCamera2HighSpeedModule : Module() {
       previewEvent(s, "forceClose:$reason")
     } catch (_: Exception) {
     }
+    s.interrupted.set(true)
+    s.stopRequested.set(true)
     teardownPreviewSession(s)
-    try {
-      s.pendingFile?.takeIf { it.exists() }?.delete()
-    } catch (_: Exception) {
-    }
-    s.pendingFile = null
     cameraOwner.compareAndSet("preview", null)
   }
 
+  // Android reports a thermal status, not a sensor temperature. Unknown stays null.
+  private fun thermalStatus(): Int? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+    return try {
+      val manager = appContext.reactContext?.getSystemService(Context.POWER_SERVICE) as? PowerManager
+      manager?.currentThermalStatus
+    } catch (_: Exception) {
+      null
+    }
+  }
+
   @Suppress("TooGenericExceptionCaught")
-  private fun startPreviewRecording(durationSec: Double): Map<String, Any?> {
+  private fun startPreviewRecording(durationSec: Double, sourceCheck: Boolean = false): Map<String, Any?> {
     if (durationSec.isNaN() || durationSec <= 0.0 || durationSec > 30.0) {
       throw CodedException(
         "ERR_INVALID_DURATION",
@@ -1236,19 +1340,36 @@ class ExpoCamera2HighSpeedModule : Module() {
       if (s.session == null || s.camera == null || s.recorder == null) {
         throw CodedException("ERR_NO_PREVIEW", "Live preview session is not usable; reopen it.", null)
       }
+      if (sourceCheck) {
+        require(s.recorderTag.startsWith("clinic-") && s.lensFacing == "BACK" &&
+          s.width == 1280 && s.height == 720 && s.fpsMin == 240 && s.fpsMax == 240 &&
+          durationSec == 10.0 && s.pendingFile != null && !backgrounded.get() &&
+          s.previewSurface?.isValid == true && s.previewSurface === PreviewSurfaceRegistry.current() &&
+          discardSourceFile())
+      }
+      s.stopRequested.set(false)
+      if (s.interrupted.get() || previewState.get() !== s) {
+        throw CodedException("ERR_INTERRUPTED", "Reopen preview after leaving the app.", null)
+      }
       s.recording = true
     }
-    s.stopRequested.set(false)
     synchronized(s.timingLock) {
       s.collectTiming = false
       s.frameNumbers.clear()
       s.sensorTimestampsNs.clear()
+      s.callbackArrivalNs.clear()
+      s.missingTimestamps = 0
     }
+    val thermalBefore = thermalStatus()
     val recorder = s.recorder!!
+    if (sourceCheck) sourceFile.set(s.pendingFile)
     try {
+      if (sourceCheck) check(!backgrounded.get() && !s.interrupted.get() &&
+        !s.stopRequested.get() && previewState.get() === s)
       recorder.start()
     } catch (e: Exception) {
       s.recording = false
+      if (sourceCheck) discardSourceFile()
       throw CodedException("ERR_RECORDER_START", "MediaRecorder.start() failed: ${e.message}", e)
     }
     val recordStartNs = SystemClock.elapsedRealtimeNanos()
@@ -1256,7 +1377,7 @@ class ExpoCamera2HighSpeedModule : Module() {
     previewEvent(s, "recorderStarted")
     val deadlineNs = recordStartNs + (durationSec * 1_000_000_000L).toLong()
     while (SystemClock.elapsedRealtimeNanos() < deadlineNs) {
-      if (s.stopRequested.get() || previewState.get() !== s) {
+      if (s.stopRequested.get() || s.interrupted.get() || previewState.get() !== s) {
         break
       }
       try {
@@ -1267,7 +1388,8 @@ class ExpoCamera2HighSpeedModule : Module() {
     }
     val recordEndNs = SystemClock.elapsedRealtimeNanos()
     synchronized(s.timingLock) { s.collectTiming = false }
-    val manual = s.stopRequested.get()
+    val manual = s.stopRequested.get() || s.interrupted.get() || previewState.get() !== s
+    val thermalAfter = thermalStatus()
     previewEvent(s, if (manual) "manualStopRequested" else "recordWindowElapsed")
 
     // Finalize on the calling (background) thread while holding the session:
@@ -1310,10 +1432,12 @@ class ExpoCamera2HighSpeedModule : Module() {
         s.recorder = null
         s.recording = false
 
-        // Rebuild idle preview (new pending recorder + new session). The
-        // preview surface survives; a brief reconfigure flicker is expected,
-        // not a black preview.
-        try {
+        // No implicit camera restart after a technical sample or interruption.
+        if (sourceCheck || s.interrupted.get()) {
+          teardownPreviewSession(s)
+          previewState.compareAndSet(s, null)
+          cameraOwner.compareAndSet("preview", null)
+        } else try {
           val context = requirePreviewContext()
           val surface = PreviewSurfaceRegistry.current()
           if (surface == null || previewState.get() !== s) {
@@ -1362,6 +1486,10 @@ class ExpoCamera2HighSpeedModule : Module() {
       }
     }
 
+    if (sourceCheck && (manual || s.interrupted.get() || recordingStatus != "SUCCESS" || failure != null)) {
+      recordingStatus = "CANCELLED"
+      if (discardSourceFile()) outFile = null
+    }
     var extractorSamples: Int? = null
     var extractorDurationUs: Long? = null
     if (outFile != null && recordingStatus == "SUCCESS") {
@@ -1381,6 +1509,11 @@ class ExpoCamera2HighSpeedModule : Module() {
       "androidRelease" to Build.VERSION.RELEASE,
       "apiLevel" to Build.VERSION.SDK_INT,
       "testStartNs" to recordStartNs,
+      "sensorClock" to s.sensorClock,
+      "thermalBefore" to thermalBefore,
+      "thermalAfter" to thermalAfter,
+      "callbackArrivalNs" to synchronized(s.timingLock) { s.callbackArrivalNs.toList() },
+      "missingSensorTimestamps" to synchronized(s.timingLock) { s.missingTimestamps },
       "testEndNs" to recordEndNs,
       "frameNumbers" to synchronized(s.timingLock) { s.frameNumbers.toList() },
       "sensorTimestampsNs" to synchronized(s.timingLock) { s.sensorTimestampsNs.toList() },
@@ -1433,13 +1566,13 @@ class ExpoCamera2HighSpeedModule : Module() {
       )
     }
     val surfaceValid = try {
-      PreviewSurfaceRegistry.current()?.isValid == true
+      s.previewSurface?.isValid == true && PreviewSurfaceRegistry.current() === s.previewSurface
     } catch (_: Exception) {
       false
     }
     return mapOf(
       "state" to if (s.recording) "RECORDING" else "PREVIEW",
-      "previewActive" to (s.session != null),
+      "previewActive" to (s.session != null && !s.interrupted.get() && previewState.get() === s),
       "recording" to s.recording,
       "cameraId" to s.cameraId,
       "lensFacing" to s.lensFacing,
@@ -1545,13 +1678,8 @@ class ExpoCamera2HighSpeedModule : Module() {
         return Pair(0, durationUs)
       }
       extractor.selectTrack(videoTrack)
-      val buffer = ByteBuffer.allocate(1024 * 1024)
       var count = 0
-      while (true) {
-        val size = extractor.readSampleData(buffer, 0)
-        if (size < 0) {
-          break
-        }
+      while (extractor.sampleTrackIndex == videoTrack) {
         count++
         if (!extractor.advance()) {
           break

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState } from 'react-native';
-import { deleteTemporaryFile } from '../../camera/temporaryRecording';
+import { ProbeCleanupFailure } from '../../camera/sourceProbe';
+import { deleteSourceFile, deleteTemporaryFile } from '../../camera/temporaryRecording';
 import type { FixedMode } from '../../camera/fixedModes';
 import type { NativeFramingSample, PreviewRecordingReport } from '../../camera/livePreview';
 import {
@@ -20,6 +21,7 @@ import {
   openPreviewCamera,
   startFraming,
   startPreviewRecording,
+  startSourceRecording,
   stopFraming,
   stopPreviewRecording,
 } from '../../camera/livePreview';
@@ -36,6 +38,7 @@ export function usePreviewCapture(clinicianTemporary = false, diagnostics = fals
   const [elapsed, setElapsed] = useState(0);
   const mounted = useRef(true);
   const operation = useRef(false);
+  const closing = useRef<Promise<void> | null>(null);
   const cancelled = useRef(false);
   const activeMode = useRef<string | null>(null);
   const startTime = useRef(0);
@@ -68,16 +71,24 @@ export function usePreviewCapture(clinicianTemporary = false, diagnostics = fals
     return eyes.readiness(performance.now());
   }
 
-  const close = useCallback(async () => {
+  const close = useCallback(() => {
     cancelled.current = true;
+    if (closing.current) return closing.current;
     clearEyes(true);
     activeMode.current = null;
     if (mounted.current) setStage('closing');
-    await stopPreviewRecording();
-    await stopFraming();
-    await closePreviewCamera();
-    activeMode.current = null;
-    if (mounted.current) setStage('closed');
+    closing.current = (async () => {
+      try {
+        await stopPreviewRecording();
+        await stopFraming();
+        await closePreviewCamera();
+      } finally {
+        activeMode.current = null;
+        closing.current = null;
+        if (mounted.current) setStage('closed');
+      }
+    })();
+    return closing.current;
   }, [clearEyes]);
 
   useEffect(() => {
@@ -102,7 +113,7 @@ export function usePreviewCapture(clinicianTemporary = false, diagnostics = fals
   }, [stage]);
 
   async function open(mode: FixedMode) {
-    if (operation.current) return;
+    if (operation.current || closing.current) return;
     operation.current = true;
     cancelled.current = false;
     setError(null);
@@ -111,7 +122,7 @@ export function usePreviewCapture(clinicianTemporary = false, diagnostics = fals
     setLastEyeDiagnostics(undefined);
     setStage('opening');
     try {
-      await openPreviewCamera(
+      const opened = await openPreviewCamera(
         mode.cameraId,
         mode.width,
         mode.height,
@@ -119,13 +130,28 @@ export function usePreviewCapture(clinicianTemporary = false, diagnostics = fals
         mode.fpsMax,
         clinicianTemporary,
       );
+      if (
+        opened.sessionState !== 'CONFIGURED' ||
+        !opened.previewActive ||
+        opened.error ||
+        opened.cameraId !== mode.cameraId ||
+        opened.lensFacing !== mode.lensFacing ||
+        opened.width !== mode.width ||
+        opened.height !== mode.height ||
+        opened.fpsMin !== mode.fpsMin ||
+        opened.fpsMax !== mode.fpsMax
+      )
+        throw Error('Active preview differs from selected source');
       if (cancelled.current || !mounted.current) {
         await close();
         return;
       }
       activeMode.current = mode.label;
-      if (mode.lensFacing === 'FRONT')
-        await startFraming(clinicianTemporary ? 300 : 500, clinicianTemporary);
+      if (
+        mode.lensFacing === 'FRONT' &&
+        !(await startFraming(clinicianTemporary ? 300 : 500, clinicianTemporary))
+      )
+        throw Error('Preview framing unavailable');
       if (cancelled.current || !mounted.current) {
         await close();
         return;
@@ -143,7 +169,7 @@ export function usePreviewCapture(clinicianTemporary = false, diagnostics = fals
     mode: FixedMode,
     duration: number,
     onRecording?: (cancelled: () => boolean) => void | Promise<void>,
-    options?: { countdownSeconds?: number; eyes?: EyeMinimum },
+    options?: { countdownSeconds?: number; eyes?: EyeMinimum; sourceCheck?: boolean },
   ): Promise<PreviewCaptureResult> {
     if (operation.current || stage !== 'preview' || activeMode.current !== mode.label) {
       throw new Error('Mở camera và căn mặt trước khi ghi hình.');
@@ -169,20 +195,30 @@ export function usePreviewCapture(clinicianTemporary = false, diagnostics = fals
       startTime.current = Date.now();
       recording.current = true;
       setStage('recording');
-      const result = await startPreviewRecording(duration);
+      const result = options?.sourceCheck
+        ? await startSourceRecording()
+        : await startPreviewRecording(duration);
       recording.current = false;
+      function discardFailedCapture() {
+        if (!options?.sourceCheck) return deleteTemporaryFile(result.filePath);
+        try {
+          deleteSourceFile(result.filePath);
+        } catch {
+          throw new ProbeCleanupFailure();
+        }
+      }
       if (cancelled.current || !mounted.current) {
-        deleteTemporaryFile(result.filePath);
+        discardFailedCapture();
         throw new CaptureCancelled('Đã đóng camera.');
       }
       setStage('finishing');
       if (!result.previewActive) activeMode.current = null;
       if (result.recordingStatus !== 'SUCCESS' || !result.filePath) {
-        deleteTemporaryFile(result.filePath);
+        discardFailedCapture();
         throw new Error(result.error ?? 'Không lưu được video. Mở lại camera và thử lại.');
       }
       if (!Array.isArray(result.sensorTimestampsNs)) {
-        deleteTemporaryFile(result.filePath);
+        discardFailedCapture();
         throw new Error('Cần cài bản Android mới để dùng luồng ghi hình này.');
       }
       return { ...result, eyeDiagnostics: eyes.diagnostics() };
