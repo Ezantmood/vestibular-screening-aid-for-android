@@ -22,7 +22,7 @@ import {
 } from '../src/clinic/simulation';
 import type { ClinicTestId, Lang } from '../src/clinic/types';
 import { SampleReport } from './SampleReport';
-import { Details, Mark, Modal, TestMenu, tr } from './ui';
+import { Details, Mark, Modal, TestMenu, tr, useTestMenu } from './ui';
 
 watchReviewSession();
 const sampleProfiles = ['Alex Taylor', 'Minh Nguyễn', 'Sam Lee'];
@@ -33,6 +33,8 @@ function Simulation() {
     new URLSearchParams(location.search).get('lang') === 'vi' ? 'vi' : 'en',
   );
   const tx = tr(lang);
+  const menu = useTestMenu();
+  const { restoreFocus } = menu;
   const [screen, setScreen] = useState<Screen>('home');
   const [popup, setPopup] = useState<Popup>(null);
   const [profile, setProfile] = useState(0);
@@ -85,9 +87,10 @@ function Simulation() {
     );
   }, [lang, tx]);
   useEffect(() => {
+    if (screen === 'home' && restoreFocus()) return;
     window.scrollTo({ top: 0, behavior: 'instant' });
     document.querySelector<HTMLElement>('main')?.focus({ preventScroll: true });
-  }, [screen, index]);
+  }, [screen, index, restoreFocus]);
   if (screen === 'run')
     return (
       <Stage
@@ -108,10 +111,12 @@ function Simulation() {
       <header className="top">
         <div className="wrap top-row">
           <Mark lang={lang} reset={home} />
-          <div className="mode">
-            <CameraOff />
-            {tx('Simulation', 'Mô phỏng')}
-          </div>
+          {screen !== 'home' && (
+            <div className="mode">
+              <CameraOff />
+              {tx('Simulation', 'Mô phỏng')}
+            </div>
+          )}
           <nav aria-label={tx('Workspace tools', 'Công cụ')}>
             <button className="plain" onClick={help} aria-label={tx('Review guide', 'Hướng dẫn')}>
               <CircleHelp />
@@ -149,10 +154,10 @@ function Simulation() {
         {screen === 'home' && (
           <>
             <TestMenu
+              menu={menu}
               lang={lang}
               start={begin}
               done={last.filter((r) => r.quality !== 'INVALID').map((r) => r.testId)}
-              guide={help}
               profile={
                 <button
                   className="profile"
@@ -271,6 +276,7 @@ function Simulation() {
               className={profile === i ? '' : 'secondary'}
               onClick={() => {
                 if (i !== profile) {
+                  menu.reset();
                   setProfile(i);
                   setLast([]);
                   setResults([]);

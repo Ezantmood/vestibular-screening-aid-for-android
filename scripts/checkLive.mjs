@@ -55,7 +55,10 @@ try {
     await get('lab-result').waitFor();
     assert.equal(await get('trial-note').inputValue(), 'NoteOnlyOnDevice ' + id);
     await click('retake-live');
-  } else await click('test-' + id);
+  } else {
+    if (!npc) await click('individual');
+    await click('test-' + id);
+  }
   if (offline) {
     try {
       await page.waitForFunction(() => !!navigator.serviceWorker.controller);

@@ -53,6 +53,7 @@ try {
     };
   });
   await setInput(t, 'eye');
+  await click('individual');
   await click('test-smooth-pursuit');
   await click('start');
   await get('hint')

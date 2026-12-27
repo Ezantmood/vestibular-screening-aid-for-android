@@ -32,6 +32,7 @@ try {
     await page.evaluate(() => {
       window.fixtureCamera.limitTo30 = true;
     });
+  await click('individual');
   await click('test-horizontal-saccades');
   await shot('source-' + (process.argv.includes('--vi') ? 'vi' : 'en'));
   await page.evaluate(() => {

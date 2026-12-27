@@ -47,10 +47,6 @@
   min-height: 0;
   font-size: 0.87rem;
 }
-.clinic .loading {
-  padding: 80px;
-  text-align: center;
-}
 .sign-in {
   max-width: 998px;
   min-height: 100vh;
@@ -61,6 +57,7 @@
   padding-block: 46px;
 }
 .sign-in > .footnote {
+  justify-content: center;
   text-align: center;
 }
 .account-shell {
@@ -70,44 +67,44 @@
   border: 1px solid var(--edge);
   box-shadow: 0 12px 50px #113f4110;
   display: grid;
-  grid-template-columns: 0.92fr 1.08fr;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
   min-height: 508px;
 }
 .account-intro {
-  position: relative;
-  isolation: isolate;
   display: flex;
-  align-items: end;
-  background:
-    radial-gradient(ellipse at 80% 5%, #196967, transparent 62%),
-    linear-gradient(109deg, #07383f, #0b4c4e 72%, #074044);
+  flex-direction: column;
+  justify-content: center;
+  background: #0b323b;
   color: white;
-  padding: 245px 40px 42px;
+  min-width: 0;
 }
-.account-intro .iris {
-  top: 12px;
-  width: 104%;
-  max-width: none;
-  right: 0;
-  height: 230px;
-  left: -7%;
-  z-index: -1;
-  mask-image: none;
+.account-photo {
+  display: block;
+  object-fit: cover;
+  object-position: 62% 46%;
+  width: 100%;
+  height: 0;
+  flex: 1 0 235px;
+  min-height: 0;
+  mask-image: linear-gradient(black 78%, transparent);
+}
+.account-intro > div {
+  padding: 16px clamp(24px, 3.6vw, 40px) 38px;
 }
 .account-intro h2 {
   font-size: clamp(1.6rem, 3vw, 2.03rem);
   line-height: 1.2;
   margin: 14px 0;
 }
-.account-intro p,
-.mini-intro p {
+.account-intro p {
   color: #e5f8f4;
 }
 .account-intro .overline {
   color: #9deacf;
 }
 .account-card {
-  padding: clamp(32px, 5vw, 60px);
+  padding: clamp(28px, 4vw, 54px);
+  min-width: 0;
   justify-content: center;
 }
 .account-card .line {
@@ -226,12 +223,6 @@
   box-shadow: var(--shadow);
   min-width: 0;
 }
-.mini-intro {
-  background: linear-gradient(130deg, #07383f, #075857);
-  border-radius: 19px;
-  color: #fff;
-  padding: 26px;
-}
 .narrow {
   max-width: 780px;
   margin-inline: auto;
@@ -295,6 +286,100 @@
   background: var(--wash);
   font-weight: 700;
 }
+.record-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: space-between;
+}
+.task-panel .record-tools {
+  padding-block: 20px;
+  border-bottom: 1px solid var(--edge);
+}
+.record-tools .search {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.record-tools .plain {
+  padding-inline: 8px;
+}
+.record-tools .plain svg,
+.record-footer svg {
+  width: 18px;
+  height: 18px;
+}
+.record-footer {
+  padding-top: 12px;
+}
+.record-footer .helper {
+  margin-top: 0;
+}
+.record-footer small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.record-footer small svg {
+  flex-shrink: 0;
+}
+.record-list .empty {
+  padding-block: 48px;
+  gap: 8px;
+}
+.record-list .empty strong {
+  font-size: 1.03rem;
+  color: var(--ink);
+}
+.record-list .empty p {
+  font-size: 0.9rem;
+}
+.record-list .empty svg {
+  width: 34px;
+  height: 34px;
+  margin-bottom: 6px;
+}
+.record-list .empty .plain {
+  color: var(--primary);
+}
+.record-list .restore-note {
+  margin: 14px 0 0;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.profile .record-detail span {
+  display: block;
+}
+.record-list .entry .record-detail {
+  display: flex;
+  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 12px;
+  font-size: var(--support, 0.875rem);
+}
+.record-list .entry strong {
+  font-size: 1rem;
+  font-weight: 600;
+}
+.record-list .entry .initial {
+  font-size: 0.875rem;
+  width: 40px;
+  height: 40px;
+}
+.record-list .entry > span {
+  min-width: 0;
+}
+.record-list .record-detail span {
+  min-width: 0;
+}
+.record-list .record-detail span + span {
+  border-left: 1px solid var(--edge);
+  padding-left: 12px;
+}
+.record-list button.entry:hover {
+  background: #f2f8f7;
+}
 .clinic .search {
   position: relative;
 }
@@ -309,6 +394,7 @@
 }
 .search input {
   padding-left: 46px;
+  border-color: #738e90;
 }
 .empty {
   display: grid;
@@ -387,7 +473,17 @@
   text-align: left;
 }
 .clinic .base {
-  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.clinic .base a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.clinic .base .plain {
+  padding-inline: 0;
+  font-size: inherit;
+  gap: 2px;
 }
 .clinic .base svg {
   margin: 0 5px;
@@ -395,7 +491,7 @@
 @media (max-width: 1080px) {
   .clinic-bar {
     display: grid;
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     gap: 6px;
     padding-top: 15px;
   }
@@ -418,19 +514,14 @@
     grid-template-columns: minmax(0, 1fr);
   }
   .account-shell {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
-  .account-intro {
-    padding: 24px;
+  .account-photo {
+    flex: 0 0 150px;
+    object-position: 60% 45%;
   }
   .account-intro > div {
-    max-width: 75%;
-  }
-  .account-intro .iris {
-    top: 0;
-    height: 100%;
-    width: 58%;
-    left: 60%;
+    padding: 12px 24px 22px;
   }
   .account-intro h2 {
     font-size: 1.36rem;
@@ -468,16 +559,15 @@
   .account-intro p {
     font-size: 0.86rem;
   }
-  .account-intro > div {
-    max-width: 100%;
-  }
-  .account-intro .iris {
-    opacity: 0.22;
-    left: 58%;
-  }
   .account-card,
-  .account-intro {
-    padding: 18px;
+  .account-intro > div {
+    padding: 20px;
+  }
+  .account-photo + div {
+    padding-top: 8px;
+  }
+  .account-photo {
+    flex-basis: 116px;
   }
   .clinic-bar nav button {
     flex-direction: column;
@@ -521,6 +611,51 @@
   .clinic .panel-head {
     margin-bottom: 18px;
   }
+  .record-list .record-detail span + span {
+    border-left: 0;
+    padding-left: 0;
+  }
+
+  .record-tools .plain {
+    margin-left: auto;
+  }
+  .record-list .entry .initial {
+    width: 34px;
+    height: 34px;
+    font-size: 0.78rem;
+  }
+  .record-list button.entry:has(.restore) {
+    grid-template-columns: auto 1fr;
+  }
+  .record-list .restore {
+    grid-column: 2;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .record-footer {
+    gap: 2px;
+  }
+  .clinic .base {
+    justify-content: center;
+    gap: 4px clamp(6px, 3vw, 16px);
+    padding-block: 12px;
+  }
+  .clinic .base svg {
+    margin: 0 3px;
+  }
+  .task-panel .record-tools {
+    gap: 4px;
+    padding-block: 14px 8px;
+  }
+  .task-panel .record-tools .search {
+    flex-basis: 12.25rem;
+  }
+  .record-tools .plain {
+    font-size: 0.875rem;
+    padding-inline: 4px;
+  }
   .settings-grid {
     gap: 16px;
   }
@@ -557,7 +692,6 @@
   .sign-in > .line .plain {
     font-size: 0.85rem;
   }
-  .clinic .mini-intro,
   .clinic .sheet {
     padding: 15px;
   }
@@ -566,6 +700,30 @@
   }
 }
 
+@media (max-width: 22rem) {
+  .clinic-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .clinic-bar nav {
+    order: 3;
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .clinic-bar .tools {
+    margin-left: auto;
+  }
+  .record-list .entry .initial {
+    display: none;
+  }
+  .clinic .record-list button.entry {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .record-list button.entry:has(.restore) .restore {
+    grid-column: 1/-1;
+  }
+}
 .clinic-bar .brand {
   justify-content: flex-start;
 }

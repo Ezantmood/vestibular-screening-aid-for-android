@@ -12,10 +12,13 @@ import {
   History,
   Activity,
   UserRoundMinus,
+  ShieldCheck,
+  ArrowRight,
+  SearchX,
 } from 'lucide-react';
 import { daysLeft, searchPatients, deletedPatients, patientFieldError } from '../src/clinic/rules';
 import type { Patient, Sex } from '../src/clinic/types';
-import { TestGlyph, GoBack, Modal, tr, qualityName } from '../web/ui';
+import { CameraLimit, TestGlyph, GoBack, Modal, tr, qualityName } from '../web/ui';
 import { resultDate } from '../src/clinic/reportValues';
 import { testInfo } from '../src/clinic/copy';
 import { type Result, recordId, type FormFields } from './records';
@@ -27,7 +30,6 @@ type Navigate = {
   edit: (id?: string) => void;
   tests: (id: string | null) => void;
   report: (entry: Result) => void;
-  history: () => void;
 };
 export function initials(name: string) {
   return Array.from(
@@ -42,6 +44,44 @@ export function initials(name: string) {
     .join('')
     .toUpperCase();
 }
+// Record IDs are unique per owner, not across the administrator's entire list.
+export function PatientIdentifiers({
+  patient,
+  compact = false,
+}: {
+  patient: Patient;
+  compact?: boolean;
+}) {
+  const { view, lang } = useClinic();
+  const tx = tr(lang);
+  const owner =
+    patient.ownerUid === view.profile.uid
+      ? undefined
+      : view.staff.find((person) => person.uid === patient.ownerUid);
+  return (
+    <small className="record-detail">
+      {patient.externalId && (
+        <span>
+          {tx('ID ', 'Mã ')}
+          {patient.externalId}
+        </span>
+      )}
+      {(!compact || !patient.externalId) && (
+        <span>
+          {tx('Born ', 'Sinh ')}
+          {patient.birthDate}
+        </span>
+      )}
+      {owner && (
+        <span>
+          {tx('Owner ', 'Phụ trách ')}
+          {owner.name || owner.email}
+        </span>
+      )}
+    </small>
+  );
+}
+
 export function PatientList({
   pick,
   selectOnly = false,
@@ -57,96 +97,101 @@ export function PatientList({
   const bin = deletedPatients(view.patients, now);
   const list = removed ? bin : searchPatients(view.patients, query, now);
   return (
-    <div className="stack">
-      <div className="line">
-        <h2>
-          {removed ? tx('Recently deleted', 'Đã xóa gần đây') : tx('Records', 'Hồ sơ')}{' '}
-          <small>{list.length}</small>
-        </h2>
+    <div className="record-list">
+      <div className="record-tools">
+        {removed ? (
+          <h2>{tx('Recently deleted', 'Đã xóa gần đây')}</h2>
+        ) : (
+          <label className="search">
+            <Search aria-hidden="true" />
+            <input
+              type="search"
+              value={query}
+              data-testid="search"
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label={tx('Search records by name or ID', 'Tìm hồ sơ theo tên hoặc mã')}
+              placeholder={tx('Search by name or ID', 'Tìm tên hoặc mã')}
+            />
+          </label>
+        )}
         {!selectOnly && (
           <button className="plain" data-testid="trash" onClick={() => setRemoved(!removed)}>
-            <Trash2 />
-            {removed ? tx('Active records', 'Hồ sơ hiện có') : tx('Deleted', 'Đã xóa')}{' '}
-            {!removed && bin.length}
+            {removed ? <UserRound aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
+            {removed ? tx('Active records', 'Hồ sơ hiện có') : tx('Deleted', 'Đã xóa')}
+            {!removed && bin.length > 0 && <span>({bin.length})</span>}
           </button>
         )}
       </div>
-      {removed ? (
-        <p>
+      {removed && (
+        <p className="restore-note">
           {tx(
-            'A record and its results can be restored within 30 days of deletion.',
-            'Có thể khôi phục hồ sơ và kết quả trong vòng 30 ngày sau khi xóa.',
+            'You can restore a record and its results for 30 days after deletion.',
+            'Có thể khôi phục hồ sơ và kết quả trong 30 ngày sau khi xóa.',
           )}
         </p>
-      ) : (
-        <label className="search">
-          <Search />
-          <input
-            type="search"
-            value={query}
-            data-testid="search"
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label={tx('Search records', 'Tìm hồ sơ')}
-            placeholder={tx('Search by name or ID', 'Tìm tên hoặc mã')}
-          />
-        </label>
       )}
       <div className="entry-list">
         {!list.length && (
-          <div className="empty">
-            <UserRound />
-            <p>
+          <div className="empty" role="status">
+            {removed ? <Trash2 /> : query ? <SearchX /> : <UserRound />}
+            <strong>
               {removed
-                ? tx('No deleted records.', 'Chưa có hồ sơ đã xóa.')
+                ? tx('No deleted records', 'Chưa có hồ sơ đã xóa')
                 : query
-                  ? tx('No matching records.', 'Không tìm thấy hồ sơ.')
-                  : tx(
-                      'No records yet. Create one or run an anonymous test.',
-                      'Chưa có hồ sơ. Tạo mới hoặc chạy bài ẩn danh.',
-                    )}
-            </p>
+                  ? tx('No matching records', 'Không tìm thấy hồ sơ')
+                  : tx('No records yet', 'Chưa có hồ sơ')}
+            </strong>
+            {!removed &&
+              (query ? (
+                <button className="plain" onClick={() => setQuery('')}>
+                  {tx('Clear search', 'Xóa tìm kiếm')}
+                </button>
+              ) : (
+                <p>
+                  {selectOnly
+                    ? tx(
+                        'Choose Anonymous or create a record in Records.',
+                        'Chọn Ẩn danh hoặc tạo mới trong mục Hồ sơ.',
+                      )
+                    : tx(
+                        'Create a fictional record or continue anonymously.',
+                        'Tạo một hồ sơ giả hoặc kiểm tra ẩn danh.',
+                      )}
+                </p>
+              ))}
           </div>
         )}
-        {list.map((p) => {
-          const owner = view.staff.find((person) => person.uid === p.ownerUid);
-          return (
-            <button
-              key={p.id}
-              data-testid={removed ? 'restore' : 'person'}
-              className="entry"
-              disabled={busy}
-              onClick={async () => {
-                if (removed) await commit({ type: 'restore', id: p.id }, true);
-                else pick(p.id);
-              }}
-            >
-              <span className="initial">{initials(p.name)}</span>
-              <span>
-                <strong>{p.name}</strong>
+        {list.map((p) => (
+          <button
+            key={p.id}
+            data-testid={removed ? 'restore' : 'person'}
+            className="entry"
+            disabled={busy}
+            onClick={async () => {
+              if (removed) await commit({ type: 'restore', id: p.id }, true);
+              else pick(p.id);
+            }}
+          >
+            <span className="initial" aria-hidden="true">
+              {initials(p.name)}
+            </span>
+            <span>
+              <strong>{p.name}</strong>
+              <PatientIdentifiers patient={p} />
+            </span>
+            {removed ? (
+              <span className="restore">
+                <ArchiveRestore />
+                {tx('Restore', 'Khôi phục')}{' '}
                 <small>
-                  {[
-                    p.externalId,
-                    p.birthDate,
-                    owner && owner.uid !== view.profile.uid ? owner.name || owner.email : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' / ')}
+                  {daysLeft(p, now)} {tx('days left', 'ngày còn lại')}
                 </small>
               </span>
-              {removed ? (
-                <span className="restore">
-                  <ArchiveRestore />
-                  {tx('Restore', 'Khôi phục')}{' '}
-                  <small>
-                    {daysLeft(p, now)} {tx('days left', 'ngày còn lại')}
-                  </small>
-                </span>
-              ) : (
-                <ChevronRight />
-              )}
-            </button>
-          );
-        })}
+            ) : (
+              <ChevronRight />
+            )}
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -322,50 +367,33 @@ export function HistoryList({
 }
 
 export function Records({ nav }: { nav: Navigate }) {
-  const { lang, view } = useClinic(),
+  const { lang } = useClinic(),
     tx = tr(lang);
   return (
-    <>
-      <div className="line panel-head">
-        <div>
-          <span className="overline">{tx('On this browser', 'Trên trình duyệt này')}</span>
-          <h1>{tx('Patient records', 'Hồ sơ bệnh nhân')}</h1>
-        </div>
+    <section className="task-page">
+      <div className="task-heading">
+        <h1>{tx('Records', 'Hồ sơ')}</h1>
         <button data-testid="create" onClick={() => nav.edit()}>
-          <UserPlus />
+          <UserPlus aria-hidden="true" />
           {tx('New record', 'Tạo hồ sơ')}
         </button>
       </div>
-      <div className="clinic-grid">
-        <section className="sheet">
-          <PatientList pick={nav.patient} />
-        </section>
-        <aside className="stack">
-          <section className="mini-intro stack">
-            <h2>{tx('Anonymous test', 'Kiểm tra ẩn danh')}</h2>
-            <p>
-              {tx(
-                'Run an individual test or the full set without selecting a patient.',
-                'Chạy một bài hoặc cả bộ mà không chọn hồ sơ.',
-              )}
-            </p>
-            <button className="mint" data-testid="anonymous" onClick={() => nav.tests(null)}>
-              <UserRoundMinus />
-              {tx('Choose tests', 'Chọn bài')}
-            </button>
-          </section>
-          <section className="sheet stack">
-            <div className="line">
-              <h2>{tx('Recent tests', 'Bài gần đây')}</h2>
-              <button className="plain" onClick={nav.history}>
-                {tx('View all', 'Xem tất cả')}
-              </button>
-            </div>
-            <HistoryList list={view.sessions.slice(0, 4)} report={nav.report} showNames />
-          </section>
-        </aside>
+      <CameraLimit lang={lang} />
+      <div className="task-panel">
+        <PatientList pick={nav.patient} />
       </div>
-    </>
+      <div className="line record-footer">
+        <button className="plain helper" data-testid="anonymous" onClick={() => nav.tests(null)}>
+          <UserRoundMinus aria-hidden="true" />
+          {tx('Anonymous test', 'Kiểm tra ẩn danh')}
+          <ArrowRight aria-hidden="true" />
+        </button>
+        <small>
+          <ShieldCheck aria-hidden="true" />
+          {tx('Saved in this browser only', 'Chỉ lưu trên trình duyệt này')}
+        </small>
+      </div>
+    </section>
   );
 }
 

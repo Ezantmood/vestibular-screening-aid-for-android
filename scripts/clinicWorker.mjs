@@ -14,6 +14,7 @@ const required = [
   '/offline.js',
   '/theme.css',
   '/clinic.css',
+  '/eye.jpg',
   '/symbol.svg',
   '/confirm.wav',
   '/licences.txt',

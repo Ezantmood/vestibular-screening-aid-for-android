@@ -4,6 +4,7 @@ const t = await setup();
 const { page, context, get, click, fill, shot, fixture, login, logout, add } = t;
 try {
   await t.load();
+  await page.locator('.account-photo').evaluate((img) => img.decode());
   await page.evaluate(() => document.fonts.ready);
   await shot('login');
   await click('forgot');

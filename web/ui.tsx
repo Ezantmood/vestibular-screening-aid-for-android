@@ -1,24 +1,19 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   Check,
   ChevronRight,
-  CircleHelp,
   Clock3,
   Layers3,
-  Play,
+  List,
+  ChevronDown,
+  LockKeyhole,
+  CameraOff,
   ShieldCheck,
   X,
 } from 'lucide-react';
-import {
-  colours,
-  dialMarks,
-  plotTrace,
-  testArt,
-  testCaption,
-  tracePath,
-} from '../src/clinic/design';
+import { colours, plotTrace, testArt, testCaption, tracePath } from '../src/clinic/design';
 import {
   BATTERY,
   type ClinicTestId,
@@ -56,99 +51,6 @@ export function Mark({ lang, reset }: { lang: Lang; reset?: () => void }) {
     </button>
   ) : (
     <div className="brand">{brand}</div>
-  );
-}
-
-export function Iris() {
-  const uid = useId().replace(/[^a-z0-9]/gi, '');
-  const paint = (id: string) => 'url(#' + uid + id + ')';
-  return (
-    <svg className="iris" aria-hidden="true" viewBox="0 0 520 280" fill="none">
-      <defs>
-        <radialGradient id={uid + 'a'}>
-          <stop stopColor="#05383d" />
-          <stop offset=".39" stopColor="#083f43" />
-          <stop offset=".53" stopColor="#56ceb3" />
-          <stop offset=".78" stopColor="#38b7a4" />
-          <stop offset=".94" stopColor="#0c766f" />
-          <stop offset="1" stopColor="#052f34" />
-        </radialGradient>
-        <linearGradient id={uid + 'b'} x2="0" y2="1">
-          <stop stopColor="#B3F6E9" stopOpacity=".33" />
-          <stop offset="1" stopColor="#A0F6D9" stopOpacity=".03" />
-        </linearGradient>
-        <linearGradient id={uid + 'd'}>
-          <stop stopColor="#5EDBC8" stopOpacity="0" />
-          <stop offset=".45" stopColor="#8BF4CA" />
-          <stop offset="1" stopColor="#8BF4CA" stopOpacity=".12" />
-        </linearGradient>
-        <pattern id={uid + 'grid'} width="25" height="25" patternUnits="userSpaceOnUse">
-          <path d="M0 0H25M0 0V25" stroke="#AAF3E3" strokeOpacity=".13" />
-        </pattern>
-      </defs>
-      <rect width={520} height={280} fill={paint('grid')} opacity=".6" />
-      <g transform="translate(292,140)">
-        {[111, 136, 168, 203].map((r, i) => (
-          <circle
-            key={r}
-            r={r}
-            stroke="#86D5C9"
-            opacity={0.38 - i * 0.078}
-            strokeDasharray={i === 1 ? '4 6' : undefined}
-          />
-        ))}
-        <path
-          d={dialMarks}
-          transform="scale(1.38) translate(-100,-100)"
-          stroke="#ABE9DC"
-          opacity=".6"
-        />
-        <path
-          d="M-142 0C-47 -99 46 -99 142 0C46 99 -47 99 -142 0Z"
-          fill={paint('b')}
-          stroke="#ADF0DA"
-          strokeWidth="1.7"
-        />
-        <path
-          d="M-119 -32Q-3 -152 119 -32M-103 44Q0 128 103 44"
-          stroke="#7DCBBE"
-          strokeWidth="1.1"
-          opacity=".64"
-        />
-        <circle r="66" fill={paint('a')} stroke="#C7F7DE" strokeWidth="1.5" />
-        {Array.from({ length: 132 }, (_, i) => (
-          <path
-            key={i}
-            d={
-              'M0 ' + (30 + ((7 * i) % 13)) + 'Q' + ((i % 7) - 3) + ' 48 0 ' + (56 + ((i * 7) % 9))
-            }
-            transform={'rotate(' + (i * 360) / 132 + ')'}
-            stroke={i % 3 ? '#A9FFBF' : '#00322E'}
-            strokeWidth={i % 2 ? 0.85 : 1.35}
-            opacity={i % 3 ? 0.48 : 0.63}
-          />
-        ))}
-        <circle r="35" stroke="#B8FFDB" strokeDasharray="1 3" strokeWidth="1" />
-        <circle r="25" fill="#05353A" stroke="#8AE7D0" strokeWidth="1.4" />
-        <circle cx={11} cy={-15} r={7} fill="#F1FFFA" />
-        <circle cx={22} cy={-7} r={3} fill="#D7FCF1" />
-        <path
-          d="M-169 -62v-22h22M147 -84h22v22M-169 62v22h22M147 84h22V62"
-          stroke="#90E6D5"
-          strokeWidth="2"
-          strokeLinecap="round"
-        />
-        <path d="M0 -136V-93M0 93V136M-196 0H-129M129 0H196" stroke="#92D7C9" />
-        <circle cy={-118} r={4} fill="#FFDE8B" />
-      </g>
-      <path
-        d="M0 141C58 141 57 93 86 93S113 178 151 178S188 149 208 149M378 129C426 129 425 184 461 184S480 102 520 102"
-        stroke={paint('d')}
-        strokeWidth="1.7"
-      />
-      <circle cx={86} cy={93} r={4} fill="#FFDC84" />
-      <circle cx={461} cy={184} r={3} fill="#B4F6DA" />
-    </svg>
   );
 }
 
@@ -249,101 +151,147 @@ export function GoBack({
   );
 }
 
+// The menu unmounts during a test. Keep its disclosure and return target in the owning session.
+export function useTestMenu() {
+  const [expanded, setExpanded] = useState(false);
+  const returnTo = useRef<string | null>(null);
+  const restoreFocus = useCallback(() => {
+    const target = returnTo.current && document.getElementById(returnTo.current);
+    returnTo.current = null;
+    if (!target) return false;
+    target.focus();
+    return document.activeElement === target;
+  }, []);
+  return {
+    expanded,
+    toggle: () => setExpanded((open) => !open),
+    remember: (button: HTMLButtonElement) => {
+      returnTo.current = button.id;
+    },
+    reset: () => {
+      returnTo.current = null;
+      setExpanded(false);
+    },
+    restoreFocus,
+  };
+}
+
+export function CameraLimit({ lang }: { lang: Lang }) {
+  const tx = tr(lang);
+  return (
+    <p className="menu-note locked">
+      <LockKeyhole aria-hidden="true" />
+      <span>
+        <strong>
+          {tx('Eye alignment and technical checks only.', 'Chỉ căn mắt và kiểm tra kỹ thuật.')}
+        </strong>{' '}
+        {tx(
+          'Measurement locked. The camera has not been verified at 120 FPS.',
+          'Chưa thể đo vì chưa xác minh đủ 120 FPS gốc.',
+        )}
+      </span>
+    </p>
+  );
+}
+
 export function TestMenu({
   lang,
   start,
   profile,
+  menu,
   done,
   simulation = true,
-  guide,
 }: {
   lang: Lang;
   start: (list: ClinicTestId[]) => void;
   profile: ReactNode;
+  menu: ReturnType<typeof useTestMenu>;
   done: ClinicTestId[];
   simulation?: boolean;
-  guide?: () => void;
 }) {
   const tx = tr(lang);
-  const tile = (id: ClinicTestId) => {
-    const completed = done.includes(id);
-    return (
-      <button
-        key={id}
-        className={'test-tile ' + (id === 'npc' ? 'separate' : '')}
-        data-testid={'test-' + id}
-        onClick={() => start([id])}
-      >
-        <TestGlyph id={id} />
-        <span className="test-info">
-          <span>{testInfo(lang, id).title}</span>
-          <small>{testCaption(lang, id)}</small>
+  const listId = useId();
+  const npcHint = simulation
+    ? tx('Separate test with a sample reading', 'Bài độc lập, dùng số đo mẫu')
+    : tx('Separate test with a ruler reading', 'Bài độc lập, đo bằng thước');
+  const tile = (id: ClinicTestId) => (
+    <button
+      key={id}
+      className="test-tile"
+      id={'pick-' + id}
+      data-testid={'test-' + id}
+      onClick={(event) => {
+        menu.remember(event.currentTarget);
+        start([id]);
+      }}
+    >
+      <TestGlyph id={id} />
+      <span className="test-info">
+        <span>{testInfo(lang, id).title}</span>
+        <small>{id === 'npc' ? npcHint : testCaption(lang, id)}</small>
+      </span>
+      {done.includes(id) && (
+        <span className="complete">
+          <Check aria-hidden="true" /> {tx('Completed', 'Đã xong')}
         </span>
-        {completed ? (
-          <span className="complete" role="img" aria-label={tx('Completed', 'Đã xong')}>
-            <Check />
-          </span>
-        ) : (
-          <ChevronRight className="tile-chevron" />
-        )}
-      </button>
-    );
-  };
+      )}
+      <ChevronRight className="tile-chevron" aria-hidden="true" />
+    </button>
+  );
   return (
-    <>
-      <section className="hero">
-        <Iris />
-        <div className="hero-content">
-          <span className="overline">
-            <Layers3 />
-            {simulation
-              ? tx('Guided simulation', 'Mô phỏng có hướng dẫn')
-              : tx('Camera workspace', 'Đo bằng camera')}
-          </span>
-          <h1>{tx('Eye movement tests', 'Kiểm tra vận nhãn')}</h1>
-          <p>
-            {simulation
-              ? tx(
-                  'Explore all six tests with sample eye signals. No camera is needed.',
-                  'Khám phá sáu bài kiểm tra bằng tín hiệu mắt mẫu. Không cần mở camera.',
-                )
-              : tx(
-                  'Review eye alignment before each recording.',
-                  'Kiểm tra căn mắt trước mỗi lượt ghi.',
-                )}
-          </p>
-          <div className="action-line">
-            <button className="mint" data-testid="battery" onClick={() => start([...BATTERY])}>
-              <Play fill="currentColor" strokeWidth="1.5" />
-              {tx('Start six-test set', 'Bắt đầu bộ 6 bài')}
-            </button>
-            <span className="duration">
-              <Clock3 />
-              {tx('10 s per test', '10 giây mỗi bài')}
-            </span>
-          </div>
-        </div>
-      </section>
-      <div className="section-heading">
-        <h2>{tx('Individual tests', 'Chọn từng bài')}</h2>
+    <section className="task-page">
+      <div className="task-heading">
+        <h1>{tx('Eye movement tests', 'Kiểm tra vận nhãn')}</h1>
         {profile}
       </div>
-      <div className="test-grid">{BATTERY.map(tile)}</div>
-      <div className="extra">
-        <div>
-          <h2>{tx('Separate protocol', 'Bài độc lập')}</h2>
-          <p>{tx('NPC uses a manual ruler reading.', 'NPC sử dụng số đo bằng thước nhập tay.')}</p>
+      {simulation ? (
+        <p className="menu-note sample">
+          <CameraOff aria-hidden="true" />
+          <span>
+            <strong>{tx('Simulation.', 'Mô phỏng.')}</strong>{' '}
+            {tx('Sample signals only. No camera needed.', 'Dùng tín hiệu mẫu, không cần camera.')}
+          </span>
+        </p>
+      ) : (
+        <CameraLimit lang={lang} />
+      )}
+      <div className="task-panel choices">
+        <button
+          id="pick-set"
+          data-testid="battery"
+          className="start-set"
+          onClick={(event) => {
+            menu.remember(event.currentTarget);
+            start([...BATTERY]);
+          }}
+        >
+          <Layers3 aria-hidden="true" />
+          <span>
+            {simulation
+              ? tx('Simulate all 6 tests', 'Mô phỏng bộ 6 bài')
+              : tx('Prepare all 6 tests', 'Chuẩn bị bộ 6 bài')}
+          </span>
+          <small>{tx('10 s per test', '10 giây mỗi bài')}</small>
+          <ArrowRight aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          className="individual-toggle"
+          data-testid="individual"
+          aria-expanded={menu.expanded}
+          aria-controls={listId}
+          onClick={menu.toggle}
+        >
+          <List aria-hidden="true" />
+          <span>{tx('Choose a single test', 'Chọn từng bài')}</span>
+          <ChevronDown aria-hidden="true" />
+        </button>
+        <div className="individual-tests" id={listId} hidden={!menu.expanded}>
+          {BATTERY.map(tile)}
         </div>
         {tile('npc')}
       </div>
-      {guide && (
-        <button className="plain helper" onClick={guide}>
-          <CircleHelp />
-          {tx('How to review this simulation', 'Cách đánh giá bản mô phỏng')}
-          <ArrowRight />
-        </button>
-      )}
-    </>
+    </section>
   );
 }
 

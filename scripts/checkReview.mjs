@@ -197,6 +197,7 @@ try {
   await click('language');
   await save('npc-vi', 1);
   await page.locator('.back').click();
+  await click('individual');
   await click('test-smooth-pursuit');
   await run('smooth-pursuit', 'lost');
   await image('lost');

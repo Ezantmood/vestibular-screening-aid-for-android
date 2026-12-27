@@ -8,6 +8,7 @@ try {
   await cameraFixture(t);
   await checkFramePipeline(t.page);
   await checkDetectorTransfer(t.page);
+  await t.click('individual');
   await t.click('test-smooth-pursuit');
   await t.shot('intro-camera');
   assert.equal(

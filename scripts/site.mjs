@@ -73,6 +73,7 @@ export const mime = {
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.jpg': 'image/jpeg',
   '.ttf': 'font/ttf',
   '.wav': 'audio/wav',
   '.txt': 'text/plain; charset=utf-8',

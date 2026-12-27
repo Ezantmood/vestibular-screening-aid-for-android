@@ -47,6 +47,11 @@ Use `--webkit --mobile` for the mobile layout. Never publish a code or a key.
 
 ## Clinician browser preview
 
+Local UI phase 1 awaits review. The camera Web opens on Records and uses a
+locally bundled sign-in photo. Both Web menus collapse the six individual
+tests and keep NPC separate. Run `npm run test:web-ui` and repeat with
+`-- --webkit` using synthetic accounts. No Android or hosted update.
+
 The hosted camera preview runs client `3d5a3afc2f7c3e73` (Worker
 `c0c409512fc4275b`, source `5e422b4`). All 21 protected files matched the local
 build after deployment. Access, session expiry attributes, permissions and

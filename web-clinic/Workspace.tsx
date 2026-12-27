@@ -14,9 +14,16 @@ import {
   ExternalLink,
   ArrowRight,
 } from 'lucide-react';
-import { Mark, Modal, TestMenu, tr } from '../web/ui';
+import { Mark, Modal, TestMenu, tr, useTestMenu } from '../web/ui';
 import { useClinic } from './context';
-import { HistoryList, PatientList, RecordEditor, RecordPage, Records } from './Patients';
+import {
+  HistoryList,
+  PatientIdentifiers,
+  PatientList,
+  RecordEditor,
+  RecordPage,
+  Records,
+} from './Patients';
 import { SavedReport, Trends } from './Reports';
 import { Settings } from './Settings';
 import { TestFlow } from './TestFlow';
@@ -35,6 +42,8 @@ type Route =
 export function Workspace({ online, success }: { online: boolean; success: string | null }) {
   const { view, lang, busy, commit, lock, logout } = useClinic(),
     tx = tr(lang);
+  const menu = useTestMenu();
+  const { restoreFocus } = menu;
   const [route, setRoute] = useState<Route>({ page: 'records' });
   const [popup, pop] = useState<'guide' | 'switch' | 'exit' | null>(
     view.settings.tutorialSeen ? null : 'guide',
@@ -47,7 +56,10 @@ export function Workspace({ online, success }: { online: boolean; success: strin
   const nav = {
     patient: (id: string) => setRoute({ page: 'patient', id }),
     edit: (id?: string) => setRoute({ page: 'edit', id }),
-    tests: (id: string | null) => setRoute({ page: 'tests', id }),
+    tests: (id: string | null) => {
+      if (route.page !== 'tests' || route.id !== id) menu.reset();
+      setRoute({ page: 'tests', id });
+    },
     report: (entry: Result) =>
       setRoute({
         page: 'report',
@@ -67,19 +79,21 @@ export function Workspace({ online, success }: { online: boolean; success: strin
           : 'records';
   const tutorial = () => pop('guide');
   useEffect(() => {
+    if (route.page === 'tests' && restoreFocus()) return;
     window.scrollTo(0, 0);
     document.querySelector<HTMLElement>('main')?.focus({ preventScroll: true });
-  }, [route]);
+  }, [route, restoreFocus]);
   if (route.page === 'run' && (!route.id || patient))
     return (
       <TestFlow
         plan={route.tests}
         initial={route.initial}
         patient={patient ?? null}
-        cancel={() => nav.tests(route.id)}
+        cancel={() => setRoute({ page: 'tests', id: route.id })}
         done={() => (route.id ? nav.patient(route.id) : nav.history())}
       />
     );
+  const taskPage = route.page === 'records' || route.page === 'tests';
   const tabs = [
     { id: 'records', title: tx('Records', 'Hồ sơ'), icon: UsersRound, go: records },
     {
@@ -147,7 +161,11 @@ export function Workspace({ online, success }: { online: boolean; success: strin
           </div>
         </div>
       </header>
-      <main tabIndex={-1} className="wrap workspace" id="main">
+      <main
+        tabIndex={-1}
+        className={taskPage ? 'wrap workspace task-workspace' : 'wrap workspace'}
+        id="main"
+      >
         <div className="lab-meta">
           <span>
             {tx('Research preview', 'Bản thử nghiệm')} /{' '}
@@ -233,30 +251,24 @@ export function Workspace({ online, success }: { online: boolean; success: strin
           />
         )}
         {route.page === 'tests' && (!route.id || patient) && (
-          <>
-            <TestMenu
-              lang={lang}
-              simulation={false}
-              done={[]}
-              start={(tests) => setRoute({ page: 'run', tests, id: route.id })}
-              profile={
-                <button className="profile" data-testid="choose" onClick={() => pop('switch')}>
-                  <UserRound />
-                  <span>
-                    <small>{tx('Selected record', 'Hồ sơ đã chọn')}</small>
-                    {patient?.name ?? tx('Anonymous', 'Ẩn danh')}
-                  </span>
-                  <ChevronDown />
-                </button>
-              }
-            />
-            <p className="notice">
-              {tx(
-                'Check camera performance before recording. Never enter real patient details.',
-                'Kiểm tra tốc độ camera trước khi ghi. Không dùng thông tin bệnh nhân thật.',
-              )}
-            </p>
-          </>
+          <TestMenu
+            menu={menu}
+            lang={lang}
+            simulation={false}
+            done={[]}
+            start={(tests) => setRoute({ page: 'run', tests, id: route.id })}
+            profile={
+              <button className="profile" data-testid="choose" onClick={() => pop('switch')}>
+                <UserRound />
+                <span>
+                  <small>{tx('Selected record', 'Hồ sơ đã chọn')}</small>
+                  {patient?.name ?? tx('Anonymous', 'Ẩn danh')}
+                  {patient && <PatientIdentifiers patient={patient} compact />}
+                </span>
+                <ChevronDown />
+              </button>
+            }
+          />
         )}
         {route.page === 'settings' && <Settings guide={tutorial} />}
         {activeId && !(route.page === 'report' ? item : patient) && (
@@ -278,7 +290,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
           rel="noreferrer"
           target="_blank"
         >
-          {tx('Separate simulation', 'Bản mô phỏng riêng')} <ExternalLink />
+          {tx('Simulation', 'Bản mô phỏng')} <ExternalLink />
         </a>
         <a href="/licences.txt" target="_blank" rel="noreferrer">
           {tx('Licences', 'Giấy phép')}

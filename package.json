@@ -68,6 +68,7 @@
     "build:review": "node scripts/reviewWorker.mjs build",
     "build:web:clinic": "node scripts/clinicSite.mjs",
     "web:clinic": "node scripts/clinicSite.mjs --serve",
+    "test:web-ui": "node scripts/checkWebUi.mjs",
     "test:clinic": "node scripts/checkClinic.mjs",
     "test:vault": "node scripts/checkBrowserVault.mjs",
     "test:records": "node scripts/checkClinicReports.mjs",

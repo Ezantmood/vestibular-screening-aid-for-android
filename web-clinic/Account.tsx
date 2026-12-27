@@ -18,7 +18,7 @@ import {
 } from 'firebase/auth';
 import { normalizeEmail, emailError, passwordError } from '../src/auth/policy';
 import type { Lang } from '../src/clinic/types';
-import { Mark, Iris, tr } from '../web/ui';
+import { Mark, tr } from '../web/ui';
 import { gated, closePreview } from './PreviewGate';
 import { messageFor } from './strings';
 import { identity, setAccountLanguage } from './services';
@@ -28,12 +28,15 @@ export function AccessFrame({
   lang,
   change,
   children,
+  photo = false,
 }: {
   lang: Lang;
   change?: (v: Lang) => void;
   children: ReactNode;
+  photo?: boolean;
 }) {
   const tx = tr(lang);
+  const [imageFailed, setImageFailed] = useState(false);
   return (
     <main className="sign-in wrap">
       <div className="line">
@@ -51,7 +54,16 @@ export function AccessFrame({
       </div>
       <section className="account-shell">
         <div className="account-intro">
-          <Iris />
+          {photo && !imageFailed && (
+            <img
+              className="account-photo"
+              src="/eye.jpg"
+              alt=""
+              width="1440"
+              height="960"
+              onError={() => setImageFailed(true)}
+            />
+          )}
           <div>
             <span className="overline">
               <ShieldCheck />
@@ -217,7 +229,7 @@ export function Account({
     });
   }
   return (
-    <AccessFrame lang={lang} change={change}>
+    <AccessFrame lang={lang} change={change} photo={page === 'login'}>
       <h1>{heading[page]}</h1>
       {!auth ? (
         <p role="alert">

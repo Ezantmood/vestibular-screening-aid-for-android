@@ -28,6 +28,7 @@ async function prepare(root, config) {
     assets: { manifest, files },
   } = pack;
   privatePaths = paths;
+  assert(paths.includes('/eye.jpg'));
   const worker = (
     await import('data:text/javascript;base64,' + Buffer.from(main).toString('base64'))
   ).default;
@@ -92,6 +93,7 @@ async function prepare(root, config) {
   for (const path of paths) {
     const asset = await run(path, auth);
     assert.equal(asset.status, 200);
+    if (path === '/eye.jpg') assert.equal(asset.headers.get('content-type'), 'image/jpeg');
     assert.equal(asset.headers.get('x-clinic-build'), version);
     assert.match(asset.headers.get('cache-control'), /no-store/);
     assert.match(asset.headers.get('permissions-policy'), /camera=\(self\), microphone=\(\)/);

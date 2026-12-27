@@ -68,7 +68,7 @@ export async function buildClinic(target = clinicOutput, config = undefined, gat
     )
       throw Error('Unintended browser dependency ' + entry);
   await copyCommon(target);
-  for (const path of ['index.html', 'clinic.css'])
+  for (const path of ['index.html', 'clinic.css', 'eye.jpg'])
     await copyFile('web-clinic/' + path, target + '/' + path);
   if (gated) {
     const file = target + '/index.html';
@@ -81,7 +81,9 @@ export async function buildClinic(target = clinicOutput, config = undefined, gat
   }
   await appendFile(
     target + '/licences.txt',
-    '\n\nFirebase Web SDK\n' +
+    '\n\n' +
+      (await readFile('web-clinic/eye-CREDIT.txt', 'utf8')) +
+      '\nFirebase Web SDK\n' +
       (await readFile('web-clinic/firebase-LICENSE.txt', 'utf8')) +
       '\n\nidb\n' +
       (await readFile('node_modules/idb/LICENSE', 'utf8')),
