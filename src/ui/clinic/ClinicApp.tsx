@@ -11,6 +11,7 @@ import { clinicColors } from './clinicTheme';
 import {
   BackHeader,
   BrandIcon,
+  HeaderBar,
   HomeAction,
   LocalNotice,
   LockedNotice,
@@ -33,7 +34,6 @@ import {
   Platform,
   Pressable,
   useWindowDimensions,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -2355,7 +2355,7 @@ export default function ClinicApp() {
   }
 
   // Camera checks stay independent of charts, account controls and biometric prompts.
-  if (cameraCheck) return <View style={[styles.root, { paddingTop: topInset }]}>{body}</View>;
+  if (cameraCheck) return body;
   const isForm =
     screen.id === 'form' && !settings.demoMode && (screen.patientId === null || !!selected);
   const longHeader = !pinnedRecord && compact && title.length > 12;
@@ -2377,21 +2377,19 @@ export default function ClinicApp() {
       ]}
     >
       {childPage ? (
-        <View style={styles.top}>
-          <BackHeader
-            record={pinnedRecord}
-            title={longHeader ? t(lang, 'back') : title}
-            label={t(lang, 'back')}
-            onBack={goBack}
-            disabled={writingForm}
-          />
-        </View>
+        <BackHeader
+          record={pinnedRecord}
+          title={longHeader ? t(lang, 'back') : title}
+          label={t(lang, 'back')}
+          onBack={goBack}
+          disabled={writingForm}
+        />
       ) : (
         !fullScreen && (
-          <View style={styles.bar}>
+          <HeaderBar>
             <BrandIcon size={36} />
             <Text style={[styles.brand, styles.flex]} accessibilityLabel="Vestibular Screening Aid">
-              {compact ? 'VSA' : 'Vestibular Screening Aid'}
+              {compact || width / fontScale < 320 ? 'VSA' : 'Vestibular Screening Aid'}
             </Text>
             <Pressable
               ref={navigation.restore?.row === 'home-settings' ? navigation.destination : undefined}
@@ -2402,9 +2400,11 @@ export default function ClinicApp() {
               style={styles.iconButton}
             >
               <Settings size={21} color={clinicColors.primary} />
-              {!compact && <Text style={styles.shortcut}>{t(lang, 'settings')}</Text>}
+              {!compact && width / fontScale >= 360 && (
+                <Text style={styles.shortcut}>{t(lang, 'settings')}</Text>
+              )}
             </Pressable>
-          </View>
+          </HeaderBar>
         )
       )}
       {fullScreen ? (
@@ -2670,8 +2670,6 @@ function RowSwitch({
   );
 }
 
-const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 28) : 48;
-
 const styles = StyleSheet.create({
   bottomActions: {
     flexDirection: 'row',
@@ -2693,7 +2691,7 @@ const styles = StyleSheet.create({
     padding: 24,
     backgroundColor: cameraColors.background,
   },
-  brand: { fontFamily: faces.bold, fontSize: 14, color: clinicColors.ink },
+  brand: { fontFamily: faces.bold, fontSize: 14, lineHeight: 20, color: clinicColors.ink },
   hero: { gap: 6, paddingVertical: 9 },
   eyebrow: { fontSize: 14, color: clinicColors.muted, fontFamily: faces.regular },
   headline: {
@@ -2747,17 +2745,6 @@ const styles = StyleSheet.create({
     backgroundColor: cameraColors.soft,
     fontFamily: faces.semi,
   },
-  bar: {
-    paddingTop: topInset + 4,
-    paddingBottom: 5,
-    paddingHorizontal: 14,
-    backgroundColor: 'white',
-    borderBottomWidth: 1,
-    borderBottomColor: clinicColors.border,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-  },
   iconButton: {
     flexDirection: 'row',
     gap: 5,
@@ -2766,7 +2753,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  top: { backgroundColor: 'white', paddingTop: topInset },
   caption: { fontFamily: faces.regular, color: cameraColors.muted, fontSize: 13, lineHeight: 20 },
   identity: { gap: 5 },
   session: { padding: 16, minHeight: 64, gap: 6, backgroundColor: 'white' },

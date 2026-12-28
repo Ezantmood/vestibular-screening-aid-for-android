@@ -99,6 +99,25 @@ async function check(browser, engine, options) {
     await settle();
     const broken = await page.evaluate((visible) => {
       const faults = [];
+      const brand = document.querySelector('main [aria-label="Vestibular Screening Aid"]');
+      if (brand && brand.clientHeight > parseFloat(getComputedStyle(brand).lineHeight) + 1)
+        faults.push(['brand', 'wrapped', brand.clientWidth, brand.clientHeight]);
+      // The fixture starts inside the usable viewport and has no Android
+      // status bar. No screen should reserve that space a second time.
+      const bar = document.querySelector('[data-testid=clinic-header]');
+      if (bar) {
+        const bounds = bar.getBoundingClientRect();
+        const children = Array.from(bar.children, (el) => el.getBoundingClientRect());
+        const bottom = bounds.bottom - parseFloat(getComputedStyle(bar).borderBottomWidth);
+        const center = (bounds.top + bottom) / 2;
+        const tallest = Math.max(...children.map((r) => r.height));
+        if (Math.abs(bounds.top) > 1 || bottom - bounds.top - tallest > 5)
+          faults.push(['header', 'extra space', bounds.top, bounds.height, tallest]);
+        for (const r of children) {
+          if (Math.abs(r.y + r.height / 2 - center) > 1)
+            faults.push(['header', 'off center', r.y, r.height, center]);
+        }
+      }
       for (const el of document.querySelectorAll(
         'main [role=button],main [role=switch],main [role=checkbox],main [role=header],main [dir=auto],main [data-testid=clinic-page],main [data-testid=source-scroll]',
       )) {
@@ -145,7 +164,8 @@ async function check(browser, engine, options) {
     assert.deepEqual(requests, []);
   }
   async function widths(id, checks = []) {
-    for (const [width, height] of configurations) {
+    const sizes = ['home', 'auth'].includes(id) ? [[300, 640], ...configurations] : configurations;
+    for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
       await shape(id, checks);
     }
@@ -262,7 +282,7 @@ async function check(browser, engine, options) {
       big ? 'guide-smooth-pursuit' : 'guide-okn',
     );
     await shape('expanded guide', ['guide-toggle', 'guide-smooth-pursuit']);
-    await widths('guide');
+    await widths('guide', ['clinic-header']);
     await auditScreen('guide');
     for (const test of [...exercises, 'npc']) {
       const row = 'guide-' + test;
@@ -691,13 +711,13 @@ async function check(browser, engine, options) {
     assert.deepEqual(await page.evaluate(() => window.brandPaths), paths);
     await page.evaluate(() => document.fonts.ready);
     if (engine === 'chromium' && !big) await page.addScriptTag({ content: axes });
-    await widths('home', ['native-home-lock']);
+    await widths('home', ['clinic-header', 'native-home-lock']);
     await auditScreen('home');
     await records();
     await guides();
     await click('home-settings');
     assert.equal(await get('settings-roles').count(), options.admin ? 1 : 0);
-    await widths('settings');
+    await widths('settings', ['clinic-header']);
     await auditScreen('settings');
     for (const item of [
       'account',
@@ -719,7 +739,7 @@ async function check(browser, engine, options) {
     const played = await page.evaluate(() => window.lab.played);
     await click('source-settings');
     assert.equal(await get('record-header').count(), 0);
-    await widths('choose', ['native-lock']);
+    await widths('choose', ['clinic-header', 'native-lock']);
     await auditScreen('camera');
     await click('source-front');
     await eyes();

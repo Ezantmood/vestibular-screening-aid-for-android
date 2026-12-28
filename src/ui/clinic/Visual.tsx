@@ -53,6 +53,15 @@ export function BrandIcon({ size = 38 }: { size?: number }) {
   );
 }
 
+// The app's safe area already accounts for the status bar and display cutout.
+export function HeaderBar({ children }: { children: ReactNode }) {
+  return (
+    <View style={s.header} testID="clinic-header">
+      {children}
+    </View>
+  );
+}
+
 export function BackHeader({
   title,
   record,
@@ -71,7 +80,7 @@ export function BackHeader({
   silent?: boolean;
 }) {
   return (
-    <View style={s.header}>
+    <HeaderBar>
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={label}
@@ -103,7 +112,7 @@ export function BackHeader({
           {title}
         </Text>
       )}
-    </View>
+    </HeaderBar>
   );
 }
 
@@ -416,7 +425,7 @@ const s = StyleSheet.create({
     alignItems: 'center',
     gap: 9,
     paddingHorizontal: 14,
-    paddingVertical: 4,
+    paddingVertical: 2,
     borderBottomColor: clinicColors.border,
     borderBottomWidth: 1,
     backgroundColor: 'white',

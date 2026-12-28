@@ -7,7 +7,6 @@ import {
   Platform,
   Pressable,
   ScrollView,
-  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -22,6 +21,8 @@ import { useAndroidBack } from '../clinic/navigation';
 import ClinicApp from '../clinic/ClinicApp';
 
 type Mode = 'login' | 'register' | 'reset';
+
+const formMaxWidth = 520;
 
 export function AuthFlow() {
   const auth = useAuth();
@@ -54,7 +55,7 @@ export function AuthFlow() {
 function AccountForm() {
   const auth = useAuth();
   const { width, fontScale } = useWindowDimensions();
-  const narrow = width / fontScale < 300;
+  const narrow = Math.min(width, formMaxWidth) / fontScale < 360;
   const en = auth.language === 'en';
   const text = (vi: string, english: string) => (en ? english : vi);
   const [mode, setMode] = useState<Mode>('login');
@@ -388,8 +389,6 @@ function TextLink({ label, onPress }: { label: string; onPress: () => void }) {
   );
 }
 
-const topInset = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 28) : 48;
-
 const styles = StyleSheet.create({
   boot: {
     flex: 1,
@@ -401,9 +400,9 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: c.background },
   content: {
     padding: 18,
-    paddingTop: topInset + 8,
+    paddingTop: 8,
     paddingBottom: 44,
-    maxWidth: 520,
+    maxWidth: formMaxWidth,
     width: '100%',
     alignSelf: 'center',
   },

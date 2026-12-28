@@ -27,7 +27,7 @@ export default function App() {
   return (
     <AuthProvider>
       <SafeAreaProvider>
-        <SafeAreaView style={{ flex: 1 }} edges={['left', 'right', 'bottom']}>
+        <SafeAreaView style={{ flex: 1, backgroundColor: 'white' }}>
           <AuthFlow />
         </SafeAreaView>
       </SafeAreaProvider>
