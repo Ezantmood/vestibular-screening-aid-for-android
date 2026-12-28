@@ -17,6 +17,7 @@ export function useReturnRow(id?: string) {
 }
 
 export type RevealSection = (target: RefObject<View | null>) => void;
+export const RevealInPage = createContext<RevealSection | null>(null);
 
 // Move just enough to show an expanded section. Keep its heading visible
 // when a large font makes the full section taller than a page.
@@ -110,6 +111,7 @@ export function PageScroll({
     destination: RefObject<View | null>;
     scroll: RefObject<ScrollView | null>;
     remember: (y: number) => void;
+    reveal: RevealSection;
   };
   contentStyle: ViewStyle;
   children: ReactNode;
@@ -146,7 +148,7 @@ export function PageScroll({
       }}
     >
       <ReturnRow.Provider value={{ row: restore?.row, target: destination }}>
-        {children}
+        <RevealInPage.Provider value={navigation.reveal}>{children}</RevealInPage.Provider>
       </ReturnRow.Provider>
     </ScrollView>
   );

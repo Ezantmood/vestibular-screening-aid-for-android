@@ -102,6 +102,9 @@ export type ClinicSettings = {
   normGroup: NormGroup;
   demoMode: boolean;
   confirmationSound?: boolean;
+  // Android preferences are opt-in. Existing v1 accounts can omit both.
+  navigationSound?: boolean;
+  reduceMotion?: boolean;
   wipeOnLogout: boolean;
   cloudBackup: boolean;
   tutorialSeen: boolean;

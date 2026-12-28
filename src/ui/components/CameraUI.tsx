@@ -37,6 +37,7 @@ export function CameraButton({
 }) {
   return (
     <Pressable
+      android_disableSound
       ref={ref}
       onPress={onPress}
       disabled={disabled}
@@ -71,6 +72,7 @@ export function CameraDetails({
   return (
     <View style={styles.details}>
       <Pressable
+        android_disableSound
         accessibilityRole="button"
         accessibilityLabel={title}
         aria-expanded={expanded}
@@ -139,6 +141,7 @@ export function CameraConditions<T extends string>({
   return (
     <View>
       <Pressable
+        android_disableSound
         onPress={() => setExpanded((value) => !value)}
         disabled={disabled}
         accessibilityRole="button"
@@ -156,6 +159,7 @@ export function CameraConditions<T extends string>({
         <View style={styles.conditionWrap}>
           {values.map((value) => (
             <Pressable
+              android_disableSound
               key={value}
               onPress={() => {
                 onSelect(value);

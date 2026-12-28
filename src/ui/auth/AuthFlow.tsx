@@ -379,6 +379,7 @@ function Field({
 function TextLink({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Pressable
+      android_disableSound
       style={{ minWidth: 48, minHeight: 48, justifyContent: 'center' }}
       accessibilityRole="button"
       accessibilityLabel={label}

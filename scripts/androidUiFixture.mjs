@@ -14,7 +14,7 @@ const render = `
   const admin=!!window.admin;
   const user={uid:'test',email:'review@example.invalid',name:'An Bình',workplace:'',specialty:'',role:admin?'admin':'clinician'};
   data.profiles=[user,{...user,uid:'other',email:'other@example.invalid',name:'Hà An',role:admin?'clinician':'admin'}];
-  data.settingsByUid.test={...defaultSettings(),language:window.lang,tutorialSeen:!window.firstRun,demoMode:!!window.demo};
+  data.settingsByUid.test={...defaultSettings(),language:window.lang,tutorialSeen:!window.firstRun,demoMode:!!window.demo,...window.fixtureSettings};
   const patient = (name,externalId,birthDate,i)=>({
     id:'item-'+i,name,externalId,birthDate,ownerUid:'test',createdAt:stamp,updatedAt:stamp,deletedAt:null,
     sex:i%3===0?'male':'female', notes:i===1?(vi?'Hồ sơ mẫu để kiểm tra giao diện.':'Fictional record for interface review.'):'',
@@ -59,7 +59,7 @@ const render = `
     login:()=>gate('ready'),register:()=>gate('ready'),sendReset:()=>gate('ready'),
     biometricOfferVisible:!!window.offer, enableBiometric:hideOffer,dismissBiometricPrompt:hideOffer,
     unlockWithBiometric:()=>gate('ready'),
-    logout:()=>gate('signed-out'),clearMessages:()=>window.formError(null),
+    logout:notice=>{window.auth.gate={status:'signed-out',notice};redraw()},clearMessages:()=>window.formError(null),
     changeLanguage:(lang)=>{window.auth.language=lang;window.data.settingsByUid[window.auth.uid].language=lang;redraw()},
   });
   gate(window.signedOut?'signed-out':window.quickUnlock?'biometric-lock':'ready');
@@ -80,16 +80,29 @@ export async function androidUiAssets() {
     }),
   );
   const script = await androidBundle(render, {
-    './FeedbackDialog': `
-      import { Text, Pressable, View } from 'react-native';
-      export default function Feedback({onClose,lang}){
-        const vi=lang==='vi';return <View>
-        <Text>{vi?'Bản xem thử không gửi phản hồi.':'Feedback is offline in preview.'}</Text>
-        <Pressable style={{minHeight:48}} accessibilityRole="button" onPress={onClose}><Text>{vi?'Đóng':'Close'}</Text></Pressable>
-        </View>
-      }`,
     '../../clinic/sampleBackup': `
-      export const backUpSample=async()=>{},restoreSample=async()=>null;`,
+      const samples=new Map();
+      export const backUpSample=async uid=>{
+        if(window.lab.offline)throw Error('Offline');
+        samples.set(uid,{schema:1,pursuit:92,saccade:185});
+      };
+      export const restoreSample=async uid=>{
+        if(window.lab.offline)throw Error('Offline');
+        return samples.get(uid)??null;
+      };`,
+    '../../clinic/logoFile': `
+      const logos=new Map();
+      export const clinicLogoDataUri=async uid=>logos.get(uid)??null;
+      export const pickAndSaveClinicLogo=async uid=>{
+        if(window.lab.logoProblem)return window.lab.logoProblem;
+        const svg='<svg xmlns="http://www.w3.org/2000/svg" width="78" height="78" viewBox="0 0 78 78"><rect width="78" height="78" rx="21" fill="#076960"/><path fill="#fff" d="M31 14h16v17h17v16H47v17H31V47H14V31h17z"/></svg>';
+        logos.set(uid,'data:image/svg+xml;base64,'+btoa(svg));
+        return 'saved';
+      };
+      export const removeClinicLogo=async uid=>{
+        if(window.lab.removeLogoError)throw Error('Logo is busy');
+        logos.delete(uid);
+      };`,
   });
   return { fonts: fonts.join(''), script: fixture + '\n' + script };
 }

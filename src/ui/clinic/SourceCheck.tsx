@@ -342,7 +342,6 @@ export default function SourceCheck({ lang, back }: { lang: Lang; back: () => vo
       {(!checking || cleanupFailed) && (
         <BackHeader
           testID="source-back"
-          silent
           title={compact ? 'Camera' : tx('Camera check', 'Kiểm tra camera')}
           label={tx('Back', 'Quay lại')}
           onBack={leave}

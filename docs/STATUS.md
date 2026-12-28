@@ -22,16 +22,19 @@ profiles clears it. A changed NPC example hides the old distance and PDF until
 applied. The approved two-colour balance mark is the default on both Web
 sites and their PDF charts. Custom clinic logos are preserved.
 
-Android UI phase 4 is under review. B + C revision 1 is approved. Find records
+Android UI phase 4 is under review. B + C revisions 1 and 2 are approved. Find records
 lists permitted active records, filters by name or ID and opens history inline.
 New records start with name and birth date. Detail and review retain identity.
-Revision 2 awaits owner review. Six collapsed guides and a separate NPC have
-playback and manual steps. Camera controls are silent. Front alignment and a
-separately started 10 s rear sample stay outside records and PDF. Unconfirmed
-deletion blocks retry and export. Settings and optional navigation sounds are
-pending. The approved colour mark stays on Android and reports.
-Run `npm run test:android-ui` and `npm run test:android-source` for simulated
-navigation, 48 dp targets, both languages, 200% text and camera interruptions.
+Six collapsed guides and a separate NPC have playback and manual steps.
+Front alignment and a separately started 10 s rear sample stay outside records
+and PDF. Unconfirmed deletion blocks retry and export.
+
+Revision 3 awaits owner review. Settings cover the profile, PDF logo, language,
+reduced motion, data controls, permissions, activity and feedback. Navigation
+and save sounds are independent per account and default to off. Camera entry,
+controls, timing export and exit stay silent. Run `npm run test:android-ui`,
+`npm run test:android-settings` and `npm run test:android-source` for simulated
+navigation, audio, 48 dp targets, both languages, 200% text and interruptions.
 Redmi upgrade, keyboard, TalkBack, audio and camera timing need device checks.
 
 Run `npm run web` for the loopback-only simulation. This separate browser
@@ -48,8 +51,7 @@ No hardware rate or clinical accuracy has been established.
 Android and the browser share the test illustrations, labels, trace colours
 and missing-signal breaks. The native sign-in, test list, results and chart
 layouts have been checked with simulated records in a browser harness. The
-Android device, TalkBack and VoiceOver checks remain open. A short local
-confirmation sound is opt-in. It does not play during eye alignment or recording.
+Android device, TalkBack and VoiceOver checks remain open.
 
 ## Reviewer access
 

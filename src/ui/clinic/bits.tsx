@@ -85,6 +85,7 @@ export function Chip({
 }) {
   return (
     <Pressable
+      android_disableSound
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={{ selected: active }}

@@ -63,9 +63,40 @@ const stubs = new Map([
     };
   `,
   ],
+  ['../../../assets/navigate.wav', "module.exports='navigate'"],
+  ['../../../assets/saved.wav', "module.exports='saved'"],
   [
     'expo-audio',
-    `export const useAudioPlayer=()=>({seekTo:async()=>{},play:()=>{window.lab.played++}});`,
+    `import {useMemo} from 'react';
+    export const setAudioModeAsync=async mode=>{window.lab.audioMode=mode};
+    export function useAudioPlayer(name){
+      return useMemo(()=>({
+        get currentStatus(){return {isLoaded:!window.lab.audioUnavailable}},
+        muted:false,
+        async seekTo(){
+          if(window.lab.deferSound){
+            window.lab.deferSound=false;
+            await new Promise(done=>{window.lab.releaseSound=done});
+          }
+        },
+        play(){
+          if(window.lab.audioError||this.muted)throw Error('Playback failed');
+          window.playCue?.(name);
+          window.lab.played++;
+          window.lab.cues.push(name);
+        },
+        pause(){window.stopCue?.();window.lab.stopped++;},
+      }),[name]);
+    }`,
+  ],
+  ['expo-crypto', "export const randomUUID=()=> 'preview-'+(++window.lab.tickets);"],
+  [
+    '../../clinic/feedbackInbox',
+    `export async function sendFeedback(uid,ticket) {
+      window.lab.ticket=ticket.id;
+      if(window.lab.offline)throw Error('Offline');
+      window.lab.sent++;
+    }`,
   ],
   ['expo-constants', `export default {deviceName:'fixture'};`],
   [
@@ -104,7 +135,18 @@ const stubs = new Map([
   ],
   [
     '../../clinic/vault',
-    `export const audit=()=>{},deleteRecordingFile=()=>{},wipeClinicalData=()=>{throw Error('wipe')};
+    `export const audit=()=>{},deleteRecordingFile=()=>{};
+  export async function wipeClinicalData(uid){
+    if(!window.allowMockWipe||uid!==window.auth.uid)throw Error('wipe');
+    await updateVault(draft=>{
+      const owned=new Set(draft.patients.filter(row=>row.ownerUid===uid).map(row=>row.id));
+      draft.patients=draft.patients.filter(row=>row.ownerUid!==uid);
+      draft.sessions=draft.sessions.filter(row=>row.ownerUid!==uid&&!owned.has(row.patientId));
+      draft.audit=draft.audit.filter(row=>row.uid!==uid);
+      delete draft.settingsByUid[uid];
+    });
+    window.lab.wiped=true;
+  }
   export const updateVault=async(fn)=>{
     if(window.lab.diskError) throw Error('fixture write failure');
     if(window.lab.pauseNextWrite){
@@ -122,7 +164,6 @@ const stubs = new Map([
     `export const backUpSample=()=>{throw Error('sample')},restoreSample=backUpSample;`,
   ],
   ...[
-    './FeedbackDialog',
     './RecordingReview',
     './ExtendedRun',
     '../screens/CalibrationScreen',
@@ -130,7 +171,7 @@ const stubs = new Map([
   ].map((name) => [name, "export default function Blocked(){throw Error('unverified route')}"]),
 ]);
 export const fixture = `
-window.lab={permissions:0,played:0,grant:true,opened:[],recorded:0,closed:0,inspected:0,files:[],exports:[],variant:'normal'};
+window.lab={permissions:0,played:0,cues:[],stopped:0,tickets:0,sent:0,grant:true,opened:[],recorded:0,closed:0,inspected:0,files:[],exports:[],variant:'normal'};
 const lab=window.lab;
 const front={cameraId:'private-front',lensFacing:'FRONT',width:1920,height:1080,fpsMin:120,fpsMax:120};
 const rear={cameraId:'private-rear',lensFacing:'BACK',width:1280,height:720,fpsMin:240,fpsMax:240};

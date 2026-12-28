@@ -137,11 +137,17 @@ await Promise.all([
   }),
   next.updateVault((data) => {
     data.settingsByUid[b].confirmationSound = true;
+    data.settingsByUid[b].navigationSound = true;
+    data.settingsByUid[b].reduceMotion = true;
   }),
 ]);
 const current = await (await after()).readVault();
 assert.equal(current.patients[0].notes, 'change');
 assert.equal(current.settingsByUid[b].confirmationSound, true);
+assert.equal(current.settingsByUid[b].navigationSound, true);
+assert.equal(current.settingsByUid[b].reduceMotion, true);
+assert.equal(current.settingsByUid[a].navigationSound, undefined);
+assert.equal(current.settingsByUid[a].reduceMotion, undefined);
 const copy = disk.files.get(name);
 const savedKey = disk.keys.get('clinic-vault-key-v1');
 disk.keys.clear();

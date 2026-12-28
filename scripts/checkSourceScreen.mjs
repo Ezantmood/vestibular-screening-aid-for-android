@@ -52,10 +52,11 @@ try {
         id + ' outside ' + JSON.stringify(size) + ': ' + JSON.stringify(rect),
       );
     };
+    const expectedCues = [];
     const assertSafe = async () => {
       assert.deepEqual(errors, []);
       assert.deepEqual(requests, []);
-      assert.equal((await read()).played, 0);
+      assert.deepEqual((await read()).cues, expectedCues);
       assert.ok(await page.evaluate(() => window.old === JSON.stringify(window.data.sessions)));
       assert.doesNotMatch(
         await page.locator('body').innerText(),
@@ -109,6 +110,17 @@ try {
           .click();
         await get('session-row').waitFor();
         await click('page-back');
+      }
+      // Enable and verify both sounds before testing the camera, including timing export.
+      // The English pass also covers opt-out with no interaction in Settings.
+      if (lang !== 'en') {
+        await click('home-settings');
+        await click('settings-navigation');
+        await click('settings-confirmation');
+        await click('page-back');
+        await get('native-home-lock').waitFor();
+        expectedCues.push('navigate', 'saved', 'navigate');
+        await assertSafe();
       }
       await enter();
       assert.equal((await read()).permissions, 0);

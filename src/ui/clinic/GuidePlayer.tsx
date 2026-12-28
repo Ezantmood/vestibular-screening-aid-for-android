@@ -1,35 +1,29 @@
-import { useEffect, useMemo, useState } from 'react';
-import {
-  AccessibilityInfo,
-  Animated,
-  AppState,
-  Easing,
-  Pressable,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { useContext, useEffect, useMemo, useState } from 'react';
+import { Animated, AppState, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
 import { ArrowLeft, ArrowRight, ListOrdered, Play, RotateCcw, Square } from 'lucide-react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { guideFrames } from '../../clinic/guide';
 import type { ClinicTestId, Lang } from '../../clinic/types';
+import { ReducedMotion } from './motion';
 import { faces } from './Visual';
 import { clinicColors as c } from './clinicTheme';
 
-export function TargetSketch({
-  test,
-  lang,
-  label,
-}: {
+type SketchProps = {
   test: ClinicTestId;
   lang: Lang;
   label: string;
-}) {
+};
+
+export function TargetSketch(props: SketchProps) {
+  const reduceMotion = useContext(ReducedMotion);
+  return <Sketch key={reduceMotion ? 'steps' : 'motion'} {...props} reduceMotion={reduceMotion} />;
+}
+
+function Sketch({ test, lang, label, reduceMotion }: SketchProps & { reduceMotion: boolean }) {
   const vi = lang === 'vi';
   const frames = useMemo(() => guideFrames(test), [test]);
   const [step, setStep] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [reduceMotion, setReduceMotion] = useState(true);
   const [manual, setManual] = useState(false);
   const [played, setPlayed] = useState(false);
   const stepByStep = reduceMotion || manual;
@@ -39,30 +33,10 @@ export function TargetSketch({
   const smooth = test === 'smooth-pursuit';
 
   useEffect(() => {
-    let listening = true;
-    let changed = false;
-    const update = (value: boolean) => {
-      setPlaying(false);
-      setStep(0);
-      setReduceMotion(value);
-    };
-    const listener = AccessibilityInfo.addEventListener('reduceMotionChanged', (value) => {
-      changed = true;
-      update(value);
-    });
-    void AccessibilityInfo.isReduceMotionEnabled()
-      .then((value) => {
-        if (listening && !changed) update(value);
-      })
-      .catch(() => undefined);
     const visibility = AppState.addEventListener('change', (state) => {
       if (state !== 'active') setPlaying(false);
     });
-    return () => {
-      visibility.remove();
-      listening = false;
-      listener.remove();
-    };
+    return () => visibility.remove();
   }, []);
 
   useEffect(() => {
@@ -248,6 +222,7 @@ export function TargetSketch({
       <View style={styles.controls}>
         {stepByStep && (
           <Pressable
+            android_disableSound
             testID="guide-previous-step"
             accessibilityRole="button"
             accessibilityLabel={vi ? 'Bước trước' : 'Previous step'}
@@ -264,6 +239,7 @@ export function TargetSketch({
           </Pressable>
         )}
         <Pressable
+          android_disableSound
           accessibilityRole="button"
           testID="guide-motion"
           accessibilityLabel={action}
@@ -287,6 +263,7 @@ export function TargetSketch({
       </View>
       {!reduceMotion && (
         <Pressable
+          android_disableSound
           accessibilityRole="button"
           testID="guide-step-mode"
           onPress={() => {

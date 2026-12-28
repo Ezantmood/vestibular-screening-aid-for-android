@@ -12,6 +12,8 @@ export async function saveLanguage(language: Lang) {
 }
 
 const translations: Record<string, string> = {
+  'Đã xóa hồ sơ trên máy nhưng chưa xóa được logo.':
+    'Local records were erased, but the logo could not be removed.',
   'Không mở được Firebase Auth.': 'Could not start sign-in.',
   'Hãy nhập email.': 'Enter your email.',
   'Email chưa đúng định dạng.': 'Enter a valid email address.',

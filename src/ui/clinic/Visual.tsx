@@ -69,7 +69,6 @@ export function BackHeader({
   onBack,
   testID = 'page-back',
   disabled = false,
-  silent = false,
 }: {
   title: string;
   record?: { name: string; identifier: string };
@@ -77,15 +76,14 @@ export function BackHeader({
   onBack: () => void;
   testID?: string;
   disabled?: boolean;
-  silent?: boolean;
 }) {
   return (
     <HeaderBar>
       <Pressable
+        android_disableSound
         accessibilityRole="button"
         accessibilityLabel={label}
         testID={testID}
-        android_disableSound={silent}
         onPress={onBack}
         disabled={disabled}
         style={s.back}
@@ -177,12 +175,12 @@ export function HomeAction({
   const palette = featured ? clinicColors : c;
   return (
     <Pressable
+      android_disableSound
       ref={focus}
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityHint={detail}
-      android_disableSound={featured || type === 'camera'}
       aria-expanded={expanded}
       accessibilityState={{ selected, expanded }}
       onPress={onPress}
@@ -262,6 +260,7 @@ export function TestTile({
   const title = testInfo(lang, test).title;
   return (
     <Pressable
+      android_disableSound
       ref={focus}
       testID={readOnly ? id : undefined}
       accessibilityRole={readOnly ? 'button' : 'checkbox'}

@@ -5,7 +5,12 @@ import {
   requiresNativeMeasurement,
 } from '../../clinic/nativeMeasurement';
 import SourceCheck from './SourceCheck';
-import { useAudioPlayer } from 'expo-audio';
+import { useClinicSounds } from './useClinicSounds';
+import { ReducedMotion, useSystemMotionPreference, Reveal } from './motion';
+import { SettingsHome, Preferences, type SettingsChild } from './Settings';
+import { PrivacySettings } from './PrivacySettings';
+import { AccountSettings } from './AccountSettings';
+import { ActivityLog, Roles } from './TeamSettings';
 import { ChevronDown, ChevronUp, Settings } from 'lucide-react-native';
 import { clinicColors } from './clinicTheme';
 import {
@@ -13,7 +18,6 @@ import {
   BrandIcon,
   HeaderBar,
   HomeAction,
-  LocalNotice,
   LockedNotice,
   RowGroup,
   TestTile,
@@ -22,14 +26,13 @@ import {
 import { Guide, GuideDetail } from './Guide';
 import { Records, displayBirthDate, patientDescription } from './Records';
 import { PageScroll, useAndroidBack, useReturnRow, useScreenTrail } from './navigation';
-import FeedbackDialog from './FeedbackDialog';
+import FeedbackPage from './FeedbackPage';
 import type { EyeDiagnostics } from '../../eyetracking/livePupils';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppState,
-  Image,
   Keyboard,
   Platform,
   Pressable,
@@ -52,7 +55,7 @@ import {
 } from '../../clinic/battery';
 import { parseNpcCm } from '../../clinic/protocols';
 import { fill, flagLabel, readingFor, t, testInfo } from '../../clinic/copy';
-import { clinicLogoDataUri, pickAndSaveClinicLogo, removeClinicLogo } from '../../clinic/logoFile';
+import { clinicLogoDataUri, removeClinicLogo } from '../../clinic/logoFile';
 import { reportHtml } from '../../clinic/reportHtml';
 import {
   hasMetricValue,
@@ -63,7 +66,6 @@ import {
   signalLabel,
 } from '../../clinic/reportValues';
 import { cleanAbandonedRecordings, type ReviewClip } from '../../camera/temporaryRecording';
-import { backUpSample, restoreSample, type SAMPLE_BACKUP } from '../../clinic/sampleBackup';
 import {
   daysLeft,
   deletedPatients,
@@ -76,7 +78,6 @@ import {
   rowsFromEyeTest,
   searchPatients,
   sessionsFor,
-  setRole,
   TEST_ORDER,
   visibleSessions,
   worstFlag,
@@ -119,13 +120,9 @@ type Screen =
         | 'patients'
         | 'deleted'
         | 'settings'
-        | 'account'
-        | 'roles'
-        | 'preferences'
-        | 'privacy'
+        | SettingsChild
         | 'history'
         | 'source-check'
-        | 'audit'
         | 'instructions'
         | 'calibrate'
         | 'run'
@@ -219,9 +216,8 @@ function useRecordView(vault: VaultData, uid: string | null, nowMs: number) {
 
 export default function ClinicApp() {
   const auth = useAuth();
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const guard = useRef<(() => boolean) | null>(null);
   const uid = auth.uid;
-  const email = auth.email ?? '';
   const startedAt = auth.startedAtMs;
   const [vault, setVault] = useState<VaultData>(emptyVault);
   const [screen, setScreen] = useState<Screen>({ id: 'home' });
@@ -251,7 +247,6 @@ export default function ClinicApp() {
   const [pending, setPending] = useState<Pending | null>(null);
   const [npcInput, setNpcInput] = useState('');
   const [note, setNote] = useState('');
-  const [profileDraft, setProfileDraft] = useState({ name: '', specialty: '', workplace: '' });
   const [banner, setBanner] = useState<string | null>(null);
   const [calibration, setCalibration] = useState<CalibrationObservation>();
   const [technicalCalibration, setTechnicalCalibration] = useState(false);
@@ -264,12 +259,7 @@ export default function ClinicApp() {
   const [advanceAfterCalibration, setAdvanceAfterCalibration] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [armedDelete, setArmedDelete] = useState(false);
-  const [logoPreview, setLogoPreview] = useState<string | null>(null);
-  const [logoBusy, setLogoBusy] = useState(false);
-  const [sampleBusy, setSampleBusy] = useState(false);
-  const [sample, setSample] = useState<typeof SAMPLE_BACKUP | null>(null);
   const writingResult = useRef(false);
-  const wipeConfirmed = useRef(false);
 
   useEffect(() => {
     if (!uid || !auth.email) return;
@@ -314,21 +304,6 @@ export default function ClinicApp() {
     };
   }, [uid, auth.email, bootAttempt, startedAt, resetScreen]);
 
-  useEffect(() => {
-    if (!uid || screen.id !== 'account') return;
-    let live = true;
-    void clinicLogoDataUri(uid)
-      .then((uri) => {
-        if (live) setLogoPreview(uri);
-      })
-      .catch(() => {
-        if (live) setLogoPreview(null);
-      });
-    return () => {
-      live = false;
-    };
-  }, [uid, screen.id]);
-
   const clipUri = pending?.clip?.uri;
   useEffect(() => {
     if (!clipUri) return;
@@ -358,16 +333,27 @@ export default function ClinicApp() {
   const restoredNotice = vi ? 'Đã khôi phục hồ sơ.' : 'Record restored.';
   const deletedNotice = vi ? 'Đã chuyển vào hồ sơ đã xóa.' : 'Record moved to deleted records.';
   const historyTitle = vi ? 'Lịch sử ẩn danh' : 'Anonymous history';
-  const preferencesTitle = vi ? 'Tùy chọn ứng dụng' : 'App preferences';
-  const privacyTitle = vi ? 'Dữ liệu và quyền riêng tư' : 'Data and privacy';
-  const roleTitle = vi ? 'Phân quyền' : 'Manage roles';
+  const cameraCheck =
+    screen.id === 'source-check' || (!canMeasure && requiresNativeMeasurement(screen.id));
+  const fullScreen = ['run', 'extended', 'calibrate'].includes(screen.id);
+  const systemReduced = useSystemMotionPreference();
+  const sounds = useClinicSounds(
+    settings,
+    !booted || locked || cameraCheck || fullScreen || !uid,
+    screen.id === 'settings',
+  );
+  const confirmSave = () => sounds.play('confirmationSound');
+  const scrollTop = () => navigation.scroll.current?.scrollTo({ y: 0, animated: false });
   const go = (next: Screen, row?: string) => {
     setBanner(null);
     setArmedDelete(false);
+    if (next.id === 'source-check' || requiresNativeMeasurement(next.id)) sounds.stop();
+    else sounds.play('navigationSound');
     navigation.push(next, row);
   };
-  const goBack = () => {
-    if (writingRecord.current) return;
+  const popScreen = () => {
+    if (cameraCheck || fullScreen) sounds.stop();
+    else sounds.play('navigationSound');
     if (screen.id === 'form') {
       Keyboard.dismiss();
       setForm(blankForm());
@@ -377,16 +363,12 @@ export default function ClinicApp() {
     if (navigation.canGoBack) navigation.back();
     else resetScreen({ id: 'home' });
   };
+  const goBack = () => {
+    if (writingRecord.current || guard.current?.()) return;
+    popScreen();
+  };
   function openSource() {
     go({ id: 'source-check' }, screen.id === 'settings' ? 'source-settings' : 'home-camera');
-  }
-  const player = useAudioPlayer(require('../../../assets/confirm.wav'));
-  function confirmSave() {
-    if (!settings.confirmationSound || fullScreen) return;
-    void player
-      .seekTo(0)
-      .then(() => player.play())
-      .catch(() => undefined);
   }
   useEffect(() => {
     const timer = setInterval(() => setNowMs(Date.now()), 60_000);
@@ -412,11 +394,8 @@ export default function ClinicApp() {
     };
   }, [nowMs, vault.patients]);
 
-  const cameraCheck =
-    screen.id === 'source-check' || (!canMeasure && requiresNativeMeasurement(screen.id));
-  const fullScreen = ['run', 'extended', 'calibrate'].includes(screen.id);
   const childPage = navigation.canGoBack && !requiresNativeMeasurement(screen.id) && !cameraCheck;
-  useAndroidBack(childPage && !feedbackOpen && booted && !locked ? goBack : undefined);
+  useAndroidBack(childPage && booted && !locked ? goBack : undefined);
 
   async function commit(change: (data: VaultData) => void): Promise<VaultData> {
     const data = await updateVault(change);
@@ -424,63 +403,37 @@ export default function ClinicApp() {
     return data;
   }
 
+  function commitSettings(change: (data: VaultData) => void) {
+    return commit((data) => {
+      if (!signedIn.current || !uid || !data.profiles.some((p) => p.uid === uid))
+        throw Error('Account changed');
+      change(data);
+    });
+  }
+
   async function patchSettings(partial: Partial<ClinicSettings>) {
-    if (!uid) return;
-    await commit((data) => {
+    if (!uid) throw Error('Account unavailable');
+    await commitSettings((data) => {
       const current = data.settingsByUid[uid] ?? defaultSettings();
       data.settingsByUid[uid] = { ...current, ...partial };
     });
-    if (partial.language) auth.changeLanguage(partial.language);
+    if (partial.language && signedIn.current) auth.changeLanguage(partial.language);
   }
 
   async function signOut() {
     if (!uid) return;
-    if (settings.wipeOnLogout && !wipeConfirmed.current) {
-      Alert.alert(t(lang, 'wipe'), t(lang, 'wipeConfirm'), [
-        { text: t(lang, 'back'), style: 'cancel' },
-        {
-          text: t(lang, 'signOut'),
-          style: 'destructive',
-          onPress: () => {
-            wipeConfirmed.current = true;
-            void signOut();
-          },
-        },
-      ]);
-      return;
-    }
-    try {
-      if (settings.wipeOnLogout) {
-        await wipeClinicalData(uid);
+    sounds.stop();
+    if (settings.wipeOnLogout) {
+      await wipeClinicalData(uid);
+      // Never leave the just-erased records visible if the separate logo file fails.
+      try {
         await removeClinicLogo(uid);
+      } catch {
+        await auth.logout('Đã xóa hồ sơ trên máy nhưng chưa xóa được logo.');
+        return;
       }
-      await auth.logout();
-    } catch {
-      setBanner(t(lang, 'failed'));
-    } finally {
-      wipeConfirmed.current = false;
     }
-  }
-
-  async function transferSample(action: 'save' | 'restore') {
-    if (!uid || !settings.cloudBackup || sampleBusy) return;
-    setSampleBusy(true);
-    setBanner(null);
-    try {
-      if (action === 'save') {
-        await backUpSample(uid);
-        setSample(null);
-        setBanner(t(lang, 'sampleSaved'));
-      } else {
-        const restored = await restoreSample(uid);
-        setSample(restored);
-        if (!restored) setBanner(t(lang, 'sampleMissing'));
-      }
-    } catch {
-      setBanner(t(lang, 'sampleFailed'));
-    } finally {
-      setSampleBusy(false);
-    }
+    await auth.logout();
   }
 
   function permittedPatient(data: VaultData, id: string, includeDeleted = false) {
@@ -584,6 +537,7 @@ export default function ClinicApp() {
         setScreen({ id: 'patient', patientId });
       }
       setBanner(t(lang, 'saved'));
+      confirmSave();
     } catch {
       setBanner(t(lang, 'failed'));
       navigation.scroll.current?.scrollTo({ y: 0, animated: false });
@@ -1108,65 +1062,6 @@ export default function ClinicApp() {
   const currentTest = draft?.tests[draft.index] ?? null;
   const info = currentTest ? testInfo(lang, currentTest) : null;
 
-  async function saveProfile() {
-    if (!uid) return;
-    await commit((data) => {
-      const current = data.profiles.find((item) => item.uid === uid);
-      if (!current) return;
-      current.name = profileDraft.name.trim();
-      current.specialty = profileDraft.specialty.trim();
-      current.workplace = profileDraft.workplace.trim();
-    });
-    setBanner(t(lang, 'saved'));
-    confirmSave();
-  }
-
-  async function chooseLogo() {
-    if (!uid || logoBusy) return;
-    setLogoBusy(true);
-    try {
-      const result = await pickAndSaveClinicLogo(uid);
-      if (result === 'canceled') return;
-      if (result === 'saved') {
-        setLogoPreview(await clinicLogoDataUri(uid));
-        setBanner(t(lang, 'logoSaved'));
-        return;
-      }
-      const key = result === 'size' ? 'logoTooBig' : result === 'type' ? 'logoType' : 'logoFailed';
-      setBanner(t(lang, key));
-    } catch {
-      setBanner(t(lang, 'logoFailed'));
-    } finally {
-      setLogoBusy(false);
-    }
-  }
-
-  async function clearLogo() {
-    if (!uid || logoBusy) return;
-    setLogoBusy(true);
-    try {
-      await removeClinicLogo(uid);
-      setLogoPreview(null);
-      setBanner(t(lang, 'logoRemoved'));
-    } catch {
-      setBanner(t(lang, 'logoFailed'));
-    } finally {
-      setLogoBusy(false);
-    }
-  }
-
-  async function changeRole(profileUid: string, nextRole: Role) {
-    if (role !== 'admin') return;
-    const changed = setRole(vault.profiles, profileUid, nextRole);
-    if (changed.find((item) => item.uid === profileUid)?.role !== nextRole) {
-      setBanner(t(lang, 'lastAdmin'));
-      return;
-    }
-    await commit((data) => {
-      data.profiles = setRole(data.profiles, profileUid, nextRole);
-    });
-  }
-
   const unavailable = vi
     ? 'Hồ sơ không còn khả dụng. Quay lại để chọn hồ sơ khác.'
     : 'Record unavailable. Go back to choose another record.';
@@ -1182,7 +1077,10 @@ export default function ClinicApp() {
         lock={measurementNotice}
         expanded={expandedGuide}
         reveal={navigation.reveal}
-        toggle={() => setExpandedGuide(!expandedGuide)}
+        toggle={() => {
+          sounds.play('navigationSound');
+          setExpandedGuide(!expandedGuide);
+        }}
         illustrate={(testId) => go({ id: 'guide-detail', testId }, 'guide-' + testId)}
       />
     );
@@ -1194,6 +1092,7 @@ export default function ClinicApp() {
         lang={lang}
         lock={measurementNotice}
         browse={(testId) => {
+          sounds.play('navigationSound');
           navigation.scroll.current?.scrollTo({ y: 0, animated: false });
           setScreen({ id: 'guide-detail', testId });
         }}
@@ -1319,6 +1218,7 @@ export default function ClinicApp() {
           expandedId={expandedPatient?.id ?? null}
           reveal={navigation.reveal}
           expand={(id) => {
+            sounds.play('navigationSound');
             setBanner(null);
             if (!id && expandedPatient)
               navigation.scroll.current?.scrollTo({ y: expandedPatient.y, animated: false });
@@ -1389,6 +1289,7 @@ export default function ClinicApp() {
             testID="patient-birth"
           />
           <Pressable
+            android_disableSound
             accessibilityRole="button"
             testID="patient-options"
             style={styles.optional}
@@ -1498,6 +1399,7 @@ export default function ClinicApp() {
         )}
         {!armedDelete ? (
           <Pressable
+            android_disableSound
             accessibilityRole="button"
             testID="patient-remove"
             style={styles.remove}
@@ -1814,6 +1716,7 @@ export default function ClinicApp() {
         {battery.map((session) => (
           <View key={session.testId} style={styles.card}>
             <Pressable
+              android_disableSound
               accessibilityRole="button"
               onPress={() => setScreen({ id: 'battery-item', testId: session.testId })}
             >
@@ -2026,302 +1929,98 @@ export default function ClinicApp() {
         )}
       </View>
     );
-  } else if (screen.id === 'audit') {
-    title = t(lang, 'audit');
-    const events = (
-      role === 'admin' ? vault.audit : vault.audit.filter((event) => event.uid === uid)
-    )
-      .slice()
-      .reverse();
-    body = (
-      <View style={styles.stack}>
-        {events.length === 0 && <Text style={styles.body}>{t(lang, 'noAudit')}</Text>}
-        {events.map((event, index) => (
-          <Text key={`${event.at}-${event.action}-${index}`} style={styles.body}>
-            {resultDate(event.at, lang)}, {auditLabel(event.action, lang)}
-            {role === 'admin' && event.uid !== uid
-              ? ', ' +
-                (vault.profiles.find((profile) => profile.uid === event.uid)?.name ||
-                  vault.profiles.find((profile) => profile.uid === event.uid)?.email ||
-                  t(lang, 'clinician'))
-              : ''}
-          </Text>
-        ))}
-      </View>
-    );
-  } else if (screen.id === 'settings') {
-    title = t(lang, 'settings');
-    body = (
-      <View style={styles.stack}>
-        <View style={styles.identity}>
-          <Text style={styles.cardTitle}>{profile?.name || email}</Text>
-          {!!profile?.name && <Text style={styles.body}>{email}</Text>}
-          <Text style={styles.caption}>{t(lang, role === 'admin' ? 'admin' : 'clinician')}</Text>
-        </View>
-        <RowGroup>
-          <HomeAction
-            type="account"
-            testID="settings-account"
-            grouped
-            title={t(lang, 'clinicProfile')}
-            onPress={() => {
-              setProfileDraft({
-                name: profile?.name ?? '',
-                specialty: profile?.specialty ?? '',
-                workplace: profile?.workplace ?? '',
-              });
-              go({ id: 'account' }, 'settings-account');
-            }}
-          />
-          <HomeAction
-            type="preferences"
-            testID="settings-preferences"
-            grouped
-            title={preferencesTitle}
-            detail={vi ? 'Ngôn ngữ, âm thanh, mốc sàng lọc' : 'Language, sound and norms'}
-            onPress={() => go({ id: 'preferences' }, 'settings-preferences')}
-          />
-          <HomeAction
-            type="privacy"
-            testID="settings-privacy"
-            grouped
-            title={privacyTitle}
-            onPress={() => go({ id: 'privacy' }, 'settings-privacy')}
-          />
-          {role === 'admin' && (
-            <HomeAction
-              type="roles"
-              testID="settings-roles"
-              grouped
-              title={roleTitle}
-              onPress={() => go({ id: 'roles' }, 'settings-roles')}
-            />
-          )}
-        </RowGroup>
-        <View style={styles.switchGroup}>
-          <RowSwitch
-            testID="settings-training"
-            label={t(lang, 'training')}
-            value={settings.demoMode}
-            onChange={(demoMode) => void patchSettings({ demoMode })}
-          />
-          <Text style={styles.caption}>
-            {vi
-              ? 'Ẩn hồ sơ và lịch sử khi hướng dẫn. Đo vẫn khóa.'
-              : 'Hide records and history while teaching. Measurement stays locked.'}
-          </Text>
-        </View>
-        <RowGroup>
-          {!canMeasure && (
-            <HomeAction
-              type="camera"
-              grouped
-              title={sourceTitle}
-              testID="source-settings"
-              onPress={openSource}
-            />
-          )}
-          <HomeAction
-            type="audit"
-            grouped
-            testID="settings-audit"
-            title={t(lang, 'seeAudit')}
-            onPress={() => go({ id: 'audit' }, 'settings-audit')}
-          />
-          <HomeAction
-            type="feedback"
-            grouped
-            title={t(lang, 'feedback')}
-            onPress={() => setFeedbackOpen(true)}
-            testID="open-feedback"
-          />
-        </RowGroup>
-        {feedbackOpen && uid && (
-          <FeedbackDialog key={uid} uid={uid} lang={lang} onClose={() => setFeedbackOpen(false)} />
-        )}
-        {canMeasure && role === 'admin' && !settings.demoMode && (
-          <CameraButton
-            title={lang === 'vi' ? 'Công cụ hiệu chỉnh kỹ thuật' : 'Technical calibration tools'}
-            tone="secondary"
-            onPress={() => {
-              setCalibrationReturn('home');
-              setTechnicalCalibration(true);
-              setAdvanceAfterCalibration(false);
-              setScreen({ id: 'calibrate' });
-            }}
-          />
-        )}
-        {settings.wipeOnLogout && <Text style={styles.warn}>{t(lang, 'wipeHint')}</Text>}
-        <CameraButton title={t(lang, 'signOut')} tone="secondary" onPress={() => void signOut()} />
-      </View>
-    );
-  } else if (screen.id === 'account') {
-    title = t(lang, 'clinicProfile');
-    body = (
-      <View style={styles.stack}>
-        <Field
-          label={t(lang, 'yourName')}
-          value={profileDraft.name}
-          onChangeText={(name) => setProfileDraft({ ...profileDraft, name })}
+  } else if (profile && uid) {
+    if (screen.id === 'settings') {
+      title = t(lang, 'settings');
+      body = (
+        <SettingsHome
+          profile={profile}
+          settings={settings}
+          patch={patchSettings}
+          guard={guard}
+          open={(id, row) => go({ id }, row)}
+          play={sounds.play}
+          unavailable={sounds.unavailable}
+          source={!canMeasure ? openSource : undefined}
+          calibrate={
+            canMeasure && role === 'admin' && !settings.demoMode
+              ? () => {
+                  sounds.stop();
+                  setCalibrationReturn('home');
+                  setTechnicalCalibration(true);
+                  setAdvanceAfterCalibration(false);
+                  setScreen({ id: 'calibrate' });
+                }
+              : undefined
+          }
+          logout={signOut}
         />
-        <Field
-          label={t(lang, 'specialty')}
-          value={profileDraft.specialty}
-          onChangeText={(specialty) => setProfileDraft({ ...profileDraft, specialty })}
+      );
+    } else if (screen.id === 'account') {
+      title = compact ? (vi ? 'Tài khoản' : 'Account') : t(lang, 'clinicProfile');
+      body = (
+        <AccountSettings
+          profile={profile}
+          lang={lang}
+          guard={guard}
+          commit={commitSettings}
+          saved={confirmSave}
+          discard={popScreen}
+          scrollTop={scrollTop}
         />
-        <Field
-          label={t(lang, 'workplace')}
-          value={profileDraft.workplace}
-          onChangeText={(workplace) => setProfileDraft({ ...profileDraft, workplace })}
+      );
+    } else if (screen.id === 'preferences') {
+      title = compact
+        ? vi
+          ? 'Tùy chọn'
+          : 'Options'
+        : vi
+          ? 'Tùy chọn ứng dụng'
+          : 'App preferences';
+      body = (
+        <Preferences
+          settings={settings}
+          patch={patchSettings}
+          guard={guard}
+          systemReduced={systemReduced}
         />
-        <Text style={styles.body}>{t(lang, 'logoNote')}</Text>
-        {logoPreview && (
-          <Image
-            source={{ uri: logoPreview }}
-            style={styles.logo}
-            resizeMode="contain"
-            accessibilityLabel={t(lang, 'logoPick')}
-          />
-        )}
-        <CameraButton
-          title={t(lang, 'logoPick')}
-          tone="secondary"
-          disabled={logoBusy}
-          onPress={() => void chooseLogo()}
+      );
+    } else if (screen.id === 'privacy') {
+      title = compact
+        ? vi
+          ? 'Dữ liệu'
+          : 'Privacy'
+        : vi
+          ? 'Dữ liệu và riêng tư'
+          : 'Data and privacy';
+      body = <PrivacySettings settings={settings} uid={uid} patch={patchSettings} guard={guard} />;
+    } else if (screen.id === 'roles' && role === 'admin') {
+      title = compact ? (vi ? 'Vai trò' : 'Roles') : vi ? 'Phân quyền' : 'Manage roles';
+      body = (
+        <Roles lang={lang} vault={vault} profile={profile} guard={guard} commit={commitSettings} />
+      );
+    } else if (screen.id === 'audit') {
+      title = compact ? (vi ? 'Nhật ký' : 'Activity') : vi ? 'Nhật ký hoạt động' : 'Activity log';
+      body = <ActivityLog lang={lang} vault={vault} profile={profile} />;
+    } else if (screen.id === 'feedback') {
+      title = compact
+        ? vi
+          ? 'Phản hồi'
+          : 'Feedback'
+        : vi
+          ? 'Góp ý và báo lỗi'
+          : 'Feedback and bugs';
+      body = (
+        <FeedbackPage
+          lang={lang}
+          uid={uid}
+          guard={guard}
+          onClose={popScreen}
+          scrollTop={scrollTop}
         />
-        {logoPreview && (
-          <CameraButton
-            title={t(lang, 'logoRemove')}
-            tone="secondary"
-            disabled={logoBusy}
-            onPress={() => void clearLogo()}
-          />
-        )}
-        <CameraButton
-          testID="save-profile"
-          title={t(lang, 'saveProfile')}
-          onPress={() => void saveProfile()}
-        />
-      </View>
-    );
-  } else if (screen.id === 'roles' && role === 'admin') {
-    title = roleTitle;
-    body = (
-      <View style={styles.stack}>
-        {role === 'admin' &&
-          vault.profiles.map((item) => (
-            <View key={item.uid} style={styles.card}>
-              <Text style={styles.cardTitle}>{item.email}</Text>
-              <Text style={styles.body}>
-                {item.role === 'admin' ? t(lang, 'admin') : t(lang, 'clinician')}
-              </Text>
-              {item.uid !== uid && (
-                <View style={styles.row}>
-                  <Chip
-                    label={t(lang, 'admin')}
-                    active={item.role === 'admin'}
-                    onPress={() => void changeRole(item.uid, 'admin')}
-                  />
-                  <Chip
-                    label={t(lang, 'clinician')}
-                    active={item.role === 'clinician'}
-                    onPress={() => void changeRole(item.uid, 'clinician')}
-                  />
-                </View>
-              )}
-            </View>
-          ))}
-      </View>
-    );
-  } else if (screen.id === 'preferences') {
-    title = preferencesTitle;
-    body = (
-      <View style={styles.stack}>
-        <Text style={styles.section}>{t(lang, 'language')}</Text>
-        <View style={styles.row}>
-          <Chip
-            label="Tiếng Việt"
-            active={lang === 'vi'}
-            onPress={() => void patchSettings({ language: 'vi' })}
-          />
-          <Chip
-            label="English"
-            active={lang === 'en'}
-            onPress={() => void patchSettings({ language: 'en' })}
-          />
-        </View>
-        <Text style={styles.section}>{t(lang, 'norm')}</Text>
-        <View style={styles.row}>
-          <Chip
-            label={t(lang, 'adult')}
-            active={settings.normGroup === 'adult'}
-            onPress={() => void patchSettings({ normGroup: 'adult' })}
-          />
-          <Chip
-            label={t(lang, 'older')}
-            active={settings.normGroup === 'older-adult'}
-            onPress={() => void patchSettings({ normGroup: 'older-adult' })}
-          />
-        </View>
-        <Text style={styles.body}>{t(lang, 'normLegend')}</Text>
-        <RowSwitch
-          label={vi ? 'Âm xác nhận khi lưu' : 'Save confirmation sound'}
-          value={Boolean(settings.confirmationSound)}
-          onChange={(confirmationSound) => void patchSettings({ confirmationSound })}
-        />
-      </View>
-    );
-  } else if (screen.id === 'privacy') {
-    title = privacyTitle;
-    body = (
-      <View style={styles.stack}>
-        <LocalNotice>{t(lang, 'nothingUploaded')}</LocalNotice>
-        <RowSwitch
-          label={t(lang, 'wipe')}
-          value={settings.wipeOnLogout}
-          onChange={(wipeOnLogout) => void patchSettings({ wipeOnLogout })}
-        />
-        <Text style={styles.body}>{t(lang, 'wipeHint')}</Text>
-        <RowSwitch
-          label={t(lang, 'sampleBackup')}
-          value={settings.cloudBackup}
-          onChange={(cloudBackup) => {
-            if (!sampleBusy) {
-              setSample(null);
-              void patchSettings({ cloudBackup });
-            }
-          }}
-        />
-        <Text style={styles.body}>
-          {settings.cloudBackup ? t(lang, 'cloudOn') : t(lang, 'cloudOff')}
-        </Text>
-        {settings.cloudBackup && (
-          <>
-            <CameraButton
-              title={t(lang, 'sampleSave')}
-              disabled={sampleBusy}
-              onPress={() => void transferSample('save')}
-            />
-            <CameraButton
-              title={t(lang, 'sampleRestore')}
-              disabled={sampleBusy}
-              onPress={() => void transferSample('restore')}
-            />
-            {sample && (
-              <Text style={styles.body}>
-                {t(lang, 'sampleResult')}: Pursuit {sample.pursuit / 100}, Saccade {sample.saccade}{' '}
-                ms
-              </Text>
-            )}
-          </>
-        )}
-        <Text style={styles.body}>
-          {vi
-            ? 'Sau khi đăng nhập, bạn có thể xem hồ sơ trên máy khi ngoại tuyến.'
-            : 'After sign-in, records on this phone are available offline.'}
-        </Text>
-      </View>
-    );
+      );
+    }
+    if (body) body = <Reveal>{body}</Reveal>;
   }
 
   if (!uid) return null;
@@ -2360,128 +2059,143 @@ export default function ClinicApp() {
     screen.id === 'form' && !settings.demoMode && (screen.patientId === null || !!selected);
   const longHeader = !pinnedRecord && compact && title.length > 12;
   return (
-    <View
-      style={[
-        styles.root,
-        [
-          'home',
-          'patient',
-          'form',
-          'history',
-          'deleted',
-          'replay',
-          'tutorial',
-          'guide-detail',
-        ].includes(screen.id) && styles.home,
-        screen.id === 'patients' && styles.whitePage,
-      ]}
-    >
-      {childPage ? (
-        <BackHeader
-          record={pinnedRecord}
-          title={longHeader ? t(lang, 'back') : title}
-          label={t(lang, 'back')}
-          onBack={goBack}
-          disabled={writingForm}
-        />
-      ) : (
-        !fullScreen && (
-          <HeaderBar>
-            <BrandIcon size={36} />
-            <Text style={[styles.brand, styles.flex]} accessibilityLabel="Vestibular Screening Aid">
-              {compact || width / fontScale < 320 ? 'VSA' : 'Vestibular Screening Aid'}
-            </Text>
-            <Pressable
-              ref={navigation.restore?.row === 'home-settings' ? navigation.destination : undefined}
-              accessibilityRole="button"
-              testID="home-settings"
-              accessibilityLabel={t(lang, 'settings')}
-              onPress={() => go({ id: 'settings' }, 'home-settings')}
-              style={styles.iconButton}
-            >
-              <Settings size={21} color={clinicColors.primary} />
-              {!compact && width / fontScale >= 360 && (
-                <Text style={styles.shortcut}>{t(lang, 'settings')}</Text>
-              )}
-            </Pressable>
-          </HeaderBar>
-        )
-      )}
-      {fullScreen ? (
-        <View style={styles.flex}>{body}</View>
-      ) : (
-        <PageScroll key={screen.id} navigation={navigation} contentStyle={styles.content}>
-          {longHeader && childPage && (
-            <Text style={styles.title} accessibilityRole="header">
-              {title}
-            </Text>
-          )}
-          {banner && (
-            <Text
-              accessibilityLiveRegion="polite"
-              style={
-                [t(lang, 'saved'), deletedNotice, restoredNotice].includes(banner)
-                  ? styles.success
-                  : styles.warn
-              }
-            >
-              {banner}
-            </Text>
-          )}
-          {body}
-          {auth.biometricOfferVisible && screen.id === 'home' && (
-            <View style={styles.offer}>
-              <Text style={styles.cardTitle}>{t(lang, 'biometricTitle')}</Text>
+    <ReducedMotion.Provider value={systemReduced || settings.reduceMotion === true}>
+      <View
+        style={[
+          styles.root,
+          [
+            'home',
+            'patient',
+            'form',
+            'history',
+            'deleted',
+            'replay',
+            'tutorial',
+            'guide-detail',
+            'settings',
+            'privacy',
+            'account',
+            'preferences',
+            'roles',
+            'audit',
+            'feedback',
+          ].includes(screen.id) && styles.home,
+          screen.id === 'patients' && styles.whitePage,
+        ]}
+      >
+        {childPage ? (
+          <BackHeader
+            record={pinnedRecord}
+            title={longHeader ? t(lang, 'back') : title}
+            label={t(lang, 'back')}
+            onBack={goBack}
+            disabled={writingForm}
+          />
+        ) : (
+          !fullScreen && (
+            <HeaderBar>
+              <BrandIcon size={36} />
+              <Text
+                style={[styles.brand, styles.flex]}
+                accessibilityLabel="Vestibular Screening Aid"
+              >
+                {compact || width / fontScale < 320 ? 'VSA' : 'Vestibular Screening Aid'}
+              </Text>
+              <Pressable
+                android_disableSound
+                ref={
+                  navigation.restore?.row === 'home-settings' ? navigation.destination : undefined
+                }
+                accessibilityRole="button"
+                testID="home-settings"
+                accessibilityLabel={t(lang, 'settings')}
+                onPress={() => go({ id: 'settings' }, 'home-settings')}
+                style={styles.iconButton}
+              >
+                <Settings size={21} color={clinicColors.primary} />
+                {!compact && width / fontScale >= 360 && (
+                  <Text style={styles.shortcut}>{t(lang, 'settings')}</Text>
+                )}
+              </Pressable>
+            </HeaderBar>
+          )
+        )}
+        {fullScreen ? (
+          <View style={styles.flex}>{body}</View>
+        ) : (
+          <PageScroll key={screen.id} navigation={navigation} contentStyle={styles.content}>
+            {longHeader && childPage && (
+              <Text style={styles.title} accessibilityRole="header">
+                {title}
+              </Text>
+            )}
+            {banner && (
+              <Text
+                accessibilityLiveRegion="polite"
+                style={
+                  [t(lang, 'saved'), deletedNotice, restoredNotice].includes(banner)
+                    ? styles.success
+                    : styles.warn
+                }
+              >
+                {banner}
+              </Text>
+            )}
+            {body}
+            {auth.biometricOfferVisible && screen.id === 'home' && (
+              <View style={styles.offer}>
+                <Text style={styles.cardTitle}>{t(lang, 'biometricTitle')}</Text>
+                <CameraButton
+                  tone="clinic"
+                  title={t(lang, 'biometricYes')}
+                  onPress={() => void auth.enableBiometric()}
+                />
+                <CameraButton
+                  title={t(lang, 'biometricLater')}
+                  tone="secondary"
+                  onPress={() => void auth.dismissBiometricPrompt()}
+                />
+              </View>
+            )}
+          </PageScroll>
+        )}
+        {isForm && (
+          <View style={styles.saveDock}>
+            <CameraButton
+              title={writingForm ? (vi ? 'Đang lưu…' : 'Saving…') : t(lang, 'save')}
+              tone="clinic"
+              disabled={writingForm}
+              onPress={() => void saveForm(Date.now())}
+              testID="patient-save"
+            />
+          </View>
+        )}
+        {canMeasure && screen.id === 'setup' && (
+          <View style={styles.bottomActions}>
+            <View style={{ flex: 1, minWidth: 104 }}>
               <CameraButton
-                tone="clinic"
-                title={t(lang, 'biometricYes')}
-                onPress={() => void auth.enableBiometric()}
-              />
-              <CameraButton
-                title={t(lang, 'biometricLater')}
+                title={t(lang, 'back')}
                 tone="secondary"
-                onPress={() => void auth.dismissBiometricPrompt()}
+                onPress={() =>
+                  setScreen(
+                    screen.patientId
+                      ? { id: 'patient', patientId: screen.patientId }
+                      : { id: 'home' },
+                  )
+                }
               />
             </View>
-          )}
-        </PageScroll>
-      )}
-      {isForm && (
-        <View style={styles.saveDock}>
-          <CameraButton
-            title={writingForm ? (vi ? 'Đang lưu…' : 'Saving…') : t(lang, 'save')}
-            tone="clinic"
-            disabled={writingForm}
-            onPress={() => void saveForm(Date.now())}
-            testID="patient-save"
-          />
-        </View>
-      )}
-      {canMeasure && screen.id === 'setup' && (
-        <View style={styles.bottomActions}>
-          <View style={{ flex: 1, minWidth: 104 }}>
-            <CameraButton
-              title={t(lang, 'back')}
-              tone="secondary"
-              onPress={() =>
-                setScreen(
-                  screen.patientId
-                    ? { id: 'patient', patientId: screen.patientId }
-                    : { id: 'home' },
-                )
-              }
-            />
+            <View style={{ flex: 2, minWidth: 155 }}>
+              <CameraButton
+                title={t(lang, 'instructions') + (picked.length ? ' (' + picked.length + ')' : '')}
+                disabled={picked.length === 0}
+                onPress={beginInstructions}
+              />
+            </View>
           </View>
-          <View style={{ flex: 2, minWidth: 155 }}>
-            <CameraButton
-              title={t(lang, 'instructions') + (picked.length ? ' (' + picked.length + ')' : '')}
-              disabled={picked.length === 0}
-              onPress={beginInstructions}
-            />
-          </View>
-        </View>
-      )}
-    </View>
+        )}
+      </View>
+    </ReducedMotion.Provider>
   );
 }
 
@@ -2497,6 +2211,7 @@ function Shortcut({
   const row = useReturnRow(testID);
   return (
     <Pressable
+      android_disableSound
       ref={row}
       testID={testID}
       accessibilityRole="button"
@@ -2506,24 +2221,6 @@ function Shortcut({
       <Text style={styles.shortcut}>{title}</Text>
     </Pressable>
   );
-}
-
-function auditLabel(
-  action: VaultData['audit'][number]['action'],
-  lang: ClinicSettings['language'],
-) {
-  const labels = {
-    login: ['Đăng nhập', 'Signed in'],
-    logout: ['Đăng xuất', 'Signed out'],
-    'patient-create': ['Tạo hồ sơ', 'Created patient'],
-    'patient-edit': ['Sửa hồ sơ', 'Edited patient'],
-    'patient-delete': ['Xóa hồ sơ', 'Deleted patient'],
-    'patient-restore': ['Khôi phục hồ sơ', 'Restored patient'],
-    test: ['Thực hiện bài đo', 'Recorded test'],
-    pdf: ['Xuất báo cáo', 'Exported report'],
-    wipe: ['Xóa dữ liệu tài khoản trên máy', 'Erased account data on this device'],
-  };
-  return labels[action]?.[lang === 'vi' ? 0 : 1] ?? action;
 }
 
 function ResultDetails({
@@ -2605,6 +2302,7 @@ function SessionLine({
   const row = useReturnRow(session.id);
   return (
     <Pressable
+      android_disableSound
       ref={row}
       testID="session-row"
       accessibilityRole="button"
@@ -2633,39 +2331,6 @@ function SessionLine({
       {inline && (
         <Text style={styles.shortcut}>{lang === 'vi' ? 'Xem lượt này' : 'View this entry'}</Text>
       )}
-    </Pressable>
-  );
-}
-
-function RowSwitch({
-  testID,
-  label,
-  value,
-  onChange,
-}: {
-  testID?: string;
-  label: string;
-  value: boolean;
-  onChange: (value: boolean) => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole="switch"
-      aria-checked={value}
-      accessibilityState={{ checked: value }}
-      testID={testID}
-      accessibilityLabel={label}
-      onPress={() => onChange(!value)}
-      style={styles.switchRow}
-    >
-      <Text style={[styles.body, styles.flex]}>{label}</Text>
-      <View
-        accessible={false}
-        pointerEvents="none"
-        style={[styles.switchTrack, value && styles.switchOn]}
-      >
-        <View style={styles.switchKnob} />
-      </View>
     </Pressable>
   );
 }
@@ -2759,15 +2424,6 @@ const styles = StyleSheet.create({
   remove: { minHeight: 48, justifyContent: 'center', alignItems: 'center', marginTop: 10 },
   removeLabel: { fontFamily: faces.semi, color: cameraColors.danger, fontSize: 15 },
   label: { fontFamily: faces.semi, color: clinicColors.ink, fontSize: 14 },
-  switchGroup: {
-    paddingHorizontal: 15,
-    paddingBottom: 14,
-    paddingTop: 5,
-    backgroundColor: 'white',
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: cameraColors.border,
-  },
   offer: {
     marginTop: 4,
     padding: 14,
@@ -2799,31 +2455,6 @@ const styles = StyleSheet.create({
   },
   cardTitle: { color: clinicColors.ink, fontSize: 16, fontFamily: faces.semi },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  logo: {
-    width: 180,
-    height: 64,
-    backgroundColor: '#FFF',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: cameraColors.border,
-  },
-  switchTrack: {
-    width: 46,
-    height: 26,
-    padding: 3,
-    borderRadius: 13,
-    backgroundColor: '#657D81',
-    alignItems: 'flex-start',
-  },
-  switchOn: { backgroundColor: cameraColors.primary, alignItems: 'flex-end' },
-  switchKnob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFF' },
-  switchRow: {
-    minHeight: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
   track: { height: 8, backgroundColor: cameraColors.soft, borderRadius: 4, marginBottom: 6 },
   meter: { height: 8, borderRadius: 4 },
 });

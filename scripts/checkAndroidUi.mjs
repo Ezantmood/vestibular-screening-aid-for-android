@@ -378,6 +378,10 @@ async function check(browser, engine, options) {
             .waitFor();
           await click('guide-motion');
           await get('guide-right').waitFor();
+          await page.evaluate(() =>
+            window.dispatchEvent(new CustomEvent('reduceMotionChanged', { detail: false })),
+          );
+          await get('guide-step-mode').waitFor();
         }
       }
       await shape('detail-' + test);
@@ -718,6 +722,11 @@ async function check(browser, engine, options) {
     await click('home-settings');
     assert.equal(await get('settings-roles').count(), options.admin ? 1 : 0);
     await widths('settings', ['clinic-header']);
+    assert.equal(await page.evaluate(() => window.lab.played), 0);
+    await click('settings-navigation');
+    await click('settings-confirmation');
+    assert.deepEqual(await page.evaluate(() => window.lab.cues), ['navigate', 'saved']);
+    await widths('sounds enabled', ['clinic-header']);
     await auditScreen('settings');
     for (const item of [
       'account',
@@ -727,10 +736,19 @@ async function check(browser, engine, options) {
       ...(options.admin ? ['roles'] : []),
     ]) {
       await click('settings-' + item);
-      await shape(item);
+      if (item === 'privacy') await click('settings-backup');
+      if (item === 'preferences') await click('norm-info');
+      await widths(item, ['clinic-header']);
+      await auditScreen(item);
       await back();
       await active('settings-' + item);
     }
+    await click('open-feedback');
+    await click('feedback-bug');
+    await widths('feedback', ['clinic-header']);
+    await auditScreen('feedback');
+    await back();
+    await active('open-feedback');
     assert.equal(await get('settings-training').getAttribute('aria-checked'), 'false');
     await click('settings-training');
     await page.waitForFunction(() => window.data.settingsByUid.test.demoMode);
@@ -795,8 +813,10 @@ async function check(browser, engine, options) {
     assert.equal(await page.evaluate(() => window.lab.played), played);
     await hardware();
     await active('source-settings');
+    assert.equal(await page.evaluate(() => window.lab.played), played);
     await back();
     await active('home-settings');
+    assert.equal(await page.evaluate(() => window.lab.played), played + 1);
     await get('native-home-lock').waitFor();
     assert.equal(await get('home-records').count(), 0);
     assert.equal(await get('home-history').count(), 0);

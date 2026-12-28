@@ -136,6 +136,7 @@ export function Guide({
         }}
       >
         <Pressable
+          android_disableSound
           ref={focus}
           testID="guide-toggle"
           accessibilityRole="button"
@@ -222,6 +223,7 @@ export function GuideDetail({
       {index >= 0 && (
         <View style={s.navigator}>
           <Pressable
+            android_disableSound
             testID="guide-prev"
             accessibilityRole="button"
             disabled={!previous}
@@ -236,6 +238,7 @@ export function GuideDetail({
             {vi ? 'Bài' : 'Guide'} {index + 1} / {BATTERY.length}
           </Text>
           <Pressable
+            android_disableSound
             testID="guide-next"
             accessibilityRole="button"
             disabled={!next}

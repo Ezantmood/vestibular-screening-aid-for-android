@@ -74,6 +74,7 @@ function RecordRow({
   return (
     <View style={s.row} ref={expanded ? contents : undefined}>
       <Pressable
+        android_disableSound
         ref={row}
         accessibilityRole="button"
         testID="patient-row"
@@ -121,6 +122,7 @@ function RecordRow({
         >
           {children}
           <Pressable
+            android_disableSound
             accessibilityRole="button"
             accessibilityLabel={[
               vi ? 'Chi tiết hồ sơ' : 'Record details',
@@ -215,6 +217,7 @@ export function Records({
         />
         {!!query && (
           <Pressable
+            android_disableSound
             testID="patient-clear"
             accessibilityRole="button"
             accessibilityLabel={vi ? 'Xóa tìm kiếm' : 'Clear search'}
@@ -230,6 +233,7 @@ export function Records({
           {count}
         </Text>
         <Pressable
+          android_disableSound
           ref={addFocus}
           accessibilityRole="button"
           testID="patient-new"
@@ -253,6 +257,7 @@ export function Records({
           </Text>
           {filtering && (
             <Pressable
+              android_disableSound
               accessibilityRole="button"
               testID="patient-all"
               style={s.action}
@@ -287,6 +292,7 @@ export function Records({
         </View>
       )}
       <Pressable
+        android_disableSound
         ref={deletedFocus}
         accessibilityRole="button"
         testID="patient-deleted"
