@@ -11,7 +11,14 @@ export async function saveLanguage(language: Lang) {
   await AsyncStorage.setItem(KEY, language);
 }
 
+export const registrationSessionError =
+  'Đã tạo tài khoản nhưng chưa lưu được phiên trên máy. Hãy đăng nhập lại.';
+
 const translations: Record<string, string> = {
+  [registrationSessionError]:
+    'Account created. The session could not be saved on this device. Please sign in again.',
+  'Chưa lưu được phiên trên máy. Kiểm tra dung lượng rồi thử lại.':
+    'Could not save this session. Check your device storage and try again.',
   'Đã xóa hồ sơ trên máy nhưng chưa xóa được logo.':
     'Local records were erased, but the logo could not be removed.',
   'Không mở được Firebase Auth.': 'Could not start sign-in.',
@@ -30,6 +37,8 @@ const translations: Record<string, string> = {
   'Email chưa được xác nhận. Hãy mở liên kết trong hộp thư.':
     'Open the verification link in your email first.',
   'Chưa mở khóa được bằng sinh trắc học.': 'Biometric unlock did not complete.',
+  'Chưa bật đăng nhập nhanh.': 'Quick sign-in was not enabled.',
+  'Chưa lưu được lựa chọn. Hãy thử lại.': 'Could not save your choice. Try again.',
   'Phiên đã hết hạn sau 15 phút không sử dụng. Hãy đăng nhập lại.':
     'Signed out after 15 minutes of inactivity. Sign in again.',
   'Email này đã có tài khoản.': 'This address already has an account.',

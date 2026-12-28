@@ -40,7 +40,6 @@ import FeedbackPage from './FeedbackPage';
 import type { EyeDiagnostics } from '../../eyetracking/livePupils';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   AppState,
   Keyboard,
@@ -55,6 +54,8 @@ import Constants from 'expo-constants';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { useAuth } from '../../auth/AuthProvider';
+import { AccessLoading } from '../auth/AccessFrame';
+import { QuickSignInOffer, RecordsLocked } from '../auth/LocalAccess';
 import {
   orderedBattery,
   keepPrevious,
@@ -1868,32 +1869,15 @@ export default function ClinicApp() {
   }
 
   if (!uid) return null;
-  if (!booted) {
-    return (
-      <View style={styles.boot}>
-        <ActivityIndicator color={cameraColors.primary} />
-        <Text style={styles.body}>{t(lang, 'loading')}</Text>
-      </View>
-    );
-  }
+  if (!booted) return <AccessLoading label={t(auth.language, 'loading')} />;
   if (locked) {
     return (
-      <View style={styles.boot}>
-        <Text style={styles.body}>{t(auth.language, 'vaultLocked')}</Text>
-        <Text style={styles.body}>{t(auth.language, 'vaultRetryHint')}</Text>
-        <CameraButton
-          title={t(auth.language, 'vaultRetry')}
-          onPress={() => {
-            setBooted(false);
-            setBootAttempt((value) => value + 1);
-          }}
-        />
-        <CameraButton
-          title={t(auth.language, 'signOut')}
-          tone="secondary"
-          onPress={() => void auth.logout()}
-        />
-      </View>
+      <RecordsLocked
+        retry={() => {
+          setBooted(false);
+          setBootAttempt((value) => value + 1);
+        }}
+      />
     );
   }
 
@@ -2006,21 +1990,7 @@ export default function ClinicApp() {
               />
             )}
             {body}
-            {auth.biometricOfferVisible && screen.id === 'home' && (
-              <View style={styles.offer}>
-                <Text style={styles.cardTitle}>{t(lang, 'biometricTitle')}</Text>
-                <CameraButton
-                  tone="clinic"
-                  title={t(lang, 'biometricYes')}
-                  onPress={() => void auth.enableBiometric()}
-                />
-                <CameraButton
-                  title={t(lang, 'biometricLater')}
-                  tone="secondary"
-                  onPress={() => void auth.dismissBiometricPrompt()}
-                />
-              </View>
-            )}
+            {screen.id === 'home' && <QuickSignInOffer lang={lang} />}
           </PageScroll>
         )}
         {canMeasure && screen.id === 'setup' && (
@@ -2154,14 +2124,6 @@ const styles = StyleSheet.create({
     borderTopColor: cameraColors.border,
   },
   root: { flex: 1, backgroundColor: cameraColors.background },
-  boot: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 12,
-    padding: 24,
-    backgroundColor: cameraColors.background,
-  },
   brand: { fontFamily: faces.bold, fontSize: 14, lineHeight: 20, color: clinicColors.ink },
   hero: { gap: 6, paddingVertical: 9 },
   eyebrow: { fontSize: 14, color: clinicColors.muted, fontFamily: faces.regular },
@@ -2200,13 +2162,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   caption: { fontFamily: faces.regular, color: cameraColors.muted, fontSize: 13, lineHeight: 20 },
-  offer: {
-    marginTop: 4,
-    padding: 14,
-    borderRadius: 16,
-    backgroundColor: clinicColors.soft,
-    gap: 8,
-  },
   content: {
     padding: 16,
     gap: 12,

@@ -3,7 +3,7 @@ import { androidBundle, fixture } from './androidFixture.mjs';
 
 // No credentials, native bridge, device files, backend or browser camera.
 // Reuse the real React Native screens, chart selectors, permissions and locks.
-const render = `
+const records = `
   import {createRoot} from 'react-dom/client';
   import {AuthFlow} from './src/ui/auth/AuthFlow';
   import {emptyVault,defaultSettings} from './src/clinic/types';
@@ -68,6 +68,8 @@ const render = `
   window.lab.grant=!window.deny;
   window.lab.variant=window.rehearsal?'rehearsal':'normal';
   const root=createRoot(document.querySelector('main'));
+`;
+const readyAccount = `
   const redraw=()=>root.render(<AuthFlow/>);
   const gate=(status)=>{window.auth.gate={status};redraw()};
   window.formError=(error)=>{window.auth.error=error;redraw()};
@@ -78,7 +80,7 @@ const render = `
   };
   const hideOffer=()=>{window.auth.biometricOfferVisible=false;redraw()};
   Object.assign(window.auth,{
-    login:()=>gate('ready'),register:()=>gate('ready'),sendReset:()=>gate('ready'),
+    login:()=>gate('ready'),
     biometricOfferVisible:!!window.offer, enableBiometric:hideOffer,dismissBiometricPrompt:hideOffer,
     unlockWithBiometric:()=>gate('ready'),
     logout:notice=>{window.auth.gate={status:'signed-out',notice};redraw()},clearMessages:()=>window.formError(null),
@@ -87,7 +89,7 @@ const render = `
   gate(window.signedOut?'signed-out':window.quickUnlock?'biometric-lock':'ready');
 `;
 
-export async function androidUiAssets() {
+export async function androidUiAssets({ entry = readyAccount, overrides = {} } = {}) {
   const fonts = await Promise.all(
     ['400Regular', '600SemiBold', '700Bold'].map(async (weight) => {
       const dir = 'node_modules/@expo-google-fonts/be-vietnam-pro/' + weight;
@@ -101,7 +103,7 @@ export async function androidUiAssets() {
       );
     }),
   );
-  const script = await androidBundle(render, {
+  const script = await androidBundle(records + entry, {
     '../../clinic/sampleBackup': `
       const samples=new Map();
       export const backUpSample=async uid=>{
@@ -125,6 +127,7 @@ export async function androidUiAssets() {
         if(window.lab.removeLogoError)throw Error('Logo is busy');
         logos.delete(uid);
       };`,
+    ...overrides,
   });
   return { fonts: fonts.join(''), script: fixture + '\n' + script };
 }
@@ -145,6 +148,8 @@ export function androidDocument(assets, options = {}) {
     assets.fonts +
     'body{margin:0;background:#f4f8f8}main{height:100dvh;display:flex;flex-direction:column}' +
     ':focus-visible{outline:3px solid #2852af!important;outline-offset:-3px}' +
+    'input[data-testid^="auth-"]:focus-visible{outline:none!important}' +
+    '[data-testid="access-content"] div:has(> input:focus-visible){box-shadow:inset 0 0 0 1px currentColor}' +
     '</style></head><body><main></main><script>' +
     script +
     '</script></body></html>'

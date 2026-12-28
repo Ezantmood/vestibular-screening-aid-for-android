@@ -31,7 +31,7 @@ import {
   saveLocalSession,
   type LocalSession,
 } from './localSession';
-import { loadLanguage, saveLanguage } from './language';
+import { loadLanguage, registrationSessionError, saveLanguage } from './language';
 import type { Lang } from '../clinic/types';
 import { audit, updateVault } from '../clinic/vault';
 import { firebaseConfigFromBundle } from './runtimeConfig';
@@ -47,6 +47,7 @@ type AuthContextValue = {
   language: Lang;
   changeLanguage: (language: Lang) => void;
   busy: boolean;
+  verificationUnsent: boolean;
   error: string | null;
   info: string | null;
   biometricOfferVisible: boolean;
@@ -69,12 +70,13 @@ function formError(message: string): Error {
   return Object.assign(new Error(message), { code: 'form' });
 }
 
-function freshSession(uid: string, previous: LocalSession | null, newLogin = false): LocalSession {
+function freshSession(uid: string, previous: LocalSession | null): LocalSession {
   const sameUser = previous?.uid === uid;
+  const at = Date.now();
   return {
     uid,
-    startedAtMs: sameUser && !newLogin ? previous.startedAtMs : Date.now(),
-    lastActivityMs: Date.now(),
+    startedAtMs: at,
+    lastActivityMs: at,
     biometricEnabled: sameUser ? previous.biometricEnabled : false,
     biometricPromptDismissed: sameUser ? previous.biometricPromptDismissed : false,
   };
@@ -113,6 +115,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clientRef.current?.setLanguage(language);
   }, [language]);
   const signingOut = useRef(false);
+  const accountRevision = useRef(0);
   const lastSavedActivity = useRef(0);
   const [authReady, setAuthReady] = useState(!boot.configured);
   const [sessionLoaded, setSessionLoaded] = useState(false);
@@ -123,7 +126,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [biometricUnlocked, setBiometricUnlocked] = useState(false);
   const [nowMs, setNowMs] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [request, setRequest] = useState<'sign-in' | 'action' | null>(null);
+  const busy = request !== null;
+  const [verificationUnsent, setVerificationUnsent] = useState(false);
   const [error, setError] = useState<string | null>(boot.bootError);
   const [info, setInfo] = useState<string | null>(null);
 
@@ -131,6 +136,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const client = clientRef.current;
     if (!boot.configured || !client) return;
     return client.watch((next) => {
+      accountRevision.current++;
       setAccount(next);
       setAuthReady(true);
     });
@@ -172,18 +178,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const persist = useCallback(async (session: LocalSession) => {
-    setLocal(session);
-    await saveLocalSession(session);
-  }, []);
-
   const logout = useCallback(
     async (nextNotice?: string) => {
+      accountRevision.current++;
       const exiting =
         clientRef.current && account?.emailVerified && local?.uid === account.uid
           ? account.uid
           : null;
       setNotice(nextNotice ?? null);
+      setVerificationUnsent(false);
       setError(null);
       setInfo(null);
       setBiometricUnlocked(false);
@@ -206,28 +209,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const rememberLogin = useCallback(
-    async (next: ClinicianAccount) => {
-      const session = freshSession(next.uid, local, true);
+    async (next: ClinicianAccount, registered = false) => {
+      const session = freshSession(next.uid, local);
+      // Keep the gate closed until the local session has been written.
+      try {
+        await saveLocalSession(session);
+      } catch {
+        setBiometricUnlocked(false);
+        setLocal(null);
+        setAccount(null);
+        await clearLocalSession().catch(() => undefined);
+        await clientRef.current?.logout().catch(() => undefined);
+        throw formError(
+          registered
+            ? registrationSessionError
+            : 'Chưa lưu được phiên trên máy. Kiểm tra dung lượng rồi thử lại.',
+        );
+      }
+      setLocal(session);
       setBiometricUnlocked(true);
       setNotice(null);
-      await persist(session);
     },
-    [local, persist],
+    [local],
   );
 
-  const run = useCallback(async (work: () => Promise<void>) => {
-    setBusy(true);
-    setError(null);
-    setInfo(null);
-    try {
-      await work();
-    } catch (caught) {
-      if (authErrorCode(caught) === 'form' && caught instanceof Error) setError(caught.message);
-      else setError(mapAuthError(authErrorCode(caught)));
-    } finally {
-      setBusy(false);
-    }
-  }, []);
+  const run = useCallback(
+    async (work: () => Promise<void>, kind: 'sign-in' | 'action' = 'action') => {
+      setRequest(kind);
+      setError(null);
+      setInfo(null);
+      try {
+        await work();
+      } catch (caught) {
+        if (authErrorCode(caught) === 'form' && caught instanceof Error) setError(caught.message);
+        else setError(mapAuthError(authErrorCode(caught)));
+      } finally {
+        setRequest(null);
+      }
+    },
+    [],
+  );
 
   const register = useCallback(
     (email: string, password: string, confirm: string) =>
@@ -237,11 +258,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const client = clientRef.current;
         if (!client) throw formError('Chưa có cấu hình Firebase.');
         const next = await client.register(normalizeEmail(email), password);
-        await rememberLogin(next.account);
+        await rememberLogin(next.account, true);
+        setVerificationUnsent(!next.verificationSent);
         if (!next.verificationSent) {
           throw formError('Tài khoản đã tạo, nhưng email xác nhận chưa gửi được. Hãy bấm gửi lại.');
         }
-      }),
+      }, 'sign-in'),
     [rememberLogin, run],
   );
 
@@ -254,7 +276,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (!client) throw formError('Chưa có cấu hình Firebase.');
         const next = await client.login(normalizeEmail(email), password);
         await rememberLogin(next);
-      }),
+        setVerificationUnsent(false);
+      }, 'sign-in'),
     [rememberLogin, run],
   );
 
@@ -281,6 +304,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const client = clientRef.current;
         if (!client) return;
         await client.sendVerification();
+        setVerificationUnsent(false);
         setInfo('Đã gửi lại email xác nhận.');
       }),
     [run],
@@ -302,54 +326,65 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [run],
   );
 
-  const unlockWithBiometric = useCallback(
-    () =>
+  // A device prompt can outlive the session that requested it. Never publish
+  // a late choice, or show success while its local write can still fail.
+  const biometricAction = useCallback(
+    (action: 'unlock' | 'enable' | 'later') =>
       run(async () => {
-        const result = await LocalAuthentication.authenticateAsync({
-          promptMessage: language === 'en' ? 'Quick sign-in' : 'Đăng nhập nhanh',
-          cancelLabel: language === 'en' ? 'Use password' : 'Dùng mật khẩu',
-          disableDeviceFallback: true,
-        });
-        if (!result.success) {
-          setError('Chưa mở khóa được bằng sinh trắc học.');
-          return;
+        if (!account?.emailVerified || local?.uid !== account.uid) return;
+        const revision = accountRevision.current;
+        const unlock = action === 'unlock';
+        const en = language === 'en';
+        if (action !== 'later') {
+          const result = await LocalAuthentication.authenticateAsync({
+            promptMessage: unlock
+              ? en
+                ? 'Quick sign-in'
+                : 'Đăng nhập nhanh'
+              : en
+                ? 'Enable quick sign-in'
+                : 'Bật đăng nhập nhanh',
+            cancelLabel: en ? 'Cancel' : 'Hủy',
+            disableDeviceFallback: true,
+          });
+          if (revision !== accountRevision.current) return;
+          if (!result.success) {
+            setError(
+              unlock ? 'Chưa mở khóa được bằng sinh trắc học.' : 'Chưa bật đăng nhập nhanh.',
+            );
+            return;
+          }
         }
         const at = Date.now();
-        setBiometricUnlocked(true);
-        setNowMs(at);
-        if (account && local?.uid === account.uid) {
-          await persist({ ...local, lastActivityMs: at });
+        if (sessionExpired(local.lastActivityMs, at)) {
+          setNowMs(at);
+          return;
+        }
+        const next = {
+          ...local,
+          lastActivityMs: at,
+          biometricEnabled: action === 'enable' || local.biometricEnabled,
+          biometricPromptDismissed: true,
+        };
+        try {
+          await saveLocalSession(next);
+        } catch {
+          if (revision === accountRevision.current)
+            setError('Chưa lưu được lựa chọn. Hãy thử lại.');
+          return;
+        }
+        if (revision !== accountRevision.current) return;
+        setLocal(next);
+        if (unlock) {
+          setBiometricUnlocked(true);
+          setNowMs(at);
         }
       }),
-    [account, language, local, persist, run],
+    [account, language, local, run],
   );
-
-  const enableBiometric = useCallback(
-    () =>
-      run(async () => {
-        const result = await LocalAuthentication.authenticateAsync({
-          promptMessage: language === 'en' ? 'Enable quick sign-in' : 'Bật đăng nhập nhanh',
-          cancelLabel: language === 'en' ? 'Cancel' : 'Hủy',
-          disableDeviceFallback: true,
-        });
-        if (!result.success || !account) return;
-        const session = freshSession(account.uid, local);
-        session.biometricEnabled = true;
-        session.biometricPromptDismissed = true;
-        session.lastActivityMs = Date.now();
-        await persist(session);
-      }),
-    [account, language, local, persist, run],
-  );
-
-  const dismissBiometricPrompt = useCallback(async () => {
-    if (!account) return;
-    const session = freshSession(account.uid, local);
-    session.biometricPromptDismissed = true;
-    session.lastActivityMs =
-      local?.uid === account.uid ? local.lastActivityMs : session.lastActivityMs;
-    await persist(session);
-  }, [account, local, persist]);
+  const unlockWithBiometric = useCallback(() => biometricAction('unlock'), [biometricAction]);
+  const enableBiometric = useCallback(() => biometricAction('enable'), [biometricAction]);
+  const dismissBiometricPrompt = useCallback(() => biometricAction('later'), [biometricAction]);
 
   const markActivity = useCallback(() => {
     if (!account || signingOut.current) return;
@@ -375,7 +410,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [account]);
 
-  const sameSession = account !== null && local?.uid === account.uid;
+  // The account listener may report the same UID as a leftover local session
+  // before the new sign-in has completed its own write.
+  const sameSession = request !== 'sign-in' && account !== null && local?.uid === account.uid;
   const idleExpired =
     sameSession && local !== null && nowMs > 0 && sessionExpired(local.lastActivityMs, nowMs);
 
@@ -412,6 +449,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email: account?.email ?? null,
       uid: account?.uid ?? null,
       busy,
+      verificationUnsent,
       error,
       info,
       biometricOfferVisible:
@@ -447,6 +485,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       biometricHardware,
       biometricReady,
       busy,
+      verificationUnsent,
       dismissBiometricPrompt,
       enableBiometric,
       error,

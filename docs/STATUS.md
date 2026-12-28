@@ -22,7 +22,7 @@ profiles clears it. A changed NPC example hides the old distance and PDF until
 applied. The approved two-colour balance mark is the default on both Web
 sites and their PDF charts. Custom clinic logos are preserved.
 
-Android UI phase 4 is under review. B + C revisions 1–3 are approved. Find records
+Android UI phase 4 is under review. B + C revisions 1–4 are approved. Find records
 lists permitted active records, filters by name or ID and opens history inline.
 New records start with name and birth date. Detail and review retain identity.
 Six collapsed guides and a separate NPC have playback and manual steps.
@@ -34,15 +34,20 @@ reduced motion, data controls, permissions, activity and feedback. Navigation
 and save sounds are independent per account and default to off. Camera entry,
 controls, timing export and exit stay silent.
 
-Revision 4 awaits owner review. Browse visits inline and filter the full history
+Browse visits inline and filter the full history
 by notes. Unverified visits retain their original notes without metrics or PDF.
 The editor checks duplicate records, keeps drafts on failure and refuses stale
 writes. Deletion offers an immediate undo and the existing 30-day recovery.
-Run `npm run test:android-ui`, `npm run test:android-records`,
+
+Revision 5 awaits owner review. Sign-in, registration, email checks, password
+reset, quick unlock and locked records have distinct retry paths. A failed
+local session write keeps records closed. Expiry cancels pending quick unlock.
+Run `npm run test:android-access`, `npm run test:android-ui`, `npm run test:android-records`,
 `npm run test:android-settings`, `npm run test:android-source` and
 `npm run test:android-store` for simulated navigation, audio, 48 dp targets,
 both languages, 200% text, interruptions and chart isolation.
-Redmi upgrade, keyboard, TalkBack, audio and camera timing need device checks.
+Real account email, Redmi upgrade, biometrics, keyboard, TalkBack, audio
+and camera timing need separate checks.
 
 Run `npm run web` for the loopback-only simulation. This separate browser
 entry has no dependency on Camera2, credentials or record storage. Use

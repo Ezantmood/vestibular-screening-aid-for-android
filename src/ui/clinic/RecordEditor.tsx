@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ComponentProps } from 'react';
+import { useRef, useState, type ComponentProps } from 'react';
 import {
   Keyboard,
   Pressable,
@@ -22,6 +22,7 @@ import {
 import { patientFieldError } from '../../clinic/rules';
 import type { Lang, Patient } from '../../clinic/types';
 import { Field } from './bits';
+import { useFieldReveal } from '../components/useFieldReveal';
 import { Action, Choice, Note, s } from './SettingControls';
 import { useBackGuard, type BackGuard } from './settingsTask';
 import { PageScroll } from './navigation';
@@ -62,7 +63,7 @@ export function RecordEditor({
   save,
 }: Props) {
   const vi = lang === 'vi';
-  const { width, height, fontScale } = useWindowDimensions();
+  const { width, fontScale } = useWindowDimensions();
   const wideChoice = fontScale > 1.3 || width / fontScale < 320;
   const [initial] = useState(patient);
   const [original] = useState(() => recordDraft(initial, lang));
@@ -78,34 +79,10 @@ export function RecordEditor({
   const code = useRef<TextInput>(null);
   const notes = useRef<TextInput>(null);
   const dateHint = vi ? 'Ngày sinh' : 'Date of birth';
-  const { scroll } = navigation;
-
-  // Focusing an input scrolls it independently of its error. Centre both using the
-  // first card's coordinates, even while the keyboard changes the scroll offset.
-  const revealError = useCallback(() => {
-    if (error !== 'name' && error !== 'birthDate') return;
-    const group = error === 'name' ? nameGroup : birthGroup;
-    const card = basics.current;
-    const page = scroll.current;
-    if (!card || !page) return;
-    page.getNativeScrollRef()?.measureInWindow((_x, _y, _w, available) => {
-      if (page !== scroll.current || card !== basics.current || !available) return;
-      group.current?.measureLayout(card, (_, y, _width, h) => {
-        if (page !== scroll.current || card !== basics.current || !h) return;
-        const space = Math.max(0, (available - h) / 2);
-        page.scrollTo({ y: Math.max(0, styles.page.padding + y - space), animated: false });
-      });
-    });
-  }, [error, scroll]);
-  useEffect(() => {
-    if (error !== 'name' && error !== 'birthDate') return;
-    const frame = requestAnimationFrame(revealError);
-    const keyboard = Keyboard.addListener('keyboardDidShow', revealError);
-    return () => {
-      cancelAnimationFrame(frame);
-      keyboard.remove();
-    };
-  }, [error, width, height, fontScale, revealError]);
+  const revealError = useFieldReveal(
+    { scroll: navigation.scroll, content: basics, inset: styles.page.padding },
+    error === 'name' ? nameGroup : error === 'birthDate' ? birthGroup : null,
+  );
 
   function edit(patch: Partial<PatientDraft>) {
     if (busy) return;
