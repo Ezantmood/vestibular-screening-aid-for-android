@@ -1,7 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-<rect width="48" height="48" rx="14" fill="#006d68"/>
-<path d="M5.8 24Q24 2 42.2 24Q24 46 5.8 24Z" stroke="#fff" stroke-width="2.45" fill="none"/>
-<circle cx="24" cy="24" r="6.9" fill="#a2f3d8"/>
-<circle cx="24" cy="24" r="3.4" fill="#005751"/>
-<circle cx="26.5" cy="21.6" r="1.6" fill="#fff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Vestibular Screening Aid — Cân bằng">
+  <title>Vestibular Screening Aid — Cân bằng</title>
+  <path fill="#2B4289" d="M10 38C7 35 10 30 15 31C26 32 43 43 51 52C57 58 61 64 65 71C72 55 87 33 106 22C111 19 118 19 119 24C120 28 116 31 113 33C96 45 80 67 73 84C71 90 67 93 62 92C58 92 56 89 54 84C46 63 28 47 14 41Z"/>
+  <path fill="#2B4289" d="M19 92C21 89 24 90 27 91C46 101 77 103 102 87C107 84 111 85 113 89C115 93 110 98 105 101C76 118 42 111 22 98C19 96 17 94 19 92Z"/>
+  <path fill="#D17425" d="M63 16C71 16 77 21 77 28C78 36 71 43 63 43C55 43 50 38 50 30C50 23 55 17 63 16Z"/>
 </svg>

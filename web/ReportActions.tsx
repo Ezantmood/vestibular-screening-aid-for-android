@@ -3,7 +3,15 @@ import { Download, ExternalLink, Share2 } from 'lucide-react';
 import { tr } from './ui';
 import type { PrintJob } from './pdf';
 
-export function ReportActions({ job, sound }: { job: PrintJob; sound: boolean }) {
+export function ReportActions({
+  job,
+  sound,
+  secondary,
+}: {
+  job: PrintJob;
+  sound: boolean;
+  secondary?: boolean;
+}) {
   const tx = tr(job.lang);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
@@ -82,7 +90,12 @@ export function ReportActions({ job, sound }: { job: PrintJob; sound: boolean })
             {tx('Share', 'Chia sẻ')}
           </button>
         )}
-        <button data-testid="pdf" disabled={busy} onClick={() => void savePdf()}>
+        <button
+          data-testid="pdf"
+          className={secondary ? 'secondary' : undefined}
+          disabled={busy}
+          onClick={() => void savePdf()}
+        >
           <Download />
           {busy ? tx('Preparing…', 'Đang tạo…') : tx('Download PDF', 'Tải PDF')}
         </button>

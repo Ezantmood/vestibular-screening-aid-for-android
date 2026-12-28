@@ -13,24 +13,17 @@ export function signInPage(vi, status, preview = false) {
   );
   const message = status === 429 ? limited : status === 401 ? invalid : '';
   const fields = {
-    variant: preview ? 'clinic-gate' : '',
-    step: '',
+    step: tx('Simulation', 'Mô phỏng'),
     invalid: message ? 'true' : 'false',
     symbol: symbol.replace('<svg ', '<svg aria-hidden="true" '),
     lang: tx('en-AU', 'vi'),
     otherLang: tx('vi', 'en-AU'),
     otherUrl: tx('/?lang=vi', '/'),
     other: tx('Tiếng Việt', 'English'),
-    mode: tx('Simulation', 'Mô phỏng'),
-    title: tx('Reviewer access', 'Truy cập đánh giá'),
-    heading: tx('Six eye movement tests and NPC', 'Sáu bài vận nhãn và NPC'),
-    description: tx(
-      'Use sample profiles, compare eye traces and download a report. No camera is needed.',
-      'Chọn hồ sơ mẫu, so sánh đường chuyển động mắt và tải báo cáo. Không cần camera.',
-    ),
+    title: tx('Eye movement tests', 'Kiểm tra vận nhãn'),
     instruction: tx(
-      'Enter the code shared by the project team to open a 30-minute review session.',
-      'Nhập mã do nhóm dự án cung cấp để mở phiên đánh giá trong 30 phút.',
+      'Enter the access code for a 30-minute session with sample profiles. No camera needed.',
+      'Nhập mã để dùng hồ sơ mẫu trong 30 phút. Không cần camera.',
     ),
     label: tx('Access code', 'Mã truy cập'),
     button: tx('Open simulation', 'Mở bản mô phỏng'),
@@ -43,17 +36,8 @@ export function signInPage(vi, status, preview = false) {
   };
   if (preview)
     Object.assign(fields, {
-      step:
-        '<span class="step">' +
-        tx('Step 1 of 2 · Private preview', 'Bước 1/2 · Bản thử riêng') +
-        '</span>',
-      mode: tx('Technical preview', 'Bản thử kỹ thuật'),
+      step: tx('Step 1 of 2 · Private preview', 'Bước 1/2 · Bản thử riêng'),
       title: tx('Access the workspace', 'Mở phiên thử'),
-      heading: tx('Camera and clinician workspace', 'Camera và hồ sơ thử nghiệm'),
-      description: tx(
-        'Use fictional records only. Camera access is optional and requires permission.',
-        'Chỉ dùng hồ sơ giả lập. Camera chỉ hoạt động khi bạn cấp quyền.',
-      ),
       instruction: tx(
         'Enter the technical access code to open a 30-minute session. Next, sign in with a verified test account.',
         'Mã truy cập mở phiên 30 phút. Bước tiếp theo là đăng nhập bằng tài khoản thử đã xác minh.',

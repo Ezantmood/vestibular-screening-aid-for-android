@@ -1,8 +1,14 @@
 import { PDFDocument, rgb, type PDFFont } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
+import symbol from './symbol.svg';
 import { flagLabel, testInfo, t } from '../src/clinic/copy';
 import { colours, tracePath } from '../src/clinic/design';
-import { metricText, resultMetricLabel, traceAxes } from '../src/clinic/reportValues';
+import {
+  hasMetricValue,
+  metricText,
+  resultMetricLabel,
+  traceAxes,
+} from '../src/clinic/reportValues';
 import type { ExamSession, Lang } from '../src/clinic/types';
 import { chartData, qualityName, seriesName, tr } from './ui';
 import type { DisplaySample } from '../src/clinic/assessment';
@@ -43,6 +49,14 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
   const simulation = source === 'simulation';
   if (
     !rows.length ||
+    (simulation &&
+      (new Set(rows.map((r) => r.testId)).size !== rows.length ||
+        rows.some(
+          (r) =>
+            r.normGroup !== rows[0].normGroup ||
+            (r.testId === 'npc' &&
+              (rows.length !== 1 || (r.quality !== 'INVALID' && r.npcCm === null))),
+        ))) ||
     rows.some(
       (r) =>
         r.source !== source ||
@@ -87,6 +101,12 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       : !simulation && logo?.startsWith('data:image/jpeg;base64,')
         ? await doc.embedJpg(logo)
         : null;
+  // Read the same bundled paths as the Web header. A custom clinic image still takes priority.
+  const mark = new DOMParser().parseFromString(symbol, 'image/svg+xml');
+  const paths = Array.from(mark.querySelectorAll('path'), (path) => ({
+    d: path.getAttribute('d')!,
+    fill: hex(path.getAttribute('fill')!),
+  }));
   doc.setTitle(label + ' | Vestibular Screening Aid');
   doc.setAuthor('Vestibular Screening Aid');
   doc.setLanguage(lang === 'vi' ? 'vi' : 'en-AU');
@@ -144,16 +164,8 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       const fit = logoImg.scaleToFit(50, 33);
       page.drawImage(logoImg, { x: edge, y: H - 61, width: fit.width, height: fit.height });
     } else {
-      page.drawEllipse({
-        x: edge + 18,
-        y: H - 45,
-        xScale: 17,
-        yScale: 11,
-        borderWidth: 2,
-        borderColor: hex(green),
-      });
-      page.drawCircle({ x: edge + 18, y: H - 45, size: 6, color: hex(green) });
-      page.drawCircle({ x: edge + 20, y: H - 42, size: 1.65, color: rgb(1, 1, 1) });
+      for (const { d, fill } of paths)
+        page.drawSvgPath(d, { x: edge, y: H - 26, scale: 38 / 128, color: fill });
     }
     word(brand, edge + (logoImg ? 58 : 46), 35, 14, ink, bold, 288);
     box(W - edge - 150, 29, 150, 32, pale);
@@ -200,7 +212,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       bold,
       220,
     );
-    if (session.signal)
+    if (session.signal && !(invalid && simulation))
       word(
         (session.signal.observedMs / 1000).toFixed(1) +
           ' s  /  ' +
@@ -301,7 +313,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
           valueX - edge - 15,
         );
         word(metricText(lang, row), valueX, cursor + 7, 9.8, ink, bold, 157);
-        if (simulation)
+        if (simulation && hasMetricValue(row))
           word(
             row.flag === 'unscored' ? '—' : flagLabel(lang, row.flag),
             edge + 424,
@@ -341,10 +353,15 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
     if (limited)
       cursor =
         paragraph(
-          tx(
-            'Only supported intervals are analysed. Missing intervals are left blank.',
-            'Chỉ phân tích đoạn có đủ dữ liệu. Khoảng mất tín hiệu được để trống.',
-          ),
+          simulation && session.testId === 'npc'
+            ? tx(
+                'The signal gap obscures the break. Break and recovery times are unavailable.',
+                'Gián đoạn trùng lúc mất hội tụ. Không xác định được hai mốc thời gian.',
+              )
+            : tx(
+                'Only supported intervals are analysed. Missing intervals are left blank.',
+                'Chỉ phân tích đoạn có đủ dữ liệu. Khoảng mất tín hiệu được để trống.',
+              ),
           cursor,
           9.5,
           width,
@@ -354,15 +371,15 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
     if (cursor > 739) throw new Error('Report too long for one page');
     rule(746);
     paragraph(
-      simulation
+      invalid
         ? tx(
-            'Colours use trial thresholds. The curves show relative positions.',
-            'Màu chỉ ngưỡng thử nghiệm. Đường biểu diễn vị trí tương đối.',
+            'No metrics or curves are available for this test.',
+            'Bài này không có chỉ số hoặc đồ thị kết quả.',
           )
-        : invalid
+        : simulation
           ? tx(
-              'No metrics or curves are reported for this recording.',
-              'Lượt ghi này không có chỉ số hoặc đồ thị kết quả.',
+              'Colours use trial thresholds. The curves show relative positions.',
+              'Màu chỉ ngưỡng thử nghiệm. Đường biểu diễn vị trí tương đối.',
             )
           : tx(
               'The curves show relative positions. Clinical grading is disabled.',

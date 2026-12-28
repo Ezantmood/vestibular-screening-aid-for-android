@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
-  CameraOff,
   ChevronDown,
   CircleHelp,
   ClipboardList,
@@ -25,8 +24,23 @@ import { SampleReport } from './SampleReport';
 import { Details, Mark, Modal, TestMenu, tr, useTestMenu } from './ui';
 
 watchReviewSession();
+const gated = !!document.querySelector('meta[name=review-remaining]');
 const sampleProfiles = ['Alex Taylor', 'Minh Nguyễn', 'Sam Lee'];
-type Screen = 'home' | 'prepare' | 'run' | 'report';
+type View =
+  | { screen: 'home' | 'report' }
+  | {
+      screen: 'prepare' | 'run';
+      plan: ClinicTestId[];
+      current: ClinicTestId;
+      scenario: Scenario;
+      fromReport: boolean;
+    };
+
+type SampleSet = {
+  plan: ClinicTestId[];
+  rows: SimulationResult[];
+  selected: SimulationResult;
+};
 type Popup = 'guide' | 'options' | 'leave' | 'profile' | null;
 function Simulation() {
   const [lang, setLang] = useState<Lang>(
@@ -35,50 +49,20 @@ function Simulation() {
   const tx = tr(lang);
   const menu = useTestMenu();
   const { restoreFocus } = menu;
-  const [screen, setScreen] = useState<Screen>('home');
+  const [view, setView] = useState<View>({ screen: 'home' });
   const [popup, setPopup] = useState<Popup>(null);
   const [profile, setProfile] = useState(0);
-  const [scenario, setScenario] = useState<Scenario>('complete');
   const [sound, setSound] = useState(false);
-  const [plan, setPlan] = useState<ClinicTestId[]>(['smooth-pursuit']);
-  const [results, setResults] = useState<SimulationResult[]>([]);
-  const [index, setIndex] = useState(0);
-  const [last, setLast] = useState<SimulationResult[]>([]);
-  const [lastPlan, setLastPlan] = useState<ClinicTestId[]>([]);
-  const [retaking, setRetaking] = useState(false);
-  const current = plan[index];
+  const [report, setReport] = useState<SampleSet | null>(null);
   const name = sampleProfiles[profile];
-  const begin = (list: ClinicTestId[]) => {
-    setPlan(list);
-    setIndex(0);
-    setScenario('complete');
-    setResults([]);
-    setRetaking(false);
-    setScreen('prepare');
+  const begin = (plan: ClinicTestId[], current = plan[0], fromReport = false) =>
+    setView({ screen: 'prepare', plan, current, scenario: 'complete', fromReport });
+  // Keep the current report intact while preparing or stopping a new attempt.
+  const update = (plan: ClinicTestId[], previous: SimulationResult[], result: SimulationResult) => {
+    setReport({ plan, rows: replaceTrial(previous, plan, result), selected: result });
+    setView({ screen: 'report' });
   };
-  const update = (result: SimulationResult) => {
-    const changed = replaceTrial(results, plan, result);
-    setResults(changed);
-    setLast(changed);
-    setLastPlan(plan);
-  };
-  const finish = () => {
-    update(simulateTrial(current, scenario, profile === 2 ? 'older-adult' : 'adult'));
-    setScreen('report');
-  };
-  const repeat = (id: ClinicTestId) => {
-    setIndex(plan.indexOf(id));
-    setScenario('complete');
-    setRetaking(true);
-    setScreen('prepare');
-  };
-  const home = () => setScreen('home');
-  const resume = () => {
-    setPlan(lastPlan);
-    setIndex(0);
-    setResults(last);
-    setScreen('report');
-  };
+  const home = () => setView({ screen: 'home' });
   useEffect(() => {
     document.documentElement.lang = lang === 'en' ? 'en-AU' : 'vi';
     document.title = tx(
@@ -87,18 +71,24 @@ function Simulation() {
     );
   }, [lang, tx]);
   useEffect(() => {
-    if (screen === 'home' && restoreFocus()) return;
+    if (view.screen === 'home' && restoreFocus()) return;
     window.scrollTo({ top: 0, behavior: 'instant' });
     document.querySelector<HTMLElement>('main')?.focus({ preventScroll: true });
-  }, [screen, index, restoreFocus]);
-  if (screen === 'run')
+  }, [view.screen, report?.selected.testId, restoreFocus]);
+  if (view.screen === 'run')
     return (
       <Stage
         lang={lang}
-        test={current}
-        scenario={scenario}
-        finish={finish}
-        cancel={() => setScreen('prepare')}
+        test={view.current}
+        scenario={view.scenario}
+        finish={() =>
+          update(
+            view.plan,
+            view.fromReport && report ? report.rows : [],
+            simulateTrial(view.current, view.scenario, profile === 2 ? 'older-adult' : 'adult'),
+          )
+        }
+        cancel={() => setView({ ...view, screen: 'prepare' })}
       />
     );
   const help = () => setPopup('guide');
@@ -111,12 +101,6 @@ function Simulation() {
       <header className="top">
         <div className="wrap top-row">
           <Mark lang={lang} reset={home} />
-          {screen !== 'home' && (
-            <div className="mode">
-              <CameraOff />
-              {tx('Simulation', 'Mô phỏng')}
-            </div>
-          )}
           <nav aria-label={tx('Workspace tools', 'Công cụ')}>
             <button className="plain" onClick={help} aria-label={tx('Review guide', 'Hướng dẫn')}>
               <CircleHelp />
@@ -151,13 +135,19 @@ function Simulation() {
         </div>
       </header>
       <main tabIndex={-1} className="wrap workspace" id="main">
-        {screen === 'home' && (
+        {view.screen === 'home' && (
           <>
             <TestMenu
               menu={menu}
               lang={lang}
               start={begin}
-              done={last.filter((r) => r.quality !== 'INVALID').map((r) => r.testId)}
+              done={
+                report?.rows
+                  .filter(
+                    (r) => r.quality !== 'INVALID' && (r.testId !== 'npc' || r.npcCm !== null),
+                  )
+                  .map((r) => r.testId) ?? []
+              }
               profile={
                 <button
                   className="profile"
@@ -173,8 +163,15 @@ function Simulation() {
                 </button>
               }
             />
-            {last.length > 0 && (
-              <button className="recent secondary" onClick={resume}>
+            {report && (
+              <button
+                className="recent secondary"
+                id="latest-report"
+                onClick={(event) => {
+                  menu.remember(event.currentTarget);
+                  setView({ screen: 'report' });
+                }}
+              >
                 <ClipboardList />
                 {tx('Latest report', 'Báo cáo gần nhất')}
                 <ArrowRight />
@@ -182,38 +179,75 @@ function Simulation() {
             )}
           </>
         )}
-        {screen === 'prepare' && (
+        {view.screen === 'prepare' && (
           <Details
             lang={lang}
-            id={current}
-            number={plan.length > 1 ? index + 1 + ' / ' + plan.length : undefined}
-            start={() => setScreen('run')}
-            back={retaking ? () => setScreen('report') : home}
+            profile={name}
+            id={view.current}
+            number={
+              view.plan.length > 1
+                ? view.plan.indexOf(view.current) + 1 + ' / ' + view.plan.length
+                : undefined
+            }
+            start={() => setView({ ...view, screen: 'run' })}
+            backToReport={view.fromReport}
+            back={view.fromReport ? () => setView({ screen: 'report' }) : home}
           >
-            <label className="control">
-              {tx('Sample signal', 'Tín hiệu mẫu')}
-              <select
-                value={scenario}
-                data-testid="scenario"
-                onChange={(e) => setScenario(e.target.value as Scenario)}
-              >
-                <option value="complete">{tx('Complete', 'Đầy đủ')}</option>
-                <option value="gap">{tx('Brief interruption', 'Gián đoạn ngắn')}</option>
-                <option value="lost">{tx('No signal', 'Mất tín hiệu')}</option>
-              </select>
-            </label>
+            <fieldset
+              className="signal-choice"
+              data-testid="scenario"
+              aria-describedby="signal-help"
+            >
+              <legend>{tx('Sample signal', 'Tín hiệu mẫu')}</legend>
+              <div>
+                {(['complete', 'gap', 'lost'] as const).map((signal) => (
+                  <label key={signal} className={signal === view.scenario ? 'chosen' : undefined}>
+                    <input
+                      name="signal"
+                      type="radio"
+                      value={signal}
+                      data-testid={'signal-' + signal}
+                      checked={signal === view.scenario}
+                      onChange={() => setView({ ...view, scenario: signal })}
+                    />
+                    {signal === 'complete'
+                      ? tx('Complete', 'Đầy đủ')
+                      : signal === 'gap'
+                        ? tx('Interrupted', 'Gián đoạn')
+                        : tx('No signal', 'Mất tín hiệu')}
+                  </label>
+                ))}
+              </div>
+              <small role="status" id="signal-help">
+                {view.scenario === 'complete'
+                  ? tx(
+                      'Both eyes have sample data throughout the test.',
+                      'Có dữ liệu mẫu của cả hai mắt trong suốt bài.',
+                    )
+                  : view.scenario === 'gap'
+                    ? tx(
+                        'Both traces will have a gap where data is missing.',
+                        'Đồ thị hai mắt sẽ để trống đoạn thiếu tín hiệu.',
+                      )
+                    : tx(
+                        'No curves or metrics will be generated.',
+                        'Bài này sẽ không có đồ thị hoặc chỉ số.',
+                      )}
+              </small>
+            </fieldset>
           </Details>
         )}
-        {screen === 'report' && results.length > 0 && (
+        {view.screen === 'report' && report && (
           <SampleReport
             lang={lang}
             profile={name}
-            results={results}
-            initial={current}
-            plan={plan}
-            repeat={repeat}
+            results={report.rows}
+            entry={report.selected}
+            select={(selected) => setReport({ ...report, selected })}
+            plan={report.plan}
+            repeat={(id) => begin(report.plan, id, true)}
             home={home}
-            save={update}
+            save={(result) => update(report.plan, report.rows, result)}
             sound={sound}
           />
         )}
@@ -230,7 +264,7 @@ function Simulation() {
         </a>
       </footer>
       {popup === 'guide' && (
-        <Modal lang={lang} title={tx('Review guide', 'Hướng dẫn đánh giá')} close={close}>
+        <Modal lang={lang} title={tx('Simulation guide', 'Hướng dẫn mô phỏng')} close={close}>
           <BookOpen className="modal-glyph" />
           <ol>
             <li>
@@ -265,8 +299,8 @@ function Simulation() {
         <Modal lang={lang} title={tx('Sample profiles', 'Hồ sơ mẫu')} close={close}>
           <p>
             {tx(
-              'These are fictional. Switching profiles clears the current set.',
-              'Các hồ sơ đều là giả lập. Đổi hồ sơ sẽ xóa bộ kết quả hiện tại.',
+              'These profiles are for simulation only. Switching profiles clears the current results.',
+              'Hồ sơ chỉ dùng để mô phỏng. Đổi hồ sơ sẽ xóa kết quả hiện tại.',
             )}
           </p>
           {sampleProfiles.map((p, i) => (
@@ -278,10 +312,8 @@ function Simulation() {
                 if (i !== profile) {
                   menu.reset();
                   setProfile(i);
-                  setLast([]);
-                  setResults([]);
-                  setPlan(['smooth-pursuit']);
-                  setIndex(0);
+                  setReport(null);
+                  home();
                 }
                 close();
               }}
@@ -293,7 +325,7 @@ function Simulation() {
         </Modal>
       )}
       {popup === 'options' && (
-        <Modal lang={lang} title={tx('Settings', 'Cài đặt')} close={close}>
+        <Modal lang={lang} title={tx('Simulation settings', 'Cài đặt mô phỏng')} close={close}>
           <label className="control">
             {tx('Language', 'Ngôn ngữ')}
             <select value={lang} onChange={(e) => setLang(e.target.value as Lang)}>
@@ -315,20 +347,25 @@ function Simulation() {
         </Modal>
       )}
       {popup === 'leave' && (
-        <Modal lang={lang} title={tx('End this session?', 'Kết thúc phiên này?')} close={close}>
+        <Modal lang={lang} title={tx('End this simulation?', 'Kết thúc mô phỏng?')} close={close}>
           <p>
-            {tx(
-              'This clears the current sample data. Enter your access code to return.',
-              'Thao tác sẽ xóa dữ liệu mẫu hiện có. Dùng mã truy cập để vào lại.',
-            )}
+            {gated
+              ? tx(
+                  'This clears the current sample data. Enter your access code to return.',
+                  'Thao tác sẽ xóa dữ liệu mẫu hiện có. Dùng mã truy cập để vào lại.',
+                )
+              : tx(
+                  'This clears all sample results and resets your settings.',
+                  'Thao tác sẽ xóa kết quả mẫu và đặt lại cài đặt.',
+                )}
           </p>
           <form
             method="post"
             action="/logout"
             onSubmit={(event) => {
-              if (!document.querySelector('meta[name=review-remaining]')) {
+              if (!gated) {
                 event.preventDefault();
-                location.replace('/');
+                location.reload();
               }
             }}
           >

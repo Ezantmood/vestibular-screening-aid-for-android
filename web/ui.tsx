@@ -5,6 +5,12 @@ import {
   Check,
   ChevronRight,
   Clock3,
+  UserRound,
+  AudioLines,
+  TriangleAlert,
+  CircleSlash,
+  Info,
+  CirclePause,
   Layers3,
   List,
   ChevronDown,
@@ -232,7 +238,8 @@ export function TestMenu({
       </span>
       {done.includes(id) && (
         <span className="complete">
-          <Check aria-hidden="true" /> {tx('Completed', 'Đã xong')}
+          <Check aria-hidden="true" />{' '}
+          {simulation ? tx('Played', 'Đã chạy') : tx('Completed', 'Đã xong')}
         </span>
       )}
       <ChevronRight className="tile-chevron" aria-hidden="true" />
@@ -295,6 +302,67 @@ export function TestMenu({
   );
 }
 
+export function SamplePage({
+  lang,
+  id,
+  number,
+  profile,
+  back,
+  backToReport,
+  children,
+}: {
+  lang: Lang;
+  id: ClinicTestId;
+  number?: string;
+  profile: string;
+  back: () => void;
+  backToReport?: boolean;
+  children: ReactNode;
+}) {
+  const tx = tr(lang);
+  return (
+    <section className="task-page sample-page">
+      <div className="sample-nav">
+        <GoBack
+          lang={lang}
+          onClick={back}
+          label={backToReport ? tx('Back to report', 'Về báo cáo') : undefined}
+        />
+        <span className="mode">
+          <CameraOff aria-hidden="true" />
+          {tx('Simulation', 'Mô phỏng')}
+        </span>
+      </div>
+      <div className="task-panel sample-sheet">
+        <div className="sample-title">
+          <TestGlyph id={id} />
+          <div>
+            <span className="overline">
+              {number
+                ? tx('Test ', 'Bài ') + number
+                : id === 'npc'
+                  ? tx('Separate test', 'Bài độc lập')
+                  : tx('Single test', 'Bài lẻ')}
+            </span>
+            <h1>{testInfo(lang, id).title}</h1>
+          </div>
+        </div>
+        <div className="sample-meta">
+          <span data-testid="sample-name">
+            <UserRound aria-hidden="true" />
+            {tx('Sample profile', 'Hồ sơ mẫu')} <b>{profile}</b>
+          </span>
+          <span>
+            <Clock3 aria-hidden="true" />
+            {tx('10 seconds', '10 giây')}
+          </span>
+        </div>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 export function Details({
   lang,
   id,
@@ -302,7 +370,9 @@ export function Details({
   start,
   back,
   children,
-  simulation = true,
+  simulation,
+  profile,
+  backToReport,
 }: {
   lang: Lang;
   id: ClinicTestId;
@@ -310,11 +380,13 @@ export function Details({
   start: () => void;
   back: () => void;
   children?: ReactNode;
-  simulation?: boolean;
-}) {
+} & (
+  | { simulation: false; profile?: never; backToReport?: never }
+  | { simulation?: true; profile: string; backToReport?: boolean }
+)) {
   const tx = tr(lang);
   const info = testInfo(lang, id);
-  if (!simulation)
+  if (simulation === false)
     return (
       <>
         <GoBack lang={lang} onClick={back} label={tx('Back', 'Quay lại')} />
@@ -340,58 +412,51 @@ export function Details({
         </section>
       </>
     );
-  const npc = id === 'npc';
   return (
-    <>
-      <GoBack lang={lang} onClick={back} label={tx('Back', 'Quay lại')} />
-      <section className="prep page-content">
-        <div className="prep-art">
-          <span className="overline">
-            <Clock3 />
-            {tx('10 seconds', '10 giây')}
-          </span>
-          <TestGlyph id={id} />
-          <strong>{testCaption(lang, id)}</strong>
-        </div>
-        <div className="prep-main">
-          <span className="overline">
-            {number ? tx('Test ', 'Bài ') + number : tx('Before you start', 'Trước khi bắt đầu')}
-          </span>
-          <h1>{info.title}</h1>
-          <p>
-            {npc
+    <SamplePage {...{ lang, id, number, profile, back, backToReport }}>
+      <div className="prep">
+        <p>
+          {id === 'npc'
+            ? tx(
+                'The timer indicates when the target approaches and recedes. Enter a sample ruler reading afterwards. No equipment needed.',
+                'Màn hình sẽ báo lúc mục tiêu lại gần và ra xa. Khi hết giờ, nhập số đo thước mẫu. Không cần dụng cụ.',
+              )
+            : id === 'smooth-pursuit'
               ? tx(
-                  'The animation shows when a target would move closer and away. Use the example ruler reading after the timer ends.',
-                  'Mô phỏng cho biết lúc đưa vật lại gần và ra xa. Nhập số đo thước mẫu sau khi hết giờ.',
+                  'Keep your head still and follow the dot as it moves left and right.',
+                  'Giữ đầu yên, nhìn theo chấm di chuyển qua lại theo chiều ngang.',
                 )
-              : info.steps}
-          </p>
-          <p className="advice">
-            {npc
-              ? tx('No equipment or real measurement is needed.', 'Không cần dụng cụ hoặc đo thật.')
-              : info.look}
-          </p>
-          {children}
+              : id === 'anti-saccade'
+                ? tx(
+                    'Look at the centre. When the dot jumps right, look left, and vice versa.',
+                    'Nhìn vào giữa màn hình. Khi chấm nhảy sang phải, nhìn sang trái và ngược lại.',
+                  )
+                : info.steps + ' ' + info.look}
+        </p>
+        {children}
+        <div className="sample-start">
+          <small>
+            <CirclePause aria-hidden="true" />
+            {tx('Stop if you feel uncomfortable.', 'Dừng nếu thấy khó chịu.')}
+          </small>
           <button data-testid="start" onClick={start}>
             {tx('Start simulation', 'Bắt đầu mô phỏng')}
-            <ArrowRight />
+            <ArrowRight aria-hidden="true" />
           </button>
-          <small>
-            {tx(
-              'Sample data only. Pause or stop at any time.',
-              'Chỉ dùng dữ liệu mẫu. Có thể dừng bất kỳ lúc nào.',
-            )}
-          </small>
         </div>
-      </section>
-    </>
+      </div>
+    </SamplePage>
   );
 }
 
 export type ChartSession = Pick<
   ExamSession,
   'testId' | 'trace' | 'durationMs' | 'rows' | 'signal' | 'quality'
-> & { display?: DisplaySample[]; capture?: { invalidReason?: string } };
+> & {
+  display?: DisplaySample[];
+  capture?: { invalidReason?: string };
+  source?: 'simulation' | 'browser-camera';
+};
 
 export function chartData(session: ChartSession, axis: 'x' | 'y') {
   const duration = session.durationMs ?? 10000;
@@ -494,6 +559,11 @@ export function Chart({ session, lang }: { session: ChartSession; lang: Lang }) 
 
 export function qualityName(lang: Lang, s: ChartSession) {
   const tx = tr(lang);
+  if (s.source === 'simulation') {
+    if (s.quality === 'INVALID') return tx('No signal', 'Mất tín hiệu');
+    if (s.quality === 'POOR_DATA') return tx('Interrupted signal', 'Tín hiệu gián đoạn');
+    return tx('Complete signal', 'Tín hiệu đầy đủ');
+  }
   if (s.quality === 'INVALID' && s.capture?.invalidReason)
     return tx('Recording unsuitable', 'Lượt ghi không đạt');
   if (s.quality === 'INVALID') return tx('Insufficient signal', 'Không đủ tín hiệu');
@@ -508,9 +578,23 @@ export function Band({ lang, flag }: { lang: Lang; flag: Flag }) {
   );
 }
 
-export function Findings({ lang, session }: { lang: Lang; session: ChartSession }) {
+export function Findings({
+  lang,
+  session,
+  children,
+}: {
+  lang: Lang;
+  session: ChartSession;
+  children?: ReactNode;
+}) {
   const tx = tr(lang);
   const missing = session.quality === 'INVALID';
+  const sample = session.source === 'simulation';
+  const SignalIcon = missing
+    ? CircleSlash
+    : session.quality === 'POOR_DATA'
+      ? TriangleAlert
+      : AudioLines;
   return (
     <>
       <div
@@ -519,8 +603,11 @@ export function Findings({ lang, session }: { lang: Lang; session: ChartSession 
         }
         role="status"
       >
-        <strong>{qualityName(lang, session)}</strong>
-        {session.signal && (
+        <strong>
+          {sample && <SignalIcon aria-hidden="true" />}
+          {qualityName(lang, session)}
+        </strong>
+        {session.signal && !(sample && missing) && (
           <span>
             {(session.signal.observedMs / 1000).toFixed(1)}{' '}
             {session.capture
@@ -531,21 +618,32 @@ export function Findings({ lang, session }: { lang: Lang; session: ChartSession 
       </div>
       {missing && !session.capture?.invalidReason && (
         <p>
-          {tx(
-            'There is too little eye data to calculate the metrics. Retry the test with a complete signal.',
-            'Thiếu dữ liệu mắt để tính chỉ số. Hãy làm lại với tín hiệu đầy đủ.',
-          )}
+          {sample
+            ? tx(
+                'No eye signal is available. Retry with a complete signal to see metrics and curves.',
+                'Không có dữ liệu mắt để tính chỉ số hoặc vẽ đồ thị. Hãy chọn tín hiệu đầy đủ khi làm lại.',
+              )
+            : tx(
+                'There is too little eye data to calculate the metrics. Retry the test with a complete signal.',
+                'Thiếu dữ liệu mắt để tính chỉ số. Hãy làm lại với tín hiệu đầy đủ.',
+              )}
         </p>
       )}
       {session.quality === 'POOR_DATA' && (
         <p>
-          {tx(
-            'Only supported intervals are analysed. Gaps are left blank.',
-            'Chỉ phân tích đoạn có đủ dữ liệu. Khoảng mất tín hiệu được để trống.',
-          )}
+          {sample && session.testId === 'npc'
+            ? tx(
+                'The interruption obscures the break. Break and recovery times are unavailable.',
+                'Gián đoạn trùng lúc mất hội tụ. Không xác định được hai mốc thời gian.',
+              )
+            : tx(
+                'Only supported intervals are analysed. Gaps are left blank.',
+                'Chỉ phân tích đoạn có đủ dữ liệu. Khoảng mất tín hiệu được để trống.',
+              )}
         </p>
       )}
-      {session.rows.length > 0 && (
+      {children}
+      {!missing && session.rows.length > 0 && (
         <dl className="metrics">
           {session.rows.map((row) => (
             <div key={row.id}>
@@ -559,10 +657,15 @@ export function Findings({ lang, session }: { lang: Lang; session: ChartSession 
         </dl>
       )}
       {!missing && <Chart session={session} lang={lang} />}
-      {session.rows.some((row) => row.flag !== 'unscored') && (
+      {!missing && session.rows.some((row) => hasMetricValue(row) && row.flag !== 'unscored') && (
         <p className="footnote">
-          <ShieldCheck />
-          {t(lang, 'normLegend')}
+          {sample ? <Info aria-hidden="true" /> : <ShieldCheck />}
+          {sample
+            ? tx(
+                'The bands illustrate sample data only. Do not use them for clinical decisions.',
+                'Ngưỡng màu chỉ minh họa trên dữ liệu mẫu. Không dùng để đánh giá sức khỏe.',
+              )
+            : t(lang, 'normLegend')}
         </p>
       )}
     </>

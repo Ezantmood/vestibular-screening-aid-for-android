@@ -52,6 +52,7 @@ export async function buildClinic(target = clinicOutput, config = undefined, gat
     splitting: true,
     target: ['chrome105', 'safari16', 'firefox110'],
     entryPoints: { app: 'web-clinic/index.tsx' },
+    loader: { '.svg': 'text' },
     outdir: target,
     jsx: 'automatic',
     metafile: true,

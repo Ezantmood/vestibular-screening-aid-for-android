@@ -29,7 +29,16 @@ const entry = await call('/');
 assert.equal(entry.headers.get('Referrer-Policy'), 'same-origin', 'Forms must supply an Origin');
 assert.match(entry.headers.get('Permissions-Policy'), /camera=\(\)/);
 assert(!(await entry.text()).includes(code));
-assert.match(await (await call('/?lang=vi')).text(), /Mã truy cập/);
+const viEntry = await (await call('/?lang=vi')).text();
+assert.match(viEntry, /Mã truy cập/);
+assert.match(viEntry, /Mô phỏng/);
+assert.match(viEntry, /Không cần camera/);
+assert(!viEntry.includes('<aside'));
+assert(
+  viEntry.includes(
+    files.get('/symbol.svg').data.toString().replace('<svg ', '<svg aria-hidden="true" '),
+  ),
+);
 assert.equal((await call('/', {}, {})).status, 503);
 const access = (candidate, from = origin) => ({
   method: 'POST',

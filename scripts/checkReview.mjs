@@ -3,7 +3,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { chromium, webkit, devices } from 'playwright';
 import { PDFDocument } from 'pdf-lib';
-import { listen, staticFile, output } from './site.mjs';
+import { listen, simulationFile, output } from './site.mjs';
 
 // Exercises the production bundle with real display time and no camera access.
 // Optional remote tests take the review code on stdin, never in a URL or argument.
@@ -54,7 +54,7 @@ const browser = await engine.launch({
   timeout: 120000,
   ...(target === 'mac-chrome' ? { channel: 'chrome' } : {}),
 });
-const local = external ? null : await listen((req) => staticFile(output, req.url));
+const local = external ? null : await listen((req) => simulationFile(output, req.url));
 const url = external ?? local.url;
 let page;
 const errors = [];
@@ -81,6 +81,18 @@ try {
   });
   await page.addInitScript(() => {
     window.cameraCalls = 0;
+    window.recordCalls = 0;
+    for (const [api, operation] of [
+      [IDBFactory.prototype, 'open'],
+      [IDBFactory.prototype, 'deleteDatabase'],
+      [Storage.prototype, 'getItem'],
+      [Storage.prototype, 'setItem'],
+    ]) {
+      api[operation] = function () {
+        window.recordCalls++;
+        throw Error('Unexpected storage access by sample');
+      };
+    }
     if (navigator.mediaDevices)
       navigator.mediaDevices.getUserMedia = async () => {
         window.cameraCalls++;
@@ -92,7 +104,8 @@ try {
     };
   });
   const started = Date.now();
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
+  const opened = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
+  assert.match(opened.headers()['permissions-policy'], /camera=\(\)/);
   if (external) {
     let supplied = '';
     for await (const chunk of process.stdin) supplied += chunk;
@@ -131,10 +144,16 @@ try {
   }
   async function run(id, scenario = 'complete') {
     await get('start').waitFor();
-    if (scenario !== 'complete') await get('scenario').selectOption(scenario);
+    assert.match(await get('sample-name').innerText(), /Minh Nguyễn/);
+    assert(await page.locator('.mode').isVisible());
+    assert(await get('signal-complete').isChecked());
+    if (scenario !== 'complete') await get('signal-' + scenario).check();
+    assert.equal(await get('board').count(), 0);
     const start = Date.now();
     await click('start');
     await get('board').waitFor();
+    assert(await page.locator('.stage-mode').isVisible());
+    assert(await get('cancel').evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
     await get('result').waitFor({ timeout: 70000 });
     const timeMs = Date.now() - start;
     assert.ok(timeMs >= 12800);
@@ -153,11 +172,25 @@ try {
       const [key, value] = measures[i];
       assert.equal(await page.locator('[data-metric="' + key + '"]').innerText(), value);
     }
+    assert.match(await get('sample-name').innerText(), /Minh Nguyễn/);
+    assert(await page.locator('.mode').isVisible());
+    assert.equal(
+      await get('next').count(),
+      i < ids.length - 1 && id !== 'npc' && scenario === 'complete' ? 1 : 0,
+    );
+    if (scenario === 'gap') {
+      const segments = await page
+        .locator('.chart-plot path[vector-effect]')
+        .evaluateAll((paths) =>
+          paths.slice(-2).map((path) => path.getAttribute('d').split('M').length - 1),
+        );
+      assert.deepEqual(segments, [2, 2], 'Neither eye can bridge a missing interval');
+    }
     if (scenario === 'lost') {
-      assert.equal(await page.locator('[data-metric]').count(), 0);
+      assert.equal(await page.locator('[data-metric], .band').count(), 0);
       assert.equal(await page.locator('.chart').count(), 0);
     }
-    assert.equal(await page.evaluate(() => window.cameraCalls), 0);
+    assert.deepEqual(await page.evaluate(() => [window.cameraCalls, window.recordCalls]), [0, 0]);
     console.log(id, scenario, timeMs);
   }
   if (!short) {
@@ -166,7 +199,17 @@ try {
       await run(id);
       if (i < ids.length - 1) await click('next');
     }
+    assert(await get('item-vertical-saccades').isHidden());
+    await get('overview').press('Enter');
     await click('item-vertical-saccades');
+    assert(await get('item-vertical-saccades').isHidden());
+    await click('retry');
+    await get('signal-lost').check();
+    await click('start');
+    await click('cancel');
+    assert(await get('signal-lost').isChecked());
+    await page.locator('.back').click();
+    assert.equal(await page.locator('[data-metric=acc-v]').innerText(), '0.97');
     await click('retry');
     await run('vertical-saccades', 'gap');
     assert.equal(await page.locator('.report-rail button').count(), 6);
@@ -179,6 +222,14 @@ try {
     await save('set-en', 6);
     await click('language');
     await save('set-vi', 6);
+    await page.locator('.back').click();
+    await click('battery');
+    await click('start');
+    await click('cancel');
+    await page.locator('.back').click();
+    await page.locator('.recent').click();
+    assert.match(await page.locator('h1').innerText(), /Saccade dọc/);
+    assert.equal(await get('result').getAttribute('data-quality'), 'POOR_DATA');
     assert.equal(await page.evaluate(() => window.soundCalls), 0);
     await click('language');
     await page.locator('.back').click();
@@ -196,12 +247,57 @@ try {
   await image('npc');
   await click('language');
   await save('npc-vi', 1);
+  await get('ruler').fill('42');
+  assert.equal(await page.locator('[data-metric=npc], .exports').count(), 0);
+  await click('apply');
+  assert.equal(await get('ruler').inputValue(), '42');
+  assert.equal(await get('ruler').getAttribute('aria-invalid'), 'true');
+  await get('ruler').fill('6,5');
+  if (!short) {
+    await click('retry');
+    await run('npc', 'gap');
+    assert.equal(await get('ruler').inputValue(), '');
+    await get('ruler').fill('6,5');
+    await click('apply');
+    for (const field of ['break', 'recovery'])
+      assert.equal(
+        await page.locator('[data-metric=' + field + ']').innerText(),
+        'Không đủ dữ liệu',
+      );
+    await save('npc-gap-vi', 1);
+    await click('retry');
+    await run('npc', 'lost');
+    assert.equal(await get('ruler').count(), 0);
+    await save('npc-lost-vi', 1);
+  }
   await page.locator('.back').click();
   await click('individual');
   await click('test-smooth-pursuit');
   await run('smooth-pursuit', 'lost');
   await image('lost');
   await save('lost-vi', 1);
+  await page.locator('.back').click();
+  assert.equal(await get('individual').getAttribute('aria-expanded'), 'true');
+  assert.equal(await page.locator('.complete').count(), 0);
+  await click('profile');
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /Minh Nguyễn/ })
+    .click();
+  await page.locator('.recent').click();
+  assert.equal(await get('result').getAttribute('data-quality'), 'INVALID');
+  await page.locator('.back').click();
+  await click('profile');
+  await page
+    .getByRole('dialog')
+    .getByRole('button', { name: /Sam Lee/ })
+    .click();
+  assert.equal(await page.locator('.recent, .complete').count(), 0);
+  assert.equal(await get('individual').getAttribute('aria-expanded'), 'false');
+  await click('battery');
+  assert.match(await get('sample-name').innerText(), /Sam Lee/);
+  assert(await get('signal-complete').isChecked());
+  assert.deepEqual(await page.evaluate(() => [window.cameraCalls, window.recordCalls]), [0, 0]);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await get('battery').waitFor();
   assert.equal(await page.locator('.recent').count(), 0);

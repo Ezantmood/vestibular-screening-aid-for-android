@@ -15,6 +15,13 @@ A locked chart can still be retried without deleting the vault.
 Missing encryption keys and invalid collections block updates. The manifest
 excludes overlay, external storage and microphone permissions.
 
+UI phase 3 is ready for local review. The independent simulation keeps the
+sample profile visible at setup and review. Select a full, interrupted or
+missing signal before starting. Stop leaves the prior report intact. Switching
+profiles clears it. A changed NPC example hides the old distance and PDF until
+applied. The approved two-colour balance mark is the default on both Web
+sites and their PDF charts. Custom clinic logos are preserved.
+
 Run `npm run web` for the loopback-only simulation. This separate browser
 entry has no dependency on Camera2, credentials or record storage. Use
 `npm run test:review` to exercise the six-test set, retakes and separate
@@ -47,13 +54,13 @@ Use `--webkit --mobile` for the mobile layout. Never publish a code or a key.
 
 ## Clinician browser preview
 
-UI phase 1 was approved. Phase 2 of the camera Web is local and awaiting
-review. Records retain search and focus. Drafts show the chart and expiry.
+UI phases 1 and 2 were approved for the local camera Web. Records retain
+search and focus. Drafts show the chart and expiry.
 Alignment shows the chart, source and side outside the target area. History,
 comparison and PDF retain measurement limits and gaps. Settings group secondary
 actions. Use `npm run test:web-ui`, `test:camera-layout`, `test:clinic` and
-`test:records` with synthetic data in Chromium and WebKit. No new logo,
-standalone simulation, Android or hosted release is part of this review.
+`test:records` with synthetic data in Chromium and WebKit. Android UI phase 4,
+new-user testing and hosted release are pending.
 
 The hosted camera preview runs client `3d5a3afc2f7c3e73` (Worker
 `c0c409512fc4275b`, source `5e422b4`). All 21 protected files matched the local

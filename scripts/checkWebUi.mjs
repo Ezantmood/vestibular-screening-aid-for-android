@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { copyFile, readdir } from 'node:fs/promises';
 import { setup } from './clinicHarness.mjs';
-import { buildSite, listen, staticFile } from './site.mjs';
+import { buildSite, listen, simulationFile } from './site.mjs';
 
 const t = await setup({ context: { serviceWorkers: 'block', reducedMotion: 'reduce' } });
 const { page, get, click, fill } = t;
@@ -55,7 +55,7 @@ async function checkLayout(p, screen, langs = ['vi', 'en']) {
         document.documentElement.style.fontSize = scale + '%';
         await document.fonts.ready;
         const nodes = document.querySelectorAll(
-          'body, .account-shell, .task-page, .record-list, button, .record-detail, .menu-note, .lab-meta, nav',
+          'body, .account-shell, .task-page, .record-list, button, .record-detail, .menu-note, .lab-meta, .sample-sheet, .signal-choice, nav',
         );
         return Array.from(nodes)
           .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
@@ -125,10 +125,88 @@ async function menuChecks(p, mode) {
   for (const id of [...ids, 'test-npc', 'battery']) {
     await p.getByTestId(id).press('Enter');
     await p.getByTestId('start').waitFor();
+    if (mode === 'simulation') {
+      assert(await p.locator('.mode').isVisible());
+      assert.match(await p.getByTestId('sample-name').innerText(), /Alex Taylor/);
+      assert(await p.getByTestId('signal-complete').isChecked());
+      await p.getByTestId('signal-complete').press('ArrowRight');
+      assert(await p.getByTestId('signal-gap').isChecked());
+      if (id === 'test-anti-saccade' || id === 'test-npc') {
+        await checkLayout(p, 'prepare-' + id);
+        await p.getByTestId('signal-lost').check();
+        assert(await p.locator('#signal-help').isVisible());
+      }
+      assert.equal(await p.getByTestId('board').count(), 0);
+    }
     await p.locator('.back').click();
     await p.waitForFunction((id) => document.activeElement?.dataset.testid === id, id);
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   }
+  assert.equal(await p.evaluate(() => window.captureCalls), 0);
+}
+
+// Only layout checks use a controlled clock. checkReview runs the actual countdown and trials.
+async function simulationStageChecks(p) {
+  const find = (id) => p.getByTestId(id);
+  const tap = (id) => find(id).click();
+  const board = find('board');
+  const checkControls = async () => {
+    for (const el of [p.locator('.stage-mode'), find('cancel'), p.locator('progress'), board]) {
+      assert(await el.isVisible());
+      assert(
+        await el.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          return (
+            box.left >= 0 && box.right <= innerWidth && box.top >= 0 && box.bottom <= innerHeight
+          );
+        }),
+        'Simulation label, stop, board and progress must fit',
+      );
+    }
+  };
+  const time = Date.now();
+  await p.clock.install({ time });
+  await p.clock.pauseAt(time + 5000);
+  await tap('individual');
+  await tap('test-vertical-saccades');
+  await find('signal-gap').check();
+  for (const [width, height] of [
+    [320, 568],
+    [568, 320],
+  ]) {
+    await p.setViewportSize({ width, height });
+    await p.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+    await find('start').press('Enter');
+    await board.waitFor();
+    await checkControls();
+    await p.clock.runFor(7100);
+    await p.locator('output span:not(.timer)').waitFor();
+    await p.locator('.dot').waitFor();
+    const mark = await p.locator('.dot').boundingBox();
+    const area = await board.boundingBox();
+    assert(Math.abs(mark.x + mark.width / 2 - area.x - area.width / 2) <= 1);
+    assert(mark.y > area.y + area.height / 2 && mark.y + mark.height < area.y + area.height);
+    await checkControls();
+    await p.keyboard.press('Escape');
+    await find('restart').waitFor();
+    await checkControls();
+    await p.setViewportSize({ width: height, height: width });
+    await find('pause').waitFor({ state: 'detached' });
+    await checkControls();
+    await tap('restart');
+    await p.clock.runFor(500);
+    assert.equal(await p.locator('.timer').innerText(), '10 s');
+    await tap('cancel');
+    assert(await find('signal-gap').isChecked());
+  }
+  await tap('start');
+  await board.waitFor();
+  await p.clock.runFor(13500);
+  await find('result').waitFor();
+  await p.clock.resume();
+  await checkLayout(p, 'sample-report');
   assert.equal(await p.evaluate(() => window.captureCalls), 0);
 }
 
@@ -309,7 +387,7 @@ try {
   await buildSite(sampleRoot);
   assert(!(await readdir(sampleRoot)).includes('eye.jpg'));
   await copyFile('node_modules/axe-core/axe.min.js', sampleRoot + '/axe.js');
-  simulation = await listen((req) => staticFile(sampleRoot, req.url));
+  simulation = await listen((req) => simulationFile(sampleRoot, req.url));
   const sim = await t.context.newPage();
   sim.setDefaultTimeout(10000);
   await checkLoading(sim, simulation.url + '/?lang=vi');
@@ -320,6 +398,7 @@ try {
   await sim.getByRole('button', { name: /Minh Nguyễn/ }).click();
   assert.equal(await sim.getByTestId('individual').getAttribute('aria-expanded'), 'false');
   assert.match(await sim.getByTestId('profile').innerText(), /Minh Nguyễn/);
+  await simulationStageChecks(sim);
   t.assertClean();
   assert.deepEqual(problems, []);
   console.log(t.name, 'record identity, photo fallback, test selection and keyboard return passed');

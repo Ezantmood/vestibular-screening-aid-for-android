@@ -719,11 +719,6 @@
   display: none;
 }
 
-/* The narrow review layout uses a simulation badge. This origin never does. */
-html[lang] .clinic .workspace:has(.prep)::before,
-html[lang] .clinic .workspace:has(.findings)::before {
-  content: none;
-}
 .clinic .exam .lab-meta strong {
   overflow-wrap: anywhere;
 }
@@ -733,9 +728,6 @@ html[lang] .clinic .workspace:has(.findings)::before {
   font-weight: 600;
   line-height: 1.55;
   text-underline-offset: 3px;
-}
-.clinic .exam .prep-main {
-  min-width: 0;
 }
 .clinic .exam .entry-list .entry {
   grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) auto;
@@ -1296,9 +1288,6 @@ body:has(.exam.capture-intro) {
   }
   .cue-size {
     padding-left: 16px;
-  }
-  .clinic .exam .prep {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 460px) and (min-height: 460px) {

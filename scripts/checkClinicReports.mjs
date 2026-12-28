@@ -30,6 +30,7 @@ try {
       loader: 'ts',
     },
     outfile: app.root + '/test-only.js',
+    loader: { '.svg': 'text' },
     platform: 'browser',
     bundle: true,
     format: 'esm',

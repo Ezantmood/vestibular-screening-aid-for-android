@@ -3,15 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#eef5f4" />
+    <meta name="theme-color" content="#f4f8f8" />
     <meta name="robots" content="noindex,nofollow,noarchive" />
     <title>Vestibular Screening Aid | {{title}}</title>
     <link rel="icon" href="data:," />
     <style>
       :root {
         font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif;
-        color: #123345;
-        background: #eef5f4;
+        color: #12373b;
+        background: #f4f8f8;
+        overflow-wrap: anywhere;
         font-size: 100%;
         line-height: 1.5;
       }
@@ -25,20 +26,16 @@
         display: grid;
         place-items: center;
         padding: clamp(16px, 4vw, 60px);
-        background:
-          radial-gradient(ellipse at 10% 22%, #dff1eb, transparent 55%),
-          linear-gradient(155deg, #f8fbfa, #eaf3f5);
       }
       article {
         width: 100%;
-        max-width: 990px;
+        max-width: 560px;
+        min-width: 0;
       }
       header,
       footer,
       main,
       form,
-      aside,
-      main div,
       button,
       header strong {
         display: flex;
@@ -52,12 +49,16 @@
       }
       header {
         margin-bottom: 28px;
+        flex-wrap: wrap;
+        gap: 6px 14px;
       }
       header strong {
         font-size: 1.19rem;
         letter-spacing: -0.025em;
         line-height: 1.23;
         justify-content: flex-start;
+        min-width: 0;
+        flex: 1 1 165px;
       }
       header svg {
         width: 44px;
@@ -69,78 +70,30 @@
         color: #006962;
         font-weight: 600;
         font-size: 0.95rem;
-        white-space: nowrap;
         text-underline-offset: 4px;
       }
       main {
+        padding: clamp(20px, 5vw, 48px);
         box-shadow: 0 18px 55px #1547500d;
         border-radius: 26px;
         overflow: hidden;
         background: white;
         border: 1px solid #d2e5e2;
       }
-      aside,
-      main div,
+      main,
       form {
         flex-direction: column;
       }
-      aside,
-      main div {
-        --inset: clamp(28px, 5.2vw, 60px);
-        padding: var(--inset);
-        align-items: stretch;
-        justify-content: center;
-      }
-      aside {
-        position: relative;
-        isolation: isolate;
-        flex: 0 0 44%;
-        overflow: hidden;
-        justify-content: space-between;
-        gap: 22px;
-        background: linear-gradient(145deg, #06495a 0%, #005d61 58%, #006b62);
-        color: #fff;
-      }
-      aside svg {
-        width: calc(100% + 2 * var(--inset));
-        margin-inline: calc(-1 * var(--inset));
-        height: 128px;
-        flex: none;
-        z-index: -1;
-      }
-      main div {
-        min-width: 0;
-        flex: 1;
-      }
-      small {
-        color: #91eed8;
-        font-weight: 650;
-        text-transform: uppercase;
-        font-size: 0.8rem;
-        letter-spacing: 0.13em;
-      }
       h1,
-      h2,
       p {
         margin: 0;
-      }
-      h2 {
-        font-size: clamp(1.62rem, 2.65vw, 2.16rem);
-        letter-spacing: -0.03em;
-        line-height: 1.15;
-        margin-top: 16px;
-      }
-      aside p {
-        font-size: 1rem;
-        color: #e9fffa;
-        max-width: 29ch;
       }
       h1 {
         font-size: clamp(1.82rem, 3.5vw, 2.5rem);
         letter-spacing: -0.04em;
         line-height: 1.15;
       }
-      main div p {
+      main p {
         margin-top: 14px;
         color: #456271;
         max-width: 38ch;
@@ -170,7 +123,7 @@
         font-weight: 650;
         color: #fff;
         border: 0;
-        background: #006d68;
+        background: #006b65;
         cursor: pointer;
         align-items: center;
         justify-content: center;
@@ -191,7 +144,7 @@
       }
       [role='alert'] {
         font-weight: 550;
-        color: #a42833;
+        color: #972336;
         font-size: 0.95rem;
         letter-spacing: 0;
       }
@@ -224,33 +177,7 @@
           flex-direction: column;
           border-radius: 20px;
         }
-        aside,
-        main div {
-          padding: clamp(20px, 6vw, 34px);
-        }
-        aside {
-          gap: 12px;
-          flex: auto;
-        }
-        h2 {
-          font-size: 1.33rem;
-          margin-top: 6px;
-          max-width: 78%;
-        }
-        aside p {
-          font-size: 0.92rem;
-          max-width: 90%;
-        }
-        aside svg {
-          position: absolute;
-          margin: 0;
-          width: 36%;
-          height: 86px;
-          left: 78%;
-          top: 5%;
-          opacity: 0.6;
-        }
-        main div p {
+        main p {
           margin-top: 10px;
           font-size: 0.96rem;
         }
@@ -265,40 +192,10 @@
         body {
           padding: 16px;
         }
-        aside,
-        main div {
-          --inset: 32px;
-        }
         header,
         footer {
           margin: 10px 0;
         }
-      }
-      .clinic-gate {
-        background: #f4f8f8;
-        color: #12373b;
-        overflow-wrap: anywhere;
-      }
-      .clinic-gate article {
-        max-width: 560px;
-        min-width: 0;
-      }
-      .clinic-gate article header {
-        flex-wrap: wrap;
-        gap: 6px 14px;
-      }
-      .clinic-gate article header strong {
-        min-width: 0;
-        flex: 1 1 165px;
-      }
-      .clinic-gate article header a {
-        white-space: normal;
-      }
-      .clinic-gate main aside {
-        display: none;
-      }
-      .clinic-gate main div {
-        padding: clamp(20px, 5vw, 48px);
       }
       .step {
         color: #006b65;
@@ -306,90 +203,52 @@
         font-weight: 650;
         margin-bottom: 10px;
       }
-      .step ~ form input[aria-invalid='true'] {
+      input[aria-invalid='true'] {
         border-color: #a42833;
-      }
-      .step ~ form input {
-        box-sizing: border-box;
-      }
-      .step ~ form p[role='alert'] {
-        color: #972336;
-      }
-      .step ~ form button {
-        background: #006b65;
       }
     </style>
   </head>
-  <body class="{{variant}}">
+  <body>
     <article>
       <header>
         <strong>{{symbol}}Vestibular Screening Aid</strong
         ><a href="{{otherUrl}}" lang="{{otherLang}}">{{other}}</a>
       </header>
       <main>
-        <aside aria-label="{{mode}}">
-          <section>
-            <small>{{mode}}</small>
-            <h2>{{heading}}</h2>
-          </section>
-          <svg aria-hidden="true" viewBox="0 0 420 160" preserveAspectRatio="none" fill="none">
-            <path
-              d="M0 80 H420 M205 0V160 M105 0V160 M305 0V160 M0 28H420 M0 132H420"
-              stroke="#fff"
-              opacity=".09"
-            />
-            <path
-              d="M-10 100 C52 100 65 22 116 22S173 138 241 138 320 22 362 22 419 91 451 92"
-              stroke="#9de7ff"
-              stroke-width="2.3"
-              stroke-dasharray="6 6"
-            />
-            <path
-              d="M-10 108 C62 108 70 33 124 33 S187 129 250 129 322 31 370 31 426 104 463 104"
-              stroke="#a5f3da"
-              stroke-width="3"
-            />
-            <circle cx="250" cy="129" r="15" fill="#b9f9e7" opacity=".2" />
-            <circle cx="250" cy="129" r="7" fill="#e1fff8" stroke="#00736b" stroke-width="2.7" />
-          </svg>
-          <p>{{description}}</p>
-        </aside>
-        <div>
-          {{step}}
-          <h1>{{title}}</h1>
-          <p id="hint">{{instruction}}</p>
-          <form method="post" action="/access" autocomplete="off">
-            <input type="hidden" name="lang" value="{{lang}}" />
-            <label for="code">{{label}}</label>
-            <input
-              id="code"
-              type="password"
-              name="code"
-              autocomplete="off"
-              autocapitalize="none"
-              spellcheck="false"
-              maxlength="80"
-              aria-describedby="{{described}}"
-              aria-invalid="{{invalid}}"
-              required
-            />
-            {{error}}
-            <button type="submit">
-              {{button}}
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M4 12H20M13 5l7 7-7 7" />
-              </svg>
-            </button>
-          </form>
-        </div>
+        <span class="step">{{step}}</span>
+        <h1>{{title}}</h1>
+        <p id="hint">{{instruction}}</p>
+        <form method="post" action="/access" autocomplete="off">
+          <input type="hidden" name="lang" value="{{lang}}" />
+          <label for="code">{{label}}</label>
+          <input
+            id="code"
+            type="password"
+            name="code"
+            autocomplete="off"
+            autocapitalize="none"
+            spellcheck="false"
+            maxlength="80"
+            aria-describedby="{{described}}"
+            aria-invalid="{{invalid}}"
+            required
+          />
+          {{error}}
+          <button type="submit">
+            {{button}}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M4 12H20M13 5l7 7-7 7" />
+            </svg>
+          </button>
+        </form>
       </main>
       <footer>{{footer}}</footer>
     </article>

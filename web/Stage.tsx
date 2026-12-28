@@ -32,14 +32,29 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
   const board = useRef<HTMLDivElement>(null);
   const progress = useRef<HTMLProgressElement>(null);
   const elapsedRef = useRef(-READY_MS);
+  const size = useRef({ width: 0, height: 0 });
   const handlers = useRef({ finish, cancel, live });
   useEffect(() => {
     handlers.current = { finish, cancel, live };
   }, [finish, cancel, live]);
   useEffect(() => {
-    if (paused) return;
     const area = board.current!;
     const { clientWidth: width, clientHeight: height } = area;
+    if (paused) {
+      // A turn or resize during a pause must not silently change the target coordinates.
+      const requireRestart = () => setResized(true);
+      const watcher = new ResizeObserver(() => {
+        if (size.current.width !== area.clientWidth || size.current.height !== area.clientHeight)
+          requireRestart();
+      });
+      watcher.observe(area);
+      window.addEventListener('orientationchange', requireRestart);
+      return () => {
+        watcher.disconnect();
+        window.removeEventListener('orientationchange', requireRestart);
+      };
+    }
+    size.current = { width, height };
     let start = performance.now() - elapsedRef.current;
     let shown = -Infinity,
       handle = 0,
@@ -149,6 +164,12 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
     setResized(false);
     setRestart((v) => v + 1);
   };
+  const restartControl = (
+    <button onClick={retry} data-testid="restart">
+      <RotateCcw aria-hidden="true" />
+      {txt('Restart', 'Làm lại')}
+    </button>
+  );
   const ready = elapsed < 0;
   const visible = sampleSignalAvailable(scenario, Math.max(0, elapsed));
   return (
@@ -158,7 +179,7 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
       ) : (
         <header>
           <strong>{testInfo(lang, test).title}</strong>
-          <span>{txt('Simulation', 'Mô phỏng')}</span>
+          <span className="stage-mode">{txt('Simulation', 'Mô phỏng')}</span>
         </header>
       )}
       <div className="stage-board" ref={board} data-testid="board">
@@ -172,16 +193,18 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
           />
         )}
         {paused ? (
-          <div className="step-message">
+          <div className="step-message" role="status">
             <strong>{txt('Paused', 'Đã tạm dừng')}</strong>
-            <p>
-              {resized
-                ? txt(
-                    'The screen changed. Restart this test to keep the target positions consistent.',
-                    'Màn hình đã thay đổi. Hãy chạy lại bài để giữ đúng vị trí mục tiêu.',
-                  )
-                : txt('Resume when you are ready.', 'Tiếp tục khi đã sẵn sàng.')}
-            </p>
+            {resized ? (
+              <p>
+                {txt(
+                  'Screen size changed. Restart this test.',
+                  'Màn hình đã đổi kích thước. Hãy làm lại bài này.',
+                )}
+              </p>
+            ) : (
+              restartControl
+            )}
           </div>
         ) : ready ? (
           <div className="step-message" role="status">
@@ -191,7 +214,13 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
         ) : test === 'npc' ? (
           <div className="step-message">
             <strong>
-              {elapsed < 5000 ? txt('Move closer', 'Đưa lại gần') : txt('Move away', 'Đưa ra xa')}
+              {live
+                ? elapsed < 5000
+                  ? txt('Move closer', 'Đưa lại gần')
+                  : txt('Move away', 'Đưa ra xa')
+                : elapsed < 5000
+                  ? txt('Target approaching', 'Mục tiêu lại gần')
+                  : txt('Target receding', 'Mục tiêu ra xa')}
             </strong>
           </div>
         ) : null}
@@ -211,21 +240,16 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
             </span>
           )}
         </output>
-        {paused && (
-          <button onClick={retry} data-testid="restart">
-            <RotateCcw />
-            {txt('Restart', 'Làm lại')}
-          </button>
-        )}
+        {paused && resized && restartControl}
         {!resized && !live && (
           <button onClick={() => setPaused(!paused)} data-testid="pause">
             {paused ? <Play /> : <Pause />}
             {paused ? txt('Resume', 'Tiếp tục') : txt('Pause', 'Tạm dừng')}
           </button>
         )}
-        <button onClick={cancel} data-testid="cancel">
+        <button className="stage-stop" onClick={cancel} data-testid="cancel">
           <X />
-          {live ? txt('Stop measurement', 'Dừng đo') : txt('Cancel', 'Hủy')}
+          {live ? txt('Stop measurement', 'Dừng đo') : txt('Stop', 'Dừng')}
         </button>
       </footer>
     </main>

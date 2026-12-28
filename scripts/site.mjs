@@ -1,6 +1,6 @@
 import { build } from 'esbuild';
 import { createServer } from 'node:http';
-import { readFile, writeFile, mkdir, copyFile, rm } from 'node:fs/promises';
+import { appendFile, readFile, writeFile, mkdir, copyFile, rm } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -16,6 +16,7 @@ export async function buildSite(target = output) {
     splitting: true,
     platform: 'browser',
     entryPoints: { app: 'web/index.tsx' },
+    loader: { '.svg': 'text' },
     target: ['chrome105', 'safari16', 'firefox110'],
     outdir: target,
     jsx: 'automatic',
@@ -26,10 +27,15 @@ export async function buildSite(target = output) {
     chunkNames: 'chunks/[name]-[hash]',
   });
   for (const name of Object.keys(result.metafile.inputs)) {
-    if (/(?:browserCamera|Camera2|firebase|vault\.ts|react-native|NativeViewManager)/i.test(name))
+    if (
+      /(?:web-clinic\/|src\/(?:camera|storage|patients)\/|browserCamera|Camera2|firebase|vault\.ts|react-native|NativeViewManager)/i.test(
+        name,
+      )
+    )
       throw Error('Unexpected evaluation dependency ' + name);
   }
   await copyCommon(target);
+  await appendFile(target + '/theme.css', await readFile('web/simulation.css'));
   await copyFile('web/index.html', target + '/index.html');
   console.log('Built standalone simulation in ' + target);
 }
@@ -96,6 +102,13 @@ export async function staticFile(root, url) {
   }
 }
 
+// The loopback simulation has the same capture restrictions as the hosted reviewer.
+export async function simulationFile(root, url) {
+  const response = await staticFile(root, url);
+  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), display-capture=()');
+  return response;
+}
+
 export async function listen(handler, port = 0) {
   const server = createServer(async (req, res) => {
     try {
@@ -130,7 +143,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   await buildSite();
   if (process.argv.includes('--serve')) {
     const host = await listen(
-      (req) => staticFile(output, req.url),
+      (req) => simulationFile(output, req.url),
       Number(process.env.PORT ?? 4173),
     );
     console.log('Local preview ' + host.url);
