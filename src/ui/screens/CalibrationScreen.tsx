@@ -11,7 +11,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppState, PermissionsAndroid, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { PipelineDecodeError } from '../../eyetracking/tracking/decodeIntegrity';
 import { getCamera2Capabilities } from '../../camera/camera2Probe';
-import { collectFixedModes, portraitFaceRotation, type FixedMode } from '../../camera/fixedModes';
+import {
+  trialModes,
+  collectFixedModes,
+  portraitFaceRotation,
+  type FixedMode,
+} from '../../camera/fixedModes';
 import {
   readCalibrationEvidenceJson as readCalibrationJson,
   readCalibrationCaptureJson,
@@ -50,7 +55,11 @@ import { sampleStimulusClock } from '../../tests/stimulus/sessionAnalysis';
 import CameraCapturePanel from '../components/CameraCapturePanel';
 import CameraImageGallery from '../components/CameraImageGallery';
 import { CameraButton, CameraDetails } from '../components/CameraUI';
-import { CaptureCancelled, usePreviewCapture } from '../hooks/usePreviewCapture';
+import {
+  EyeTrackingNotReady,
+  CaptureCancelled,
+  usePreviewCapture,
+} from '../hooks/usePreviewCapture';
 import { measureTargetViewport } from '../hooks/measureTargetViewport';
 import {
   CALIBRATION_FRAMING_GATES,
@@ -84,6 +93,7 @@ export default function CalibrationScreen({
   onFailure?: (code: ValidationFailureCode, decode?: ValidationFailure['decode']) => void;
   onClinicalComplete?: (
     observation: CalibrationObservation,
+    mode: FixedMode,
     result?: CalibrationResult,
   ) => Promise<void>;
   fullClinical?: boolean;
@@ -196,8 +206,12 @@ export default function CalibrationScreen({
       const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
       if (permission !== PermissionsAndroid.RESULTS.GRANTED) throw new Error('Cần quyền camera.');
       const probe = await getCamera2Capabilities();
-      if (mounted.current)
-        setModes(collectFixedModes(probe).filter((m) => m.lensFacing === 'FRONT'));
+      if (!mounted.current) return;
+      const options = clinical
+        ? trialModes(probe)
+        : collectFixedModes(probe).filter((m) => m.lensFacing === 'FRONT');
+      setModes(options);
+      if (clinical && !options.length) setError(t(lang ?? 'vi', 'cameraUnsupported'));
     } catch (e) {
       if (mounted.current) {
         setError(clinical ? t(lang ?? 'vi', 'cameraUnavailable') : String(e));
@@ -229,7 +243,7 @@ export default function CalibrationScreen({
     );
     if (saved) revealResult();
   }
-  async function calibrate() {
+  async function calibrate(eyes?: import('../../eyetracking/livePupils').EyeMinimum) {
     const mode = modes[index];
     if (!mode || lock.current) return;
     lock.current = true;
@@ -317,6 +331,7 @@ export default function CalibrationScreen({
           },
           {
             countdownSeconds: i === 0 ? 3 : 0,
+            eyes,
           },
         );
         frames += capture.extractorSampleCount ?? 0;
@@ -372,12 +387,15 @@ export default function CalibrationScreen({
           : undefined;
         if (cancelled.current || !mounted.current) throw new CaptureCancelled();
         await Promise.all(takes.map((take) => deleteRecordingFile(take.filePath)));
+        if (frames <= 0 || takes.length !== targets.length || !takes.every((t) => t.completed))
+          throw Error('Incomplete alignment');
         await onClinicalComplete(
           {
             recordedAt: new Date(createdAtMs).toISOString(),
             points: takes.filter((take) => take.completed).length,
             frames,
           },
+          mode,
           result,
         );
         if (mounted.current) {
@@ -437,7 +455,7 @@ export default function CalibrationScreen({
       if (mounted.current && !stopped)
         setError(
           clinical
-            ? t(lang ?? 'vi', 'failed')
+            ? t(lang ?? 'vi', e instanceof EyeTrackingNotReady ? 'trackingRecheck' : 'failed')
             : `${e instanceof PipelineDecodeError ? e.describe() : String(e)}. ${calibrationCaptureFailureHint(validationFailureCode(e))}`,
         );
     } finally {
@@ -516,6 +534,7 @@ export default function CalibrationScreen({
   return (
     <>
       <TargetStage
+        keepCameraVisible={clinical}
         visible={phase === 'capture'}
         boardRef={board}
         boundsRef={bounds}
@@ -612,7 +631,7 @@ export default function CalibrationScreen({
             onPress={cancel}
           />
         )}
-        {modes.length === 0 ? (
+        {clinical && phase === 'result' ? null : modes.length === 0 ? (
           <CameraButton
             title={lang ? t(lang, 'openCamera') : 'Chuẩn bị camera trước'}
             disabled={busy}
@@ -646,7 +665,8 @@ export default function CalibrationScreen({
               READY: calibrationFramingHint('READY'),
             }}
             previewAspect={CALIBRATION_PREVIEW_ASPECT}
-            onCapture={() => void calibrate()}
+            confirmSingleEye={clinical}
+            onCapture={(eyes) => void calibrate(eyes)}
           />
         )}
       </ScrollView>

@@ -14,7 +14,7 @@ import {
   Layers3,
   List,
   ChevronDown,
-  LockKeyhole,
+  Video,
   CameraOff,
   ShieldCheck,
   X,
@@ -182,20 +182,14 @@ export function useTestMenu() {
   };
 }
 
-export function CameraLimit({ lang }: { lang: Lang }) {
-  const tx = tr(lang);
+export function TrialNotice({ lang }: { lang: Lang }) {
   return (
-    <p className="menu-note locked">
-      <LockKeyhole aria-hidden="true" />
-      <span>
-        <strong>
-          {tx('Eye alignment and technical checks only.', 'Chỉ căn mắt và kiểm tra kỹ thuật.')}
-        </strong>{' '}
-        {tx(
-          'Measurement locked. The camera has not been verified at 120 FPS.',
-          'Chưa thể đo vì chưa xác minh đủ 120 FPS gốc.',
-        )}
-      </span>
+    <p className="menu-note trial-note">
+      <Video aria-hidden="true" />
+      {tr(lang)(
+        'Real camera trial. Below 120 FPS or unverified, results are experimental only.',
+        'Dùng camera thật. Dưới 120 FPS hoặc chưa xác minh, kết quả chỉ dùng để thử nghiệm.',
+      )}
     </p>
   );
 }
@@ -260,7 +254,7 @@ export function TestMenu({
           </span>
         </p>
       ) : (
-        <CameraLimit lang={lang} />
+        <TrialNotice lang={lang} />
       )}
       <div className="task-panel choices">
         <button

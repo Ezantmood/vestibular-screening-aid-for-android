@@ -3,12 +3,17 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import type { FixedMode } from '../../camera/fixedModes';
 import { CameraButton, cameraColors } from './CameraUI';
 
-export function modeName(mode: FixedMode): string {
+export function modeName(mode: FixedMode, lang: 'en' | 'vi' = 'vi'): string {
+  const vi = lang === 'vi';
   return (
     (mode.lensFacing === 'FRONT'
-      ? 'Camera trước'
+      ? vi
+        ? 'Camera trước'
+        : 'Front camera'
       : mode.lensFacing === 'BACK'
-        ? 'Camera sau'
+        ? vi
+          ? 'Camera sau'
+          : 'Rear camera'
         : 'Camera ' + mode.cameraId) +
     ' · ' +
     (mode.height === 1080
@@ -17,6 +22,7 @@ export function modeName(mode: FixedMode): string {
         ? '720p'
         : mode.width + '×' + mode.height) +
     ' · ' +
+    (mode.fpsMin !== mode.fpsMax ? mode.fpsMin + '–' : '') +
     mode.fpsMax +
     ' fps'
   );
@@ -27,30 +33,38 @@ export default function CameraModePicker({
   selectedIndex,
   onSelect,
   disabled = false,
+  lang = 'vi',
 }: {
   modes: FixedMode[];
   selectedIndex: number;
   onSelect: (index: number) => void;
   disabled?: boolean;
+  lang?: 'vi' | 'en';
 }) {
+  const vi = lang === 'vi';
   const [visible, setVisible] = useState(false);
   const mode = modes[selectedIndex];
   return (
     <View>
       <Pressable
+        android_disableSound
         style={styles.selected}
         disabled={disabled}
         onPress={() => setVisible(true)}
         accessibilityRole="button"
-        accessibilityLabel="Đổi chế độ camera"
+        accessibilityLabel={vi ? 'Đổi chế độ camera' : 'Change camera mode'}
         accessibilityState={{ disabled }}
         testID="camera-mode-picker"
       >
         <View style={styles.copy}>
-          <Text style={styles.label}>CHẾ ĐỘ CAMERA</Text>
-          <Text style={styles.title}>{mode ? modeName(mode) : 'Chưa có chế độ khả dụng'}</Text>
+          <Text style={styles.label}>{vi ? 'CẤU HÌNH CAMERA' : 'CAMERA MODE'}</Text>
+          <Text style={styles.title}>
+            {mode ? modeName(mode, lang) : vi ? 'Chưa có chế độ khả dụng' : 'No available mode'}
+          </Text>
         </View>
-        <Text style={styles.change}>{disabled ? 'Đã khóa' : 'Đổi ›'}</Text>
+        <Text style={styles.change}>
+          {disabled ? (vi ? 'Đang dùng' : 'Active') : vi ? 'Đổi ›' : 'Change ›'}
+        </Text>
       </Pressable>
       <Modal
         visible={visible}
@@ -60,11 +74,16 @@ export default function CameraModePicker({
       >
         <View style={styles.backdrop}>
           <View style={styles.sheet}>
-            <Text style={styles.heading}>Chọn chế độ camera</Text>
-            <Text style={styles.note}>Camera trước 1080p · 120 fps được ưu tiên để quay mắt.</Text>
+            <Text style={styles.heading}>{vi ? 'Chọn chế độ camera' : 'Choose camera mode'}</Text>
+            <Text style={styles.note}>
+              {vi
+                ? 'FPS cài đặt có thể khác tốc độ ghi thực tế.'
+                : 'The recorded rate may differ from this setting.'}
+            </Text>
             <ScrollView contentContainerStyle={styles.options}>
               {modes.map((entry, index) => (
                 <Pressable
+                  android_disableSound
                   key={entry.label}
                   onPress={() => {
                     onSelect(index);
@@ -74,16 +93,16 @@ export default function CameraModePicker({
                   accessibilityState={{ selected: selectedIndex === index }}
                   style={[styles.option, selectedIndex === index && styles.active]}
                 >
-                  <Text style={styles.title}>{modeName(entry)}</Text>
+                  <Text style={styles.title}>{modeName(entry, lang)}</Text>
                   <Text style={styles.note}>
-                    {selectedIndex === index ? '✓ Đang chọn · ' : ''}
+                    {selectedIndex === index ? (vi ? 'Đang chọn · ' : 'Selected · ') : ''}
                     {entry.width}×{entry.height} · Camera {entry.cameraId}
                   </Text>
                 </Pressable>
               ))}
             </ScrollView>
             <CameraButton
-              title="Đóng danh sách"
+              title={vi ? 'Đóng danh sách' : 'Close list'}
               tone="secondary"
               onPress={() => setVisible(false)}
             />

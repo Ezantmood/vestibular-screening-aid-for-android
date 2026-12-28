@@ -31,7 +31,11 @@ export { CaptureCancelled, EyeTrackingNotReady } from '../../camera/recordingPre
 
 type PreviewCaptureResult = PreviewRecordingReport & { eyeDiagnostics?: EyeDiagnostics };
 
-export function usePreviewCapture(clinicianTemporary = false, diagnostics = false) {
+export function usePreviewCapture(
+  clinicianTemporary = false,
+  diagnostics = false,
+  sourceCheck = false,
+) {
   const [stage, setStage] = useState<Stage>('closed');
   const [error, setError] = useState<string | null>(null);
   const [countdown, setCountdown] = useState(0);
@@ -148,7 +152,7 @@ export function usePreviewCapture(clinicianTemporary = false, diagnostics = fals
       }
       activeMode.current = mode.label;
       if (
-        mode.lensFacing === 'FRONT' &&
+        (mode.lensFacing === 'FRONT' || (clinicianTemporary && !sourceCheck)) &&
         !(await startFraming(clinicianTemporary ? 300 : 500, clinicianTemporary))
       )
         throw Error('Preview framing unavailable');

@@ -37,6 +37,23 @@ export function tracesFromProcessed(
   });
 }
 
+/** Require several distinct paired observations before accepting a manual NPC reading. */
+export function hasPairedEyes(traces: readonly EyeTrace[]): boolean {
+  const times = (side: 'left' | 'right') =>
+    new Set(
+      traces
+        .find((trace) => trace.eyeSide === side)
+        ?.points.filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y))
+        .map((point) => point.tMs),
+    );
+  const right = times('right');
+  let count = 0;
+  for (const time of times('left')) {
+    if (right.has(time) && ++count >= 3) return true;
+  }
+  return false;
+}
+
 /** When both eyes were visible, their shared time is counted only once. */
 export function summarizeEyeSignal(eyes: readonly EyeTrace[]): EyeSignalSummary {
   const observed = new Set<number>();

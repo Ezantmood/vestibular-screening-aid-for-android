@@ -1,4 +1,11 @@
-import { measured, verifyTake, presentationGap } from './measurement';
+import {
+  matched,
+  webTrial,
+  reviewable,
+  measured,
+  verifyTake,
+  presentationGap,
+} from './measurement';
 import { analyseMappedTrial, coreTest, type DisplaySample } from '../../src/clinic/assessment';
 import {
   extendedRows,
@@ -44,7 +51,7 @@ const neutral = (rows: MetricRow[]) => rows.map((row) => ({ ...row, flag: 'unsco
 export function noteRuler(entry: Result, value: string): Result {
   const cm = parseNpcCm(value);
   if (
-    !measured(entry) ||
+    !reviewable(entry) ||
     entry.testId !== 'npc' ||
     entry.mode !== 'both' ||
     entry.quality === 'INVALID' ||
@@ -66,6 +73,34 @@ export function analyseRecording(req: Request): Result | null {
 // Pure signal analysis used by the deterministic regression suite. Its output
 // carries no capture proof and is not eligible for storage, export or scoring.
 export function analyseSamples(req: Request): Result {
+  return computeSamples(req, false);
+}
+
+export function analyseTrial(req: Request): Result | null {
+  if (
+    !Number.isFinite(req.stoppedAt) ||
+    req.stoppedAt - req.start < RECORD_MS ||
+    !Number.isFinite(req.start) ||
+    (req.testId === 'npc' && req.selection.mode !== 'both') ||
+    // The rate meter removes repeated content. The tape retains its position
+    // so charts can break the trace without shortening the test.
+    req.tape.frames.filter((frame) => !frame.repeated).length !== req.tape.evidence.frames ||
+    !req.tape.frames.length ||
+    req.tape.frames.some(
+      (f) =>
+        f.hint === 'MULTIPLE' ||
+        f.hint === 'ORDER' ||
+        (freshAnalysis(f) && !matched(f, req.selection.mode)),
+    )
+  )
+    return null;
+  const r = computeSamples(req, true);
+  r.trial = 'web-v1';
+  r.quality = 'RECORDED';
+  if (r.evidence.result === 'candidate') r.evidence = { ...r.evidence, result: 'unconfirmed' };
+  return webTrial(r) ? r : null;
+}
+function computeSamples(req: Request, trial: boolean): Result {
   const begin = performance.now();
   const { tape, selection, testId, display, group, check, start, mapper } = req;
   const width = check.context.viewportWidth;
@@ -76,7 +111,7 @@ export function analyseSamples(req: Request): Result {
   const { frames, evidence } = tape;
   const first = frames[0];
   // Certified inputs use the mapped exposure. The PTS-only fallback belongs
-  // to signal replays, which cannot pass the capture audit or create results.
+  // to unverified trials and replays. It is never independent exposure evidence.
   const anchor = first ? first.receivedMs - start - first.decodedPtsUs / 1000 : 0;
   const timed = frames.map((f) => ({
     f,
@@ -153,8 +188,8 @@ export function analyseSamples(req: Request): Result {
       eyeSide,
       points: data.samples.map((s) => ({
         tMs: s.raw.decodedPtsUs! / 1000,
-        x: s.processedX,
-        y: s.processedY,
+        x: trial && s.raw.x === null ? null : s.processedX,
+        y: trial && s.raw.y === null ? null : s.processedY,
       })),
     };
   });
@@ -173,14 +208,17 @@ export function analyseSamples(req: Request): Result {
     );
   });
   let invalidReason: NonNullable<Result['capture']>['invalidReason'];
-  if (drift) invalidReason = 'clock';
+  if (trial && presentationGap(testId, display, req.stoppedAt - start) === null)
+    invalidReason = 'display';
+  else if (drift) invalidReason = 'clock';
   else if (
     gaps.some((ms) => !Number.isFinite(ms) || ms < 0) ||
     maxDisplayGapMs > TEST_POLICY.maxPresentationGapMs
   )
     invalidReason = 'display';
   else if (interrupted) invalidReason = 'interruption';
-  else if (freshCount * 1000 < MIN_ANALYSED_PER_SECOND * RECORD_MS) invalidReason = 'slow';
+  else if (!trial && freshCount * 1000 < MIN_ANALYSED_PER_SECOND * RECORD_MS)
+    invalidReason = 'slow';
   else if (tooLittle) invalidReason = mapped ? 'calibration' : 'signal';
   else if (!mapped && testId === 'smooth-pursuit' && !hasPursuitWindow(eyes))
     invalidReason = 'fragmented';
@@ -216,6 +254,7 @@ export function analyseSamples(req: Request): Result {
           );
     }
   }
+  if (trial && !invalidReason && !rows.length) invalidReason = 'signal';
   const sameImages = frames.filter((f) => f.repeated).length;
   const fpsEligible =
     evidence.result === 'candidate' &&
@@ -246,8 +285,8 @@ export function analyseSamples(req: Request): Result {
     fps: evidence.received,
     deviceModel: 'Browser',
     durationMs: RECORD_MS,
-    trace,
-    signal: summarizeEyeSignal(trace),
+    trace: trial ? eyes : trace,
+    signal: summarizeEyeSignal(trial ? eyes : trace),
     rows: invalidReason ? [] : neutral(rows),
     display: mapped ? display : undefined,
     clinicianNote: '',

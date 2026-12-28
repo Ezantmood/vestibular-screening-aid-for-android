@@ -38,7 +38,7 @@ export function signInPage(vi, status, preview = false) {
   if (preview)
     Object.assign(fields, {
       step: tx('Step 1 of 2 · Web', 'Bước 1/2 · Web'),
-      android: `<aside class="android"><a href="https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.2-beta.1" target="_blank" rel="noopener noreferrer">${tx('Download Android APK', 'Tải APK Android')}<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><span>${tx('Android 13+ · ARM64 · Verified email only', 'Android 13+ · ARM64 · Chỉ cần xác minh email')}</span></aside>`,
+      android: `<aside class="android"><a href="https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.0-beta.1" target="_blank" rel="noopener noreferrer">${tx('Download Android APK', 'Tải APK Android')}<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><span>${tx('Android 13+ · ARM64 · Verified email only', 'Android 13+ · ARM64 · Chỉ cần xác minh email')}</span></aside>`,
       title: tx('Access the workspace', 'Kiểm tra vận nhãn'),
       instruction: tx(
         'Enter the technical access code to open a 30-minute session. Next, sign in with a verified test account.',

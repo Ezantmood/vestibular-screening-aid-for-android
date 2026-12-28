@@ -16,7 +16,7 @@ import {
   WEB_CAMERA_TARGET_FPS as TARGET,
   type CameraEvidence,
 } from '../../src/camera/frameRate';
-import { summarizeEyeSignal } from '../../src/clinic/trace';
+import { hasPairedEyes, summarizeEyeSignal } from '../../src/clinic/trace';
 import { hasPursuitWindow, RECORD_MS } from '../../src/clinic/protocols';
 import { TEST_POLICY } from '../../src/tests/metrics/quality';
 import type { Result } from '../records';
@@ -330,6 +330,7 @@ function consistentSignal(r: Result) {
 // Separate from legacy schema validation: older vaults must remain readable.
 // Only summaries produced by the complete frame audit may be written or exported.
 export function measured(r: Result) {
+  if (r.trial !== undefined) return false;
   const p = r.proof,
     e = r.evidence,
     c = r.capture;
@@ -376,4 +377,111 @@ export function measured(r: Result) {
   )
     return false;
   return consistentSignal(r);
+}
+
+// A separately typed, unscored camera trial. Legacy rows have no trial
+// discriminator and must never gain write/export privileges on upgrade.
+export function webTrial(r: Result) {
+  const e = r.evidence,
+    c = r.capture;
+  if (
+    r.trial !== 'web-v1' ||
+    r.proof !== undefined ||
+    r.source !== 'browser-camera' ||
+    r.ownerUid === 'simulation' ||
+    !r.ownerUid ||
+    !r.id ||
+    !e ||
+    !c ||
+    !r.calibration ||
+    ![9, 14].includes(r.calibration.points) ||
+    !Number.isFinite(Date.parse(r.createdAt)) ||
+    r.durationMs !== RECORD_MS ||
+    r.quality !== 'RECORDED' ||
+    !['relative', 'checked'].includes(r.mapping) ||
+    !['both', 'left', 'right'].includes(r.mode) ||
+    ![...BATTERY, 'npc'].includes(r.testId) ||
+    !Number.isSafeInteger(e.frames) ||
+    e.frames < 2 ||
+    e.requested !== TARGET ||
+    !['below-target', 'unconfirmed'].includes(e.result) ||
+    !['track-processor', 'video-presentation'].includes(e.path) ||
+    !Number.isFinite(e.elapsedMs) ||
+    e.elapsedMs <= 0 ||
+    !Number.isFinite(e.received) ||
+    r.fps !== e.received ||
+    e.received !== ((e.frames - 1) * 1000) / e.elapsedMs ||
+    !Number.isSafeInteger(r.analysedFrames) ||
+    r.analysedFrames < 1 ||
+    r.analysedFrames > e.frames ||
+    !Array.isArray(r.trace) ||
+    !Array.isArray(r.rows) ||
+    !r.signal ||
+    !Number.isSafeInteger(r.calibration.frames) ||
+    r.calibration.frames < 1 ||
+    !Number.isFinite(Date.parse(r.calibration.recordedAt)) ||
+    !Number.isSafeInteger(r.signal.observedFrames) ||
+    r.signal.observedFrames < 1 ||
+    !['user', 'environment', 'unknown'].includes(c.facing) ||
+    ![c.width, c.height].every((n) => Number.isSafeInteger(n) && n > 0) ||
+    ![c.dropped, c.sameImages, e.duplicates].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+    c.sameImages > e.duplicates ||
+    c.dropped > e.frames + c.sameImages ||
+    (c.invalidReason !== undefined &&
+      !['signal', 'clock', 'display', 'calibration', 'slow', 'interruption', 'fragmented'].includes(
+        c.invalidReason,
+      )) ||
+    r.trace.length !== (r.mode === 'both' ? 2 : 1) ||
+    (c.invalidReason ? r.rows.length !== 0 : !validRows(r))
+  )
+    return false;
+  for (const [i, eye] of r.trace.entries()) {
+    if (
+      eye.eyeSide !== (r.mode === 'both' ? (i === 0 ? 'left' : 'right') : r.mode) ||
+      !Array.isArray(eye.points)
+    )
+      return false;
+    if (
+      eye.points.length !== e.frames + c.sameImages - c.dropped ||
+      (i > 0 && eye.points.some((p, j) => p.tMs !== r.trace[0].points[j]?.tMs))
+    )
+      return false;
+    let last = -1;
+    for (const point of eye.points) {
+      if (!point || (point.x === null) !== (point.y === null)) return false;
+      if (
+        !Number.isFinite(point.tMs) ||
+        point.tMs < 0 ||
+        point.tMs <= last ||
+        point.tMs >= RECORD_MS ||
+        (point.x !== null && !Number.isFinite(point.x)) ||
+        (point.y !== null && !Number.isFinite(point.y))
+      )
+        return false;
+      last = point.tMs;
+    }
+  }
+  const signal = summarizeEyeSignal(r.trace);
+  if (
+    signal.observedFrames !== r.signal.observedFrames ||
+    signal.observedMs !== r.signal.observedMs
+  )
+    return false;
+  if (signal.observedFrames > r.analysedFrames) return false;
+  if (r.testId !== 'npc') return r.npcCm === null;
+  return (
+    r.mode === 'both' &&
+    hasPairedEyes(r.trace) &&
+    !r.batteryId &&
+    (r.npcCm === null ||
+      (Number.isFinite(r.npcCm) &&
+        r.npcCm >= 0 &&
+        r.npcCm <= 40 &&
+        (c.invalidReason !== undefined ||
+          r.rows.find((x) => x.id === 'npc')?.value === r.npcCm.toFixed(1))))
+  );
+}
+
+export function reviewable(r: Result) {
+  return r.trial === undefined ? measured(r) : webTrial(r);
 }

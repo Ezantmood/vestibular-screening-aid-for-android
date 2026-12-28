@@ -14,7 +14,8 @@ import { t, testInfo } from '../../clinic/copy';
 import { BATTERY, type ClinicTestId, type Lang } from '../../clinic/types';
 import { clinicColors as c } from './clinicTheme';
 import { TargetSketch } from './GuidePlayer';
-import { faces, LockedNotice, TestTile } from './Visual';
+import { Note } from './SettingControls';
+import { faces, TestTile } from './Visual';
 import { useReturnRow, type RevealSection } from './navigation';
 
 function SetupArt() {
@@ -65,14 +66,14 @@ export function Guide({
   reveal,
   toggle,
   illustrate,
-  lock,
+  notice,
 }: {
   lang: Lang;
   expanded: boolean;
   reveal: RevealSection;
   toggle: () => void;
   illustrate: (test: ClinicTestId) => void;
-  lock: string;
+  notice: string;
 }) {
   const vi = lang === 'vi';
   const { width, fontScale } = useWindowDimensions();
@@ -165,7 +166,7 @@ export function Guide({
       <View style={s.card}>
         <TestTile test="npc" lang={lang} onPress={() => illustrate('npc')} />
       </View>
-      <LockedNotice>{lock}</LockedNotice>
+      <Note>{notice}</Note>
       <Text style={s.disclaimer}>{t(lang, 'screening')}</Text>
     </View>
   );
@@ -205,12 +206,12 @@ const instructions: Record<ClinicTestId, [string, string]> = {
 export function GuideDetail({
   lang,
   test,
-  lock,
+  notice,
   browse,
 }: {
   lang: Lang;
   test: ClinicTestId;
-  lock: string;
+  notice: string;
   browse: (id: ClinicTestId) => void;
 }) {
   const vi = lang === 'vi';
@@ -265,7 +266,7 @@ export function GuideDetail({
           </Text>
         )}
       </View>
-      <LockedNotice>{lock}</LockedNotice>
+      <Note>{notice}</Note>
       <Text style={s.disclaimer}>
         {vi
           ? 'Minh họa không mở camera hay ghi kết quả.'

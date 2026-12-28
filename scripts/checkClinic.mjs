@@ -67,17 +67,8 @@ try {
   await page.getByText(/Keep at least one administrator/).waitFor();
   assert.equal(await page.getByTestId('roles').locator('select').first().inputValue(), 'admin');
   await page.locator('.toast button').click();
-  await click('settings-sample');
-  await click('sample');
-  await click('upload');
-  await page.getByText('Fixed example saved.').waitFor();
-  assert.deepEqual(fixture.sample.fields, {
-    schema: { integerValue: '1' },
-    pursuit: { integerValue: '92' },
-    saccade: { integerValue: '185' },
-  });
-  await click('fetch');
-  await page.getByText(/Smooth pursuit 92/).waitFor();
+  assert.equal(await get('settings-sample').count(), 0);
+  assert.equal(await page.locator('a[href*="vestibular-review"]').count(), 0);
   fixture.blockFeedback = true;
   await click('feedback');
   await fill('feedback-text', 'Check the settings controls');
@@ -91,7 +82,7 @@ try {
   await page.getByText('Feedback received.').waitFor();
   assert.deepEqual(fixture.feedback[0], fixture.feedback[1]);
   t.assertClean();
-  console.log('Logo, settings, last admin, fixed sample backup and feedback retry passed');
+  console.log('Logo, settings, last admin, no sample backup and feedback retry passed');
   await logout();
   await login('b');
   await t.enter();
@@ -106,7 +97,7 @@ try {
       .then((s) => s.includes('PersonAlpha'))),
   );
   assert.equal(await get('staff-name').inputValue(), '');
-  assert.equal(await get('sample').isChecked(), false);
+  assert.equal(await get('sample').count(), 0);
   await click('settings-privacy');
   await click('wipe');
   await page.waitForFunction(() => document.querySelector('[data-testid=wipe]').checked);

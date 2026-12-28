@@ -72,8 +72,8 @@ export function AccessFrame({
             <h2>{tx('Clinician workspace', 'Không gian chuyên viên')}</h2>
             <p>
               {tx(
-                'Use test accounts and fictional records only. Records stay in this browser.',
-                'Chỉ dùng tài khoản thử và hồ sơ giả lập. Hồ sơ lưu tại trình duyệt này.',
+                'Test accounts and fictional records only. Saved in this browser. No clinical use.',
+                'Dùng tài khoản thử và hồ sơ giả. Lưu trên trình duyệt này. Không dùng để chẩn đoán.',
               )}
             </p>
           </div>
@@ -90,12 +90,6 @@ export function AccessFrame({
           {tx('Close technical preview', 'Đóng bản thử kỹ thuật')}
         </button>
       )}
-      <p className="footnote">
-        {tx(
-          'For testing workflows only. Do not use for clinical decisions.',
-          'Chỉ dùng để thử quy trình. Không dùng cho quyết định y tế.',
-        )}
-      </p>
     </main>
   );
 }

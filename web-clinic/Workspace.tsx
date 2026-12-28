@@ -11,7 +11,6 @@ import {
   WifiOff,
   ChevronDown,
   UserRound,
-  ExternalLink,
   ArrowRight,
 } from 'lucide-react';
 import { GoBack, Mark, Modal, TestMenu, tr, useTestMenu } from '../web/ui';
@@ -110,7 +109,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
     { id: 'records', title: tx('Records', 'Hồ sơ'), icon: UsersRound, go: records },
     {
       id: 'tests',
-      title: tx('Tests', 'Kiểm tra'),
+      title: tx('Tests', 'Đo thử'),
       icon: Activity,
       go: () => nav.tests(route.page === 'patient' || route.page === 'tests' ? route.id : null),
     },
@@ -289,13 +288,6 @@ export function Workspace({ online, success }: { online: boolean; success: strin
           <BookOpen />
           {tx('Guide', 'Hướng dẫn')}
         </button>
-        <a
-          href="https://vestibular-review.little-crater.workers.dev/"
-          rel="noreferrer"
-          target="_blank"
-        >
-          {tx('Simulation', 'Bản mô phỏng')} <ExternalLink />
-        </a>
         <a href="/licences.txt" target="_blank" rel="noreferrer">
           {tx('Licences', 'Giấy phép')}
         </a>

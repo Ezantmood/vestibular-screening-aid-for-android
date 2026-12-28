@@ -28,14 +28,15 @@ Treat each device, browser, input and build separately. Preserve failed runs.
 Stop a failing path, investigate and repeat the affected checks on the same
 candidate. Never reduce sampling, timing, eye or calibration requirements.
 
-1. **Protect the chart.** Block 30, 60, 119.999 fps and unconfirmed sources.
-   Check before and after countdown, during capture and before writing or
-   exporting. Discard interrupted retakes and clips. Stop on any chart, eye,
-   unit, note, historical record or draft mismatch.
-2. **Web controls.** Keep the source, eye labels, lock reason and stop control
+1. **Protect the chart.** Test 29.97, 30, 60, 90, 119.999 and 120 fps and
+   the Android 239.999 and 240 fps boundaries. An unverified source must stay
+   experimental throughout capture, history, and every report page. Check both
+   anonymous and fictional profiles. Do not count a low-rate trial toward
+   hardware acceptance. Stop on identity, consent, notes, units or timing errors.
+2. **Web controls.** Keep the source, eye labels, trial status and stop control
    visible. Stop on obscured warnings, reversed eyes, target displacement or
    camera use by the separate simulation.
-3. **Local sources.** Use the 30 fps Mac as a negative control. Check Redmi
+3. **Local sources.** Use the 30 fps Mac as a trial and a negative control for qualification. Check Redmi
    Chrome separately from native rear 720p240. Require original exposure times,
    independent timed motion, distinct encoded frames and visible eyes. Reject
    each slow, repeated or unverified source even if its file claims 240 fps.

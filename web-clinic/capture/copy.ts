@@ -30,6 +30,10 @@ export function signalHint(lang: Lang, hint: LiveHint) {
 export function errorCopy(lang: Lang, reason: LiveFailure) {
   const tx = tr(lang);
   return {
+    'trial-incomplete': tx(
+      'This trial has no usable eye signal or timing. Check lighting and alignment, then try again.',
+      'Lượt thử thiếu tín hiệu mắt hoặc mốc thời gian. Kiểm tra ánh sáng, căn mắt và thử lại.',
+    ),
     rate: tx(
       'Recording stopped. The stream no longer met the 120 FPS and timing checks. Nothing was saved. Align again.',
       'Đã dừng vì không còn đủ bằng chứng 120 FPS và thời gian khung hình. Lượt này không được lưu. Hãy căn lại mắt.',

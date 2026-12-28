@@ -51,7 +51,9 @@ export default function RecordingReview({
                 height: 10,
                 borderRadius: 5,
                 borderWidth: 2,
-                borderColor: eye.eyeSide === 'left' ? '#5CEAD4' : '#FFE066',
+                borderColor: '#83F4DF',
+                backgroundColor: 'transparent',
+                boxShadow: '0px 0px 0px 1px #052C2C',
               }}
             />
           ) : null;

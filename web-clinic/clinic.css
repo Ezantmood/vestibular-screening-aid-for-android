@@ -735,16 +735,16 @@
 /* Camera controls sit outside the stimulus. Never scale the board or crop the preview. */
 .camera-visit.focusing,
 .clinic .exam.capture-intro {
-  --ink: #163b33;
-  --primary: #135b4f;
-  --muted: #516762;
-  --edge: #d7e1d7;
-  --paper: #faf9f4;
+  --ink: #12373b;
+  --primary: #006b65;
+  --muted: #50676d;
+  --edge: #d6e4e3;
+  --paper: #f4f8f8;
   color: var(--ink);
 }
 body:has(.camera-visit.focusing),
 body:has(.exam.capture-intro) {
-  background: #faf9f4;
+  background: #f4f8f8;
 }
 .camera-visit.focusing {
   min-height: 100svh;
@@ -872,7 +872,7 @@ body:has(.exam.capture-intro) {
   font-size: 0.9rem;
 }
 .sensor-panel .signal-state.steady {
-  color: #135b4f;
+  color: #006b65;
 }
 .sensor-panel .signal-state::before {
   width: 8px;
@@ -1170,10 +1170,6 @@ body:has(.exam.capture-intro) {
   box-shadow: 0 0 0 1px #052c2c;
   color: #83f4df;
   pointer-events: none;
-}
-.eye-mark.right {
-  color: #ffe066;
-  border-color: #ffe066;
 }
 .eye-mark b {
   position: absolute;
@@ -1729,4 +1725,89 @@ body:has(.recording-layout) .preview-expiry {
 }
 .clinic .report-person h1 {
   font-size: clamp(1.6rem, 3.3vw, 2rem);
+}
+
+.clinic .trial-home .task-panel {
+  margin-top: 18px;
+}
+.clinic .trial-home .task-heading {
+  padding: 16px 0 0;
+}
+.clinic .trial-home .task-heading h1 {
+  font-size: 1.2rem;
+}
+.clinic .trial-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+.clinic .trial-actions button {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 16px;
+  padding: 22px 20px;
+  border: 1px solid var(--primary);
+  border-radius: 16px;
+  font-size: 1.1rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.clinic .trial-actions .anonymous-trial {
+  background: white;
+  color: var(--primary);
+  border-color: #c7dfdc;
+}
+.clinic .trial-actions .anonymous-trial:hover {
+  background: #e2f4ef;
+}
+.clinic .trial-actions svg:first-child {
+  flex: 0 0 26px;
+  width: 26px;
+  height: 26px;
+}
+.clinic .trial-actions svg:last-child {
+  margin-left: auto;
+}
+.clinic .trial-actions small {
+  display: block;
+  font-weight: 400;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  margin-top: 3px;
+  color: inherit;
+}
+.clinic .trial-note {
+  color: #0a4246;
+  background: #e2f4ef;
+}
+@media (max-width: 700px) {
+  .clinic .trial-actions {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+  .clinic .trial-actions button {
+    padding: 14px;
+    gap: 12px;
+    font-size: 1rem;
+  }
+  .clinic .trial-home .task-heading {
+    padding: 12px 0 0;
+  }
+}
+
+.clinic .history-filter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--edge);
+}
+.clinic .history-filter select {
+  width: auto;
+  max-width: 100%;
+  min-height: 44px;
 }

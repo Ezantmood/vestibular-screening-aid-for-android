@@ -3,6 +3,7 @@ import { Trash2, Pause, Play } from 'lucide-react';
 import { marker } from '../../src/camera/landmarkFrame';
 import { tr } from '../../web/ui';
 import type { Lang } from '../../src/clinic/types';
+import { freshAnalysis } from './measurement';
 import type { Tape } from './liveStream';
 
 type Mark = NonNullable<ReturnType<typeof marker>>;
@@ -93,12 +94,13 @@ export function replayData(
   mirror: boolean,
 ): ReplayData {
   const first = tape.frames[0]?.decodedPtsUs ?? 0;
-  const moments = tape.frames
-    .filter((f) => f.eyes)
-    .map((f) => ({
-      ms: (f.decodedPtsUs - first) / 1000,
-      points: f.eyes!.flatMap((eye) => marker(eye, width, height, mirror) ?? []),
-    }));
+  const moments = tape.frames.map((f) => ({
+    ms: (f.decodedPtsUs - first) / 1000,
+    points:
+      freshAnalysis(f) && f.eyes
+        ? f.eyes.flatMap((eye) => marker(eye, width, height, mirror) ?? [])
+        : [],
+  }));
   return { clip, moments, mirror };
 }
 export function trail(moments: Moment[], ms: number) {
@@ -188,11 +190,19 @@ export function Replay({
             aria-hidden="true"
           >
             {trail(data.moments, ms).map(({ p, path }) => {
-              const color = p.eyeSide === 'left' ? '#83f4df' : '#ffe066';
+              const color = '#83f4df';
+              const points = path.map((s) => [s.x * 1000, s.y * 1000].join(',')).join(' ');
               return (
                 <g key={p.eyeSide}>
                   <polyline
-                    points={path.map((s) => [s.x * 1000, s.y * 1000].join(',')).join(' ')}
+                    points={points}
+                    fill="none"
+                    stroke="#052c2c"
+                    strokeWidth="5"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                  <polyline
+                    points={points}
                     fill="none"
                     stroke={color}
                     strokeWidth="3"
@@ -211,14 +221,18 @@ export function Replay({
                   >
                     {p.eyeSide === 'left' ? tx('L', 'T') : tx('R', 'P')}
                   </text>
-                  <circle
-                    cx={p.x * 1000}
-                    cy={p.y * 1000}
-                    r="9"
-                    fill={color}
-                    stroke="#172c34"
-                    strokeWidth="2"
-                  />
+                  {['#052c2c', color].map((stroke, index) => (
+                    <circle
+                      key={stroke}
+                      cx={p.x * 1000}
+                      cy={p.y * 1000}
+                      r="10"
+                      fill="none"
+                      stroke={stroke}
+                      strokeWidth={index === 0 ? 4 : 2}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
                 </g>
               );
             })}
@@ -287,8 +301,8 @@ export function Replay({
       )}
       <small>
         {tx(
-          'Estimated alignment. Mint marks the left eye and gold marks the right. Leaving this result, hiding the tab or waiting two minutes discards the clip.',
-          'Đồng bộ ước tính. Xanh ngọc là mắt trái, vàng là mắt phải. Video tự xóa khi rời kết quả này, ẩn thẻ hoặc sau hai phút.',
+          'Estimated alignment. Both eyes are marked in mint, L for left and R for right. Leaving this result, hiding the tab or waiting two minutes discards the clip.',
+          'Đồng bộ ước tính. Cả hai mắt được đánh dấu xanh ngọc, T là mắt trái và P là mắt phải. Video tự xóa khi rời kết quả này, ẩn thẻ hoặc sau hai phút.',
         )}
       </small>
     </section>

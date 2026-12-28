@@ -108,7 +108,9 @@ for (const method of [
 }
 assert.ok(
   [
-    'native-home-lock',
+    'android-v1',
+    'home-camera',
+    'recordingSizes',
     'source-check',
     'native-legacy',
     'independentExposureEvidence',
@@ -116,15 +118,15 @@ assert.ok(
     'measurementAllowed',
     'lanAllowed',
   ].every((label) => measurementBundle.includes(Buffer.from(label))),
-  'Clinician source check or locks missing',
+  'Clinician source check or trial routes missing',
 );
 assert.ok(
   nativeDex.some((dex) => dex.includes(Buffer.from('leftPupilX'))),
   'Live pupil overlay missing',
 );
 assert.ok(
-  measurementBundle.includes(Buffer.from('clinicSampleBackups')),
-  'Sample cloud backup missing',
+  !measurementBundle.includes(Buffer.from('clinicSampleBackups')),
+  'Sample backup included in delivery',
 );
 verifyClinicSignature(apk);
 console.log(JSON.stringify({ clinicianApkChecks: 'PASS' }));

@@ -252,7 +252,7 @@ try {
   assert.ok(await stopped(t));
   t.assertClean();
   console.log(
-    'Synthetic preview only. Unqualified source stayed locked. Tracking windows below existing cadence or continuity requirements:',
+    'Synthetic preview only. Source remained unverified. Tracking windows below existing cadence or continuity requirements:',
     failures.length,
     'of',
     attempted,

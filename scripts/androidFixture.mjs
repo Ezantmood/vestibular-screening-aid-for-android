@@ -147,6 +147,7 @@ const stubs = new Map([
     });
     window.lab.wiped=true;
   }
+  export const readVault=async()=>structuredClone(window.data);
   export const updateVault=async(fn)=>{
     if(window.lab.diskError) throw Error('fixture write failure');
     if(window.lab.pauseNextWrite){

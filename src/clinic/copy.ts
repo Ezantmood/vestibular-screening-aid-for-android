@@ -49,6 +49,9 @@ const vi = {
   openCamera: 'Mở camera',
   closeCamera: 'Đóng camera',
   processingVideo: 'Đang xử lý bài đo',
+  cameraModeChanged: 'Không còn chế độ camera đã căn. Quay lại chọn camera và căn mắt lại.',
+  cameraUnsupported:
+    'Không tìm thấy chế độ quay phù hợp. Kiểm tra quyền camera hoặc thử thiết bị khác.',
   cameraUnavailable: 'Không mở được camera. Kiểm tra quyền và thử lại.',
 
   appName: 'Vestibular Screening Aid',
@@ -271,6 +274,10 @@ const en: { [K in keyof typeof vi]: string } = {
   openCamera: 'Open camera',
   closeCamera: 'Close camera',
   processingVideo: 'Processing test',
+  cameraModeChanged:
+    'The calibrated camera mode is no longer available. Go back, select a camera and align again.',
+  cameraUnsupported:
+    'No compatible recording mode found. Check camera access or try another device.',
   cameraUnavailable: 'Could not open the camera. Check permissions and try again.',
 
   appName: 'Vestibular Screening Aid',

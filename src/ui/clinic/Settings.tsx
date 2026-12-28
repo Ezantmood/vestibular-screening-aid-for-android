@@ -13,7 +13,6 @@ import {
   Users,
   Volume2,
   VolumeX,
-  GraduationCap,
   Smartphone,
   ShieldAlert,
   SlidersHorizontal,
@@ -54,7 +53,6 @@ export function SettingsHome({
   unavailable,
   open,
   source,
-  calibrate,
   logout,
 }: Common & {
   profile: ClinicProfile;
@@ -62,7 +60,6 @@ export function SettingsHome({
   unavailable: boolean;
   open: (to: SettingsChild, id: string) => void;
   source?: () => void;
-  calibrate?: () => void;
   logout: () => Promise<void>;
 }) {
   const { language: lang } = settings;
@@ -73,10 +70,9 @@ export function SettingsHome({
   const role = t(lang, admin ? 'admin' : 'clinician');
   const name = profile.name || profile.email;
   const listenLabel = vi ? 'Nghe thử' : 'Preview';
-  const change =
-    (key: 'navigationSound' | 'confirmationSound' | 'demoMode') => (value: boolean) => {
-      void task.run(key, () => patch({ [key]: value }));
-    };
+  const change = (key: 'navigationSound' | 'confirmationSound') => (value: boolean) => {
+    void task.run(key, () => patch({ [key]: value }));
+  };
   useBackGuard(guard, () => {
     if (task.pending.current) return true;
     if (confirm) {
@@ -189,20 +185,6 @@ export function SettingsHome({
         )}
       </RowGroup>
       <RowGroup>
-        <SettingSwitch
-          testID="settings-training"
-          label={t(lang, 'training')}
-          icon={GraduationCap}
-          tint="orange"
-          value={settings.demoMode}
-          disabled={task.blocked}
-          onChange={change('demoMode')}
-          detail={
-            vi
-              ? 'Ẩn hồ sơ và lịch sử. Đo vẫn khóa.'
-              : 'Hide records and history. Measurement stays locked.'
-          }
-        />
         {source && (
           <MenuRow
             icon={Camera}
@@ -212,17 +194,7 @@ export function SettingsHome({
             onPress={source}
           />
         )}
-        {calibrate && (
-          <MenuRow
-            icon={SlidersHorizontal}
-            testID="technical-calibration"
-            disabled={task.blocked}
-            label={vi ? 'Công cụ hiệu chỉnh kỹ thuật' : 'Technical calibration tools'}
-            onPress={calibrate}
-          />
-        )}
       </RowGroup>
-      {task.error?.key === 'demoMode' && <Note kind="error">{task.error.message}</Note>}
       <RowGroup>
         <MenuRow
           {...route('audit')}

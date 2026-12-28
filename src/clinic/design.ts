@@ -2,9 +2,9 @@ import type { ClinicTestId, Lang, EyeTrace } from './types';
 
 export const colours = {
   ink: '#12373B',
-  muted: '#516970',
+  muted: '#50676D',
   primary: '#006B65',
-  soft: '#E1F4EF',
+  soft: '#E2F4EF',
   border: '#D6E4E3',
   background: '#F4F8F8',
   danger: '#AC2B3E',

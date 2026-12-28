@@ -63,7 +63,7 @@ export async function buildClinic(target = clinicOutput, config = undefined, gat
   });
   for (const entry of Object.keys(compiled.metafile.inputs))
     if (
-      /(?:NativeViewManager|react-native\/|camera2\/|src\/clinic\/vault\.ts|web\/index.tsx|SampleReport)/i.test(
+      /(?:NativeViewManager|react-native\/|camera2\/|src\/clinic\/vault\.ts|web\/index.tsx|SampleReport|src\/clinic\/(?:simulation|sampleBackup)\.ts)/i.test(
         entry,
       )
     )

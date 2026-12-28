@@ -262,7 +262,7 @@ export function TestTile({
     <Pressable
       android_disableSound
       ref={focus}
-      testID={readOnly ? id : undefined}
+      testID={readOnly ? id : 'trial-test-' + test}
       accessibilityRole={readOnly ? 'button' : 'checkbox'}
       accessibilityLabel={title}
       accessibilityHint={caption}

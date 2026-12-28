@@ -9,7 +9,8 @@ import {
   View,
 } from 'react-native';
 import { getCamera2Capabilities } from '../../camera/camera2Probe';
-import { collectFixedModes, portraitFaceRotation, type FixedMode } from '../../camera/fixedModes';
+import { nativeTrialSource } from '../../clinic/nativeMeasurement';
+import { alignedTrialModes, portraitFaceRotation, type FixedMode } from '../../camera/fixedModes';
 import { isLivePreviewAvailable } from '../../camera/livePreview';
 import { assertCurrentPupilDetector } from '../../camera/pupilDetector';
 import { recordingStats, reviewClip, type ReviewClip } from '../../camera/temporaryRecording';
@@ -72,6 +73,7 @@ export type ExtendedDraft = {
   npcMarked: boolean;
   notice?: string;
   signal?: EyeSignalSummary;
+  nativeSource?: ReturnType<typeof nativeTrialSource>;
   issue?: ResultIssue;
   clip?: ReviewClip;
   eyeDiagnostics?: EyeDiagnostics;
@@ -84,6 +86,8 @@ export default function ExtendedRun({
   onDone,
   onBack,
   testCalibration,
+  trialMode,
+  trialId,
   keepReview,
   diagnostics = false,
 }: {
@@ -92,6 +96,8 @@ export default function ExtendedRun({
   group: NormGroup;
   onDone: (draft: ExtendedDraft) => void;
   onBack: () => void;
+  trialId?: string;
+  trialMode?: FixedMode;
   testCalibration: CalibrationResult | null;
   keepReview: boolean;
   diagnostics?: boolean;
@@ -136,9 +142,9 @@ export default function ExtendedRun({
         if (permission !== PermissionsAndroid.RESULTS.GRANTED) throw new Error();
         const probe = await getCamera2Capabilities();
         if (!mounted.current) return;
-        const front = collectFixedModes(probe).filter((mode) => mode.lensFacing === 'FRONT');
-        setModes(front);
-        if (front.length === 0) setError(t(lang, 'cameraUnavailable'));
+        const options = alignedTrialModes(probe, trialMode);
+        setModes(options);
+        if (!options.length) setError(t(lang, 'cameraModeChanged'));
       } catch {
         if (mounted.current) setError(t(lang, 'cameraUnavailable'));
       }
@@ -149,7 +155,7 @@ export default function ExtendedRun({
       subscription.remove();
       if (frame.current !== null) cancelAnimationFrame(frame.current);
     };
-  }, [lang]);
+  }, [lang, trialMode]);
 
   useLayoutEffect(() => {
     const run = timing.current;
@@ -332,6 +338,12 @@ export default function ExtendedRun({
         trace: tracesFromProcessed(inputs, 80, originPtsUs),
         signal,
         ...captureStats,
+        nativeSource: nativeTrialSource(
+          mode,
+          eye.replay.decodedPtsUs,
+          presented.length > 1,
+          testId === 'npc' ? 'pupil' : usesMapping ? 'screen' : 'relative',
+        ),
         npcCm: npc.cm,
         npcMarked: npc.cm !== null,
         clip,
@@ -390,6 +402,7 @@ export default function ExtendedRun({
   }
   const status = [
     camera.stage === 'countdown' ? String(camera.countdown) : null,
+    trialId && (lang === 'vi' ? 'Thử nghiệm ' : 'Trial ') + trialId.slice(-8),
     pupilStatusLabel(lang, camera.eyeStatus),
     running ? Math.floor(camera.elapsed) + ' s' : null,
   ]
@@ -471,6 +484,7 @@ export default function ExtendedRun({
             framingGates={CALIBRATION_FRAMING_GATES}
             previewAspect={CALIBRATION_PREVIEW_ASPECT}
             confirmSingleEye={testId !== 'npc'}
+            requireBothEyes={testId === 'npc'}
             diagnostics={diagnostics}
           />
         )}

@@ -16,6 +16,7 @@ import { Stage } from './Stage';
 import {
   replaceTrial,
   simulateTrial,
+  sampleSignalAvailable,
   type SimulationResult,
   type Scenario,
 } from '../src/clinic/simulation';
@@ -81,6 +82,7 @@ function Simulation() {
         lang={lang}
         test={view.current}
         scenario={view.scenario}
+        sampleSignal={(ms) => sampleSignalAvailable(view.scenario, ms)}
         finish={() =>
           update(
             view.plan,

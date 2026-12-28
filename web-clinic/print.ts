@@ -1,4 +1,4 @@
-import { measured } from './capture/measurement';
+import { reviewable } from './capture/measurement';
 import { retryCopy } from './capture/copy';
 import { PDFDocument, rgb } from 'pdf-lib';
 import { analysisRateText, displayGapText, fpsText, eyeName, resultUnits } from './strings';
@@ -15,7 +15,9 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
   if (
     !first ||
     entries.length > 6 ||
-    entries.some((s) => !measured(s) || (s.testId === 'npc' && s.npcCm === null)) ||
+    entries.some(
+      (s) => s.trial !== first.trial || !reviewable(s) || (s.testId === 'npc' && s.npcCm === null),
+    ) ||
     (entries.length > 1 && !first.batteryId) ||
     new Set(entries.map((s) => s.testId)).size !== entries.length ||
     entries.some(
@@ -33,7 +35,8 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
   const person = view.patients.find((p) => p.id === first.patientId && p.deletedAt === null);
   if (
     (first.patientId && !person) ||
-    (first.ownerUid !== owner.uid && owner.role !== 'admin') ||
+    (first.ownerUid !== owner.uid &&
+      (owner.role !== 'admin' || (first.trial && first.patientId === null))) ||
     (person && first.ownerUid !== person.ownerUid && first.ownerUid !== owner.uid)
   )
     throw Error('Record unavailable');
@@ -48,7 +51,11 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       : identifier + ' / ' + short(name, 35 - identifier.length);
   const scope = (s: Result) => {
     const units = resultUnits(lang, s.rows);
-    return [eyeName(lang, s.mode), units && tx('Units ', 'Đơn vị ') + units]
+    return [
+      s.trial && s.id.slice(-8),
+      eyeName(lang, s.mode),
+      units && tx('Units ', 'Đơn vị ') + units,
+    ]
       .filter(Boolean)
       .join(' / ');
   };
@@ -93,13 +100,16 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       size: 15,
       color: ink,
     });
-    page.drawText(tx('RESEARCH PREVIEW', 'BẢN THỬ NGHIỆM'), {
-      x: 415,
-      y: H - 49,
-      font: bold,
-      size: 10,
-      color: teal,
-    });
+    page.drawText(
+      first.trial ? tx('EXPERIMENTAL', 'THỬ NGHIỆM') : tx('RESEARCH PREVIEW', 'BẢN THỬ NGHIỆM'),
+      {
+        x: 415,
+        y: H - 49,
+        font: bold,
+        size: 10,
+        color: teal,
+      },
+    );
     page.drawText(
       tx(
         'Experimental camera workflow. Do not use for clinical decisions.',
@@ -204,6 +214,10 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
         : tx('Relative signal', 'Tín hiệu tương đối');
     paragraph([s.createdAt.slice(0, 19).replace('T', ' ') + ' UTC', scope(s), map].join(' / '));
     if (s.capture?.invalidReason) paragraph(retryCopy(lang, s));
+    if (s.trial && s.testId === 'npc' && s.npcCm !== null)
+      paragraph(
+        tx('NPC ruler distance ', 'Khoảng cách NPC theo thước ') + s.npcCm.toFixed(1) + ' cm',
+      );
     if (s.clinicianNote) {
       if (entries.length < 3) paragraph(tx('Clinician note', 'Ghi chú chuyên viên'), 'h2');
       paragraph((entries.length >= 3 ? tx('Note  ', 'Ghi chú  ') : '') + s.clinicianNote);
@@ -218,7 +232,9 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
         ' / ' +
         fpsText(ev.received) +
         ' / ' +
-        tx('Frame checks passed', 'Đạt kiểm tra khung hình'),
+        (s.trial
+          ? tx('Trial only. Timing unverified', 'Đo thử. Chưa xác minh thời gian')
+          : tx('Frame checks passed', 'Đạt kiểm tra khung hình')),
     );
     if (s.capture) {
       paragraph(

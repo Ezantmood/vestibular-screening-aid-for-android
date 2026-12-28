@@ -11,7 +11,7 @@ import {
   ChevronUp,
 } from 'lucide-react-native';
 import { t, testInfo } from '../../clinic/copy';
-import { eligibleNativeResult } from '../../clinic/nativeMeasurement';
+import { nativeTrial, eligibleNativeResult } from '../../clinic/nativeMeasurement';
 import { resultQuality } from '../../clinic/reportValues';
 import type { Lang, ExamSession } from '../../clinic/types';
 import { RowGroup, faces } from './Visual';
@@ -51,11 +51,14 @@ function Entry({
   const vi = lang === 'vi';
   const { width, fontScale } = useWindowDimensions();
   const verified = eligibleNativeResult(session);
-  const label = verified
-    ? resultQuality(lang, session.quality)
-    : vi
-      ? 'Chưa xác minh'
-      : 'Unverified';
+  const trial = nativeTrial(session);
+  const label = trial
+    ? (vi ? 'Thử nghiệm' : 'Experimental') + ' · ' + session.id.slice(-8)
+    : verified
+      ? resultQuality(lang, session.quality)
+      : vi
+        ? 'Chưa xác minh'
+        : 'Unverified';
   const title = testInfo(lang, session.testId).title;
   const note = session.clinicianNote?.trim();
   return (
@@ -96,7 +99,7 @@ function Entry({
         </View>
       )}
       <View style={styles.state}>
-        {!verified && <LockKeyhole size={14} color="#875019" />}
+        {!verified && !trial && <LockKeyhole size={14} color="#875019" />}
         <Text style={[s.detail, s.flex, !verified && styles.unverified]}>{label}</Text>
       </View>
     </Pressable>
@@ -174,10 +177,12 @@ export function RecordHistory({
   view,
   change,
   anonymous = false,
+  identify,
 }: ListProps & {
   view: HistoryView;
   change: (next: HistoryView) => void;
   anonymous?: boolean;
+  identify?: (s: ExamSession) => string;
 }) {
   const vi = lang === 'vi';
   const notes = history.filter((item) => !!item.clinicianNote?.trim());
@@ -230,7 +235,10 @@ export function RecordHistory({
       )}
       <RowGroup>
         {visible.slice(0, view.limit).map((session, index) => (
-          <Entry key={session.id + '-' + index} session={session} open={open} lang={lang} />
+          <View key={session.id + '-' + index}>
+            {identify && session.trial && <Text style={s.detail}>{identify(session)}</Text>}
+            <Entry session={session} open={open} lang={lang} />
+          </View>
         ))}
       </RowGroup>
       {visible.length > view.limit && (

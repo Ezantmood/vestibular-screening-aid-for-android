@@ -16,11 +16,17 @@ before changing measurement, storage or reporting.
   withhold the affected result and explain why. Never substitute zero or a prior
   value. Report unresolved risks and stop clinical handoff until reviewed.
 
-The Web must receive at least 120 distinct, source-confirmed frames per second
-without rounding or interpolation. An unverified or slow source may only align
-the eyes and run diagnostics. Never launch a practice trial, keep a trial clip,
-enter NPC, score, save or export an ineligible take. Retain prior results and
-notes. A separate owner-initiated Android timing check may inspect a temporary
+To qualify a measurement, Web must receive at least 120 distinct, source-confirmed
+frames per second. Keep the independent Android target at 240 fps. Never round,
+interpolate, or treat a file average as evidence of original frames.
+The owner permits an explicitly labelled camera trial on either platform below
+target or without proof. Trials may use anonymous or fictional records, replay
+a temporary silent clip, collect ruler NPC, show supported unscored metrics and
+traces, and save or export a clearly labelled trial. Keep trials separate from
+verified results, trends and legacy notes. Retain prior results and calibration.
+Keep simulation and sample transfers out of both delivery interfaces.
+
+A separate owner-initiated Android timing check may inspect a temporary
 silent sample locally. Explain it before capture, delete on exit and completion,
 and never include images, file paths or device identifiers in timing exports.
 Keep Android's independent 240 fps target. Follow the [camera acceptance

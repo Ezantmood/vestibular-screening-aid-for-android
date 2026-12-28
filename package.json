@@ -73,6 +73,7 @@
     "test:vault": "node scripts/checkBrowserVault.mjs",
     "test:records": "node scripts/checkClinicReports.mjs",
     "test:android-store": "node scripts/checkAndroidStore.mjs",
+    "test:android-trials": "node scripts/checkAndroidTrial.mjs",
     "test:android-ui": "node scripts/checkAndroidUi.mjs",
     "test:android-access": "node scripts/checkAndroidAccess.mjs",
     "test:android-settings": "node scripts/checkAndroidSettings.mjs",

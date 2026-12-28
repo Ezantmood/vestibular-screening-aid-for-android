@@ -1,7 +1,11 @@
+import { hasPairedEyes } from '../../clinic/trace';
 import { fileRateText } from '../../camera/fileRate';
 import {
   eligibleNativeResult,
-  nativeMeasurementAvailable,
+  canReviewNative,
+  nativeTrialSource,
+  trialLegend,
+  trialEvidence,
   requiresNativeMeasurement,
 } from '../../clinic/nativeMeasurement';
 import SourceCheck from './SourceCheck';
@@ -50,7 +54,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import Constants from 'expo-constants';
+import type { FixedMode } from '../../camera/fixedModes';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { useAuth } from '../../auth/AuthProvider';
@@ -58,8 +62,8 @@ import { AccessLoading } from '../auth/AccessFrame';
 import { QuickSignInOffer, RecordsLocked } from '../auth/LocalAccess';
 import {
   orderedBattery,
+  savedTrialSet,
   keepPrevious,
-  sameSlot,
   mergeRecordedSessions,
   type BatteryOutcomes,
 } from '../../clinic/battery';
@@ -106,7 +110,13 @@ import {
   type Role,
   type VaultData,
 } from '../../clinic/types';
-import { audit, deleteRecordingFile, updateVault, wipeClinicalData } from '../../clinic/vault';
+import {
+  readVault,
+  audit,
+  deleteRecordingFile,
+  updateVault,
+  wipeClinicalData,
+} from '../../clinic/vault';
 import type { CalibrationResult } from '../../eyetracking/calibration/types';
 import type { EyeTestResult } from '../../tests/metrics/types';
 import type { MvpTestId } from '../../tests/types';
@@ -166,6 +176,7 @@ type Pending = {
   clip?: ReviewClip;
   eyeDiagnostics?: EyeDiagnostics;
   notice?: string;
+  nativeSource?: ExamSession['nativeSource'];
   savedId: string | null;
   capturedAt?: string;
   attemptId?: string;
@@ -173,20 +184,11 @@ type Pending = {
   issue?: ResultIssue;
 };
 function deviceLabel(): string {
-  const name = Constants.deviceName?.trim();
-  return name ? name : Platform.OS;
+  return Platform.OS;
 }
 
 function isCore(id: ClinicTestId): id is MvpTestId {
   return id === 'smooth-pursuit' || id === 'horizontal-saccades';
-}
-
-function batteryResults(sessions: readonly ExamSession[], batteryId: string | undefined) {
-  if (!batteryId) return [];
-  const filtered = sessions.filter((session) => session.batteryId === batteryId);
-  return TEST_ORDER.flatMap(
-    (testId) => filtered.find((session) => session.testId === testId) ?? [],
-  );
 }
 
 function useRecordView(vault: VaultData, uid: string | null, nowMs: number) {
@@ -216,6 +218,8 @@ export default function ClinicApp() {
   const { width, height, fontScale } = useWindowDimensions();
   const compact = width / fontScale < 285 || height / fontScale < 485;
   const [expandedGuide, setExpandedGuide] = useState(false);
+  const [searchTrialId, setSearchTrialId] = useState('');
+  const [trialFilter, setTrialFilter] = useState<'anonymous' | 'profile' | 'all'>('anonymous');
   const [historyView, setHistoryView] = useState(initialHistory);
   const [changedId, setChangedId] = useState<string | null>(null);
   const [writingForm, setWritingForm] = useState(false);
@@ -243,12 +247,11 @@ export default function ClinicApp() {
   const [banner, setBanner] = useState<string | null>(null);
   const [calibration, setCalibration] = useState<CalibrationObservation>();
   const [technicalCalibration, setTechnicalCalibration] = useState(false);
+  const [attemptId, setAttemptId] = useState('');
+  const [trialMode, setTrialMode] = useState<FixedMode>();
   const [testCalibration, setTestCalibration] = useState<CalibrationResult | null>(null);
   const [showClip, setShowClip] = useState(false);
   const [compareMetric, setCompareMetric] = useState<Record<string, string>>({});
-  const [calibrationReturn, setCalibrationReturn] = useState<'home' | 'instructions'>(
-    'instructions',
-  );
   const [advanceAfterCalibration, setAdvanceAfterCalibration] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const writingResult = useRef(false);
@@ -268,6 +271,7 @@ export default function ClinicApp() {
         const data = await updateVault((draftVault) => {
           draftVault.profiles = ensureProfile(draftVault.profiles, uid, accountEmail);
           if (!draftVault.settingsByUid[uid]) draftVault.settingsByUid[uid] = defaultSettings();
+          draftVault.settingsByUid[uid].demoMode = false;
           const at = startedAt === null ? null : new Date(startedAt).toISOString();
           if (
             at &&
@@ -296,16 +300,21 @@ export default function ClinicApp() {
     };
   }, [uid, auth.email, bootAttempt, startedAt, resetScreen]);
 
-  const clipUri = pending?.clip?.uri;
+  const clipUri = ['report', 'battery-summary', 'battery-item'].includes(screen.id)
+    ? pending?.clip?.uri
+    : undefined;
   useEffect(() => {
     if (!clipUri) return;
+    const discard = () => {
+      setShowClip(false);
+      setPending((value) => (value?.clip?.uri === clipUri ? { ...value, clip: undefined } : value));
+    };
+    const timer = setTimeout(discard, 120000);
     const listener = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') {
-        setShowClip(false);
-        setPending((value) => (value ? { ...value, clip: undefined } : value));
-      }
+      if (state !== 'active') discard();
     });
     return () => {
+      clearTimeout(timer);
       listener.remove();
       void deleteRecordingFile(clipUri);
     };
@@ -316,13 +325,11 @@ export default function ClinicApp() {
   const settings = (uid && vault.settingsByUid[uid]) || defaultSettings();
   const lang = settings.language;
   const vi = lang === 'vi';
-  const canMeasure = nativeMeasurementAvailable();
-  const measurementNotice = vi
-    ? 'Đo đang khóa. Chưa xác minh 240 khung hình gốc mỗi giây.'
-    : 'Measurement locked. 240 original frames per second are unverified.';
+  const canMeasure = !!uid && !!profile && !locked && booted;
+  const measurementNotice = trialLegend(lang);
   const sourceTitle = vi ? 'Kiểm tra camera' : 'Camera check';
   const recordsTitle = vi ? 'Tìm hồ sơ' : 'Find records';
-  const historyTitle = vi ? 'Lịch sử ẩn danh' : 'Anonymous history';
+  const historyTitle = vi ? 'Lịch sử đo' : 'Test history';
   const cameraCheck =
     screen.id === 'source-check' || (!canMeasure && requiresNativeMeasurement(screen.id));
   const fullScreen = ['run', 'extended', 'calibrate'].includes(screen.id);
@@ -338,6 +345,7 @@ export default function ClinicApp() {
     if (writingRecord.current) return;
     setBanner(null);
     setChangedId(null);
+    if (next.id === 'history') setSearchTrialId('');
     if (next.id === 'history' || next.id === 'patient') setHistoryView(initialHistory);
     if (next.id === 'source-check' || requiresNativeMeasurement(next.id)) sounds.stop();
     else sounds.play('navigationSound');
@@ -582,6 +590,7 @@ export default function ClinicApp() {
     setBanner(null);
     setCalibration(undefined);
     setTestCalibration(null);
+    setTrialMode(undefined);
     setAdvanceAfterCalibration(false);
     setScreen({
       id: 'setup',
@@ -614,9 +623,10 @@ export default function ClinicApp() {
     setBanner(null);
     setCalibration(undefined);
     setTestCalibration(null);
+    setTrialMode(undefined);
+    setAttemptId(newId());
     setTechnicalCalibration(technical);
     setAdvanceAfterCalibration(false);
-    setCalibrationReturn('instructions');
     setScreen({ id: 'calibrate' });
   }
 
@@ -634,11 +644,45 @@ export default function ClinicApp() {
   }
 
   function acceptResult(next: Pending) {
-    if (!canMeasure) return;
+    if (
+      !canMeasure ||
+      !signedIn.current ||
+      !trialMode ||
+      !calibration ||
+      !draft ||
+      draft.tests[draft.index] !== next.testId
+    ) {
+      if (next.clip) void deleteRecordingFile(next.clip.uri);
+      return;
+    }
+    const source = { ...(next.nativeSource ?? nativeTrialSource(trialMode, [], false)) };
+    if (!next.fps || !next.durationMs) source.limitation = 'timing';
+    const npc = next.testId === 'npc';
+    if (npc && !next.issue && (!source.analysedHz || !hasPairedEyes(next.trace)))
+      source.limitation = 'two-eyes';
+    if (!source.limitation && (!next.signal?.observedFrames || next.quality === 'INVALID'))
+      source.limitation = 'signal';
+    if (!source.limitation && !npc && !next.rows.some(hasMetricValue))
+      source.limitation = 'alignment';
+    const invalid =
+      next.quality === 'INVALID' ||
+      source.limitation === 'two-eyes' ||
+      source.limitation === 'signal';
+    next = {
+      ...next,
+      nativeSource: source,
+      quality: invalid ? 'INVALID' : 'RECORDED',
+      rows: invalid
+        ? []
+        : next.rows
+            .filter((r) => !source.limitation || r.id === 'npc')
+            .map((r) => ({ ...r, flag: 'unscored' })),
+      trace: source.analysedHz ? next.trace : [],
+    };
     setNpcInput(next.npcCm === null ? '' : String(next.npcCm));
     setNote('');
     setShowClip(false);
-    const attempt = { ...next, attemptId: newId(), capturedAt: new Date().toISOString() };
+    const attempt = { ...next, attemptId, capturedAt: new Date().toISOString() };
     setPending(attempt);
     if (!settings.demoMode && uid) {
       void commit((data) =>
@@ -654,7 +698,8 @@ export default function ClinicApp() {
     if (uid && draft?.batteryId && (draft.retaking || draft.index === draft.tests.length - 1)) {
       const session = toSession(attempt, draft, uid, '');
       if (keepPrevious(outcomes[session.testId], session)) {
-        // A rejected clip must never be displayed alongside the earlier attempt.
+        // A rejected clip never mounts, so it needs explicit cleanup.
+        if (attempt.clip) void deleteRecordingFile(attempt.clip.uri);
         setPending(null);
         setBanner(previousKept);
       } else rememberAttempt(session);
@@ -673,11 +718,15 @@ export default function ClinicApp() {
       durationMs: number | null;
       clip?: ReviewClip;
       eyeDiagnostics?: EyeDiagnostics;
+      nativeSource?: ExamSession['nativeSource'];
       relative?: { rows: MetricRow[]; trace: EyeTrace[]; signal: EyeSignalSummary };
     },
   ) {
     const testId = draft?.tests[draft.index];
-    if (!testId) return;
+    if (!testId) {
+      if (capture.clip) void deleteRecordingFile(capture.clip.uri);
+      return;
+    }
     const calibrated = rowsFromEyeTest(result, settings.normGroup);
     const hasCalibrated = calibrated.some(hasMetricValue);
     const observed = capture.relative?.signal;
@@ -687,6 +736,9 @@ export default function ClinicApp() {
       rows: hasCalibrated ? calibrated : (capture.relative?.rows ?? []),
       trace: hasCalibrated ? trace : (capture.relative?.trace ?? []),
       signal: observed,
+      nativeSource: capture.nativeSource
+        ? { ...capture.nativeSource, coordinates: hasCalibrated ? 'screen' : 'relative' }
+        : undefined,
       fps: capture.fps,
       durationMs: capture.durationMs,
       npcCm: null,
@@ -722,7 +774,7 @@ export default function ClinicApp() {
   }
 
   function enteredResult(result: Pending): Pending {
-    if (result.testId !== 'npc') return result;
+    if (result.testId !== 'npc' || result.quality === 'INVALID') return result;
     const npcCm = parseNpcCm(npcInput);
     return {
       ...result,
@@ -734,41 +786,16 @@ export default function ClinicApp() {
   }
 
   async function storeAttempts(attempts: ExamSession[]) {
-    if (!canMeasure || !attempts.length || !attempts.every(eligibleNativeResult)) return false;
-    const replacing = sessions.filter(
-      (old) =>
-        old.issue !== 'skipped' &&
-        attempts.some((item) => item.id !== old.id && sameSlot(old, item)),
-    );
-    if (replacing.length) {
-      const approved = await new Promise<boolean>((resolve) =>
-        Alert.alert(
-          lang === 'vi' ? 'Thay kết quả đã lưu?' : 'Replace saved results?',
-          replacing.map((old) => testInfo(lang, old.testId).title).join(', ') +
-            '\n' +
-            (lang === 'vi'
-              ? 'Lần lưu này sẽ thay cả số đo và ghi chú cũ của bài đã đo lại.'
-              : 'This replaces the saved readings and notes for the repeated tests.'),
-          [
-            { text: t(lang, 'back'), style: 'cancel', onPress: () => resolve(false) },
-            {
-              text: lang === 'vi' ? 'Thay kết quả' : 'Replace',
-              style: 'destructive',
-              onPress: () => resolve(true),
-            },
-          ],
-          { cancelable: true, onDismiss: () => resolve(false) },
-        ),
-      );
-      if (!approved) return false;
-    }
+    if (!canMeasure || !attempts.length || !attempts.every(canReviewNative)) return false;
     await commit((data) => {
+      if (!signedIn.current || !uid || !data.profiles.some((p) => p.uid === uid))
+        throw new Error('Signed out');
       const items = attempts.map((entry) => {
         const patient = entry.patientId === null ? null : permittedPatient(data, entry.patientId);
         if (entry.patientId && !patient) throw new Error('Invalid patient.');
         return { ...entry, ownerUid: patient?.ownerUid ?? entry.ownerUid };
       });
-      data.sessions = mergeRecordedSessions(data.sessions, items, replacing);
+      data.sessions = mergeRecordedSessions(data.sessions, items);
     });
     return true;
   }
@@ -785,7 +812,10 @@ export default function ClinicApp() {
     }
     const id = session.id;
     try {
-      if (!(await storeAttempts([session]))) return;
+      if (!(await storeAttempts([session]))) {
+        setBanner(t(lang, 'failed'));
+        return;
+      }
       setPending({ ...measured, savedId: id });
       setBanner(t(lang, 'saved'));
       confirmSave();
@@ -803,7 +833,7 @@ export default function ClinicApp() {
       !original ||
       original.patientId !== draft.patientId ||
       original.testId !== pending.testId ||
-      !eligibleNativeResult(original)
+      !canReviewNative(original)
     ) {
       setBanner(t(lang, 'failed'));
       return;
@@ -812,8 +842,7 @@ export default function ClinicApp() {
     try {
       await commit((data) => {
         const target = noteTarget(data, uid, original);
-        if (!signedIn.current || !target || !eligibleNativeResult(target))
-          throw new RecordChanged();
+        if (!signedIn.current || !target || !canReviewNative(target)) throw new RecordChanged();
         target.clinicianNote = note;
       });
       if (!signedIn.current) return;
@@ -840,6 +869,8 @@ export default function ClinicApp() {
   ): ExamSession {
     return {
       id: attempt.attemptId ?? newId(),
+      trial: 'android-v1',
+      nativeSource: attempt.nativeSource,
       patientId: plan.anonymous ? null : plan.patientId,
       ownerUid: accountId,
       testId: attempt.testId,
@@ -852,7 +883,6 @@ export default function ClinicApp() {
       durationMs: attempt.durationMs,
       fps: attempt.fps,
       npcCm: attempt.npcCm,
-      normGroup: settings.normGroup,
       batteryId: plan.batteryId,
       calibration,
       signal: attempt.signal,
@@ -867,16 +897,40 @@ export default function ClinicApp() {
       !uid ||
       settings.demoMode ||
       pdfBusy ||
-      !eligibleNativeResult(session) ||
-      reportSessions?.some((entry) => !eligibleNativeResult(entry))
+      !canReviewNative(session) ||
+      reportSessions?.some((entry) => !canReviewNative(entry))
     )
       return;
     setPdfBusy(true);
     let temporaryPdf: string | undefined;
     try {
-      const patient = patients.find((item) => item.id === session.patientId) ?? null;
+      const data = await readVault();
+      const actor = data.profiles.find((p) => p.uid === uid);
+      const patient = session.patientId
+        ? (permittedPatient(data, session.patientId) ?? null)
+        : null;
+      if (
+        !actor ||
+        !signedIn.current ||
+        (session.patientId !== null && !patient) ||
+        (session.patientId === null && session.ownerUid !== uid)
+      )
+        throw new RecordChanged();
+      for (const entry of reportSessions ?? [session]) {
+        const saved = data.sessions.find((s) => s.id === entry.id);
+        if (
+          (screen.id === 'replay' || saved) &&
+          (!saved ||
+            !canReviewNative(saved) ||
+            saved.testId !== entry.testId ||
+            saved.patientId !== entry.patientId ||
+            saved.ownerUid !== entry.ownerUid ||
+            saved.clinicianNote !== entry.clinicianNote)
+        )
+          throw new RecordChanged();
+      }
       const html = reportHtml({
-        profile,
+        profile: actor,
         patient,
         session,
         lang,
@@ -884,6 +938,7 @@ export default function ClinicApp() {
         disclaimer: `${t(lang, 'screening')} ${t(lang, 'normLegend')}`,
         logoDataUri: await clinicLogoDataUri(uid),
       });
+      if (!signedIn.current) return;
       if (action === 'print') await Print.printAsync({ html });
       else {
         if (!(await Sharing.isAvailableAsync())) {
@@ -892,6 +947,7 @@ export default function ClinicApp() {
         }
         const file = await Print.printToFileAsync({ html });
         temporaryPdf = file.uri;
+        if (!signedIn.current) return;
         await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
       }
       await commit((data) =>
@@ -919,6 +975,7 @@ export default function ClinicApp() {
     setPending(null);
     setCalibration(undefined);
     setTestCalibration(null);
+    setTrialMode(undefined);
     setNote('');
     setBanner(null);
     setScreen({ id: 'instructions' });
@@ -935,6 +992,7 @@ export default function ClinicApp() {
     }
     setCalibration(undefined);
     setTestCalibration(null);
+    setTrialMode(undefined);
     const next = draft.index + 1;
     if (draft.batteryId) {
       const attempt = buildPreview();
@@ -964,6 +1022,7 @@ export default function ClinicApp() {
     const batteryId = draft.batteryId;
     return orderedBattery(draft.tests, outcomes, (testId) => ({
       id: batteryId + '-' + testId,
+      trial: 'android-v1',
       patientId: draft.anonymous ? null : draft.patientId,
       ownerUid: uid,
       testId,
@@ -1001,7 +1060,10 @@ export default function ClinicApp() {
     writingResult.current = true;
     setSavingBattery(true);
     try {
-      if (!(await storeAttempts(battery))) return;
+      if (!(await storeAttempts(battery))) {
+        setBanner(t(lang, 'failed'));
+        return;
+      }
       setBanner(t(lang, 'saved'));
       confirmSave();
     } catch {
@@ -1083,6 +1145,16 @@ export default function ClinicApp() {
         view={historyView}
         change={setHistoryView}
         anonymous={anonymous}
+        identify={
+          screen.id === 'history'
+            ? (item) => {
+                const p = patients.find((x) => x.id === item.patientId);
+                return p
+                  ? [p.name, p.externalId || p.birthDate].filter(Boolean).join(' · ')
+                  : t(lang, 'anonymousPatient');
+              }
+            : undefined
+        }
       />
     );
   }
@@ -1101,7 +1173,7 @@ export default function ClinicApp() {
     body = (
       <Guide
         lang={lang}
-        lock={measurementNotice}
+        notice={measurementNotice}
         expanded={expandedGuide}
         reveal={navigation.reveal}
         toggle={() => {
@@ -1117,7 +1189,7 @@ export default function ClinicApp() {
       <GuideDetail
         test={screen.testId}
         lang={lang}
-        lock={measurementNotice}
+        notice={measurementNotice}
         browse={(testId) => {
           sounds.play('navigationSound');
           navigation.scroll.current?.scrollTo({ y: 0, animated: false });
@@ -1160,11 +1232,11 @@ export default function ClinicApp() {
           type={canMeasure ? 'anonymous' : 'camera'}
           featured
           testID="home-camera"
-          title={canMeasure ? t(lang, 'anonymous') : sourceTitle}
+          title={canMeasure ? (vi ? 'Đo thử ẩn danh' : 'Anonymous trial') : sourceTitle}
           detail={
             canMeasure
               ? vi
-                ? 'Bắt đầu không cần hồ sơ'
+                ? 'Dùng camera thật, không cần hồ sơ'
                 : 'Start without a record'
               : vi
                 ? 'Căn mắt hoặc kiểm tra kỹ thuật'
@@ -1201,15 +1273,65 @@ export default function ClinicApp() {
     );
   } else if (screen.id === 'history' && !settings.demoMode) {
     title = historyTitle;
-    const history = sessionsFor(sessions, null);
+    const term = searchTrialId.trim().toLowerCase();
+    const withRecords = sessions.filter((s) => s.patientId !== null && canReviewNative(s));
+    const history =
+      trialFilter === 'profile'
+        ? withRecords
+        : trialFilter === 'all'
+          ? sessions.filter(canReviewNative)
+          : sessionsFor(sessions, null);
     body = (
       <View style={styles.stack}>
+        <View style={styles.row}>
+          <Chip
+            active={trialFilter === 'anonymous'}
+            label={vi ? 'Ẩn danh' : 'Anonymous'}
+            onPress={() => {
+              setHistoryView(initialHistory);
+              setTrialFilter('anonymous');
+            }}
+          />
+          <Chip
+            active={trialFilter === 'profile'}
+            label={vi ? 'Có hồ sơ' : 'With record'}
+            onPress={() => {
+              setHistoryView(initialHistory);
+              setTrialFilter('profile');
+            }}
+          />
+          <Chip
+            active={trialFilter === 'all'}
+            label={vi ? 'Mọi lượt thử' : 'All trials'}
+            onPress={() => {
+              setHistoryView(initialHistory);
+              setTrialFilter('all');
+            }}
+          />
+        </View>
         {canMeasure && settings.lastCalibration && (
           <Text style={styles.body}>
             {t(lang, 'calibrationRecorded')} {resultDate(settings.lastCalibration.recordedAt, lang)}
           </Text>
         )}
-        {visitList(history, true)}
+        {sessions.some((s) => s.trial) && (
+          <Field
+            label={vi ? 'Tìm theo mã lượt thử' : 'Find by trial ID'}
+            testID="history-id"
+            maxLength={8}
+            value={searchTrialId}
+            onChangeText={(value) => {
+              setSearchTrialId(value);
+              setHistoryView(initialHistory);
+            }}
+          />
+        )}
+        {visitList(
+          term
+            ? history.filter((item) => item.trial && item.id.slice(-8).toLowerCase().includes(term))
+            : history,
+          trialFilter === 'anonymous',
+        )}
       </View>
     );
   } else if (screen.id === 'patients' && !settings.demoMode) {
@@ -1288,7 +1410,10 @@ export default function ClinicApp() {
         onChange={changeDeletion}
       >
         {canMeasure && (
-          <CameraButton title={t(lang, 'startExam')} onPress={() => openSetup(patient.id, false)} />
+          <CameraButton
+            title={vi ? 'Đo thử với hồ sơ này' : 'Start trial for this record'}
+            onPress={() => openSetup(patient.id, false)}
+          />
         )}
         {canMeasure && history.some(eligibleNativeResult) && (
           <CameraButton
@@ -1315,12 +1440,22 @@ export default function ClinicApp() {
   } else if (screen.id === 'setup') {
     body = (
       <View style={styles.stack}>
-        <Text style={styles.title}>{t(lang, 'tests')}</Text>
+        <Text style={styles.title} testID="trial-setup">
+          {t(lang, 'tests')}
+        </Text>
+        <Text style={styles.body}>
+          {screen.anonymous
+            ? t(lang, 'anonymousPatient')
+            : patients
+                .filter((p) => p.id === screen.patientId)
+                .map((p) => [p.name, p.externalId || p.birthDate].join(' · '))}
+        </Text>
         <Text style={styles.body}>{t(lang, 'durationNote')}</Text>
-        <Text style={styles.body}>{t(lang, 'limit120')}</Text>
+        <Text style={styles.body}>{measurementNotice}</Text>
         {settings.demoMode && <Text style={styles.warn}>{t(lang, 'demoOn')}</Text>}
         <HomeAction
           type="set"
+          testID="trial-set"
           title={t(lang, 'battery')}
           detail={vi ? 'NPC được thực hiện riêng' : 'NPC is a separate protocol'}
           selected={picked.length === BATTERY.length && BATTERY.every((id) => picked.includes(id))}
@@ -1360,8 +1495,13 @@ export default function ClinicApp() {
         )}
         <Text style={styles.body}>{info.steps}</Text>
         <Text style={styles.body}>{info.look}</Text>
+        <Text style={styles.body}>
+          {vi
+            ? 'Chỉ dùng hồ sơ giả. Tiếp tục là đồng ý ghi hình trên máy, không thu âm. Video tự xóa khi rời kết quả, chuyển ứng dụng hoặc sau 2 phút. Dừng nếu khó chịu.'
+            : 'Fictional records only. Continuing allows silent local recording. The clip is deleted when you leave review, switch apps or after 2 minutes. Stop if uncomfortable.'}
+        </Text>
         <CameraButton
-          title={lang === 'vi' ? 'Bắt đầu căn mắt' : 'Start eye alignment'}
+          title={lang === 'vi' ? 'Đồng ý và căn mắt' : 'Agree and align eyes'}
           onPress={() => beginCalibration()}
         />
         {!settings.demoMode && (
@@ -1402,15 +1542,9 @@ export default function ClinicApp() {
           title={t(lang, 'back')}
           tone="secondary"
           onPress={() => {
-            setBanner(
-              calibrationReturn === 'home'
-                ? null
-                : advanceAfterCalibration
-                  ? t(lang, 'calibrationRecorded')
-                  : null,
-            );
+            setBanner(advanceAfterCalibration ? t(lang, 'calibrationRecorded') : null);
             setAdvanceAfterCalibration(false);
-            setScreen({ id: calibrationReturn });
+            setScreen({ id: 'instructions' });
           }}
         />
         {canMeasure && advanceAfterCalibration && (
@@ -1425,21 +1559,27 @@ export default function ClinicApp() {
             }}
           />
         )}
+        {attemptId && draft && (
+          <Text style={styles.trial}>
+            {(draft.anonymous
+              ? t(lang, 'anonymousPatient')
+              : patients.find((p) => p.id === draft.patientId)?.externalId ||
+                patients.find((p) => p.id === draft.patientId)?.name) +
+              ' · ' +
+              attemptId.slice(-8)}
+          </Text>
+        )}
         <CalibrationScreen
-          lang={calibrationReturn === 'home' ? undefined : lang}
-          fullClinical={technicalCalibration && calibrationReturn === 'instructions'}
+          lang={lang}
+          fullClinical={technicalCalibration}
           diagnostics={role === 'admin'}
-          onClinicalComplete={
-            calibrationReturn === 'home'
-              ? undefined
-              : async (observation, result) => {
-                  if (!canMeasure) return;
-                  if (!settings.demoMode) await patchSettings({ lastCalibration: observation });
-                  setCalibration(observation);
-                  setTestCalibration(result?.verdict === 'VALID' ? result : null);
-                  setAdvanceAfterCalibration(true);
-                }
-          }
+          onClinicalComplete={async (observation, mode, result) => {
+            if (!canMeasure || !signedIn.current) return;
+            setTrialMode(mode);
+            setCalibration(observation);
+            setTestCalibration(result?.verdict === 'VALID' ? result : null);
+            setAdvanceAfterCalibration(true);
+          }}
         />
       </View>
     );
@@ -1457,6 +1597,8 @@ export default function ClinicApp() {
           discardRecording
           keepReview={!settings.demoMode}
           testCalibration={testCalibration}
+          trialMode={trialMode}
+          trialId={attemptId}
           lang={lang}
           onComplete={onEyeComplete}
           onAnalysisFailure={onAnalysisFailure}
@@ -1471,6 +1613,8 @@ export default function ClinicApp() {
         lang={lang}
         group={settings.normGroup}
         testCalibration={testCalibration}
+        trialMode={trialMode}
+        trialId={attemptId}
         keepReview={!settings.demoMode}
         onDone={onExtended}
         diagnostics={role === 'admin'}
@@ -1564,6 +1708,7 @@ export default function ClinicApp() {
     body = (
       <View style={styles.stack}>
         <Text style={styles.title}>{t(lang, 'finishBattery')}</Text>
+        <Text style={styles.trial}>{measurementNotice}</Text>
         {settings.demoMode && <Text style={styles.body}>{t(lang, 'demoOn')}</Text>}
         {battery.map((session) => (
           <View key={session.testId} style={styles.card}>
@@ -1718,15 +1863,10 @@ export default function ClinicApp() {
       (item) => item.id === screen.sessionId && item.patientId === screen.patientId,
     );
     const patient = patients.find((item) => item.id === session?.patientId);
-    const battery = batteryResults(
-      sessions.filter(
-        (item) => item.patientId === session?.patientId && item.ownerUid === session?.ownerUid,
-      ),
-      session?.batteryId,
-    );
+    const battery = savedTrialSet(sessions, session);
     body = (
       <View style={styles.stack}>
-        {session && !eligibleNativeResult(session) ? (
+        {session && !canReviewNative(session) ? (
           <EarlierVisit
             session={session}
             lang={lang}
@@ -1758,7 +1898,7 @@ export default function ClinicApp() {
               disabled={pdfBusy}
               onPress={() => void exportPdf('share', [session])}
             />
-            {battery.length > 1 && battery.every(eligibleNativeResult) && (
+            {battery.length > 1 && battery.every(canReviewNative) && (
               <CameraButton
                 title={t(lang, 'finishBattery') + ' PDF'}
                 tone="secondary"
@@ -1786,18 +1926,7 @@ export default function ClinicApp() {
           open={(id, row) => go({ id }, row)}
           play={sounds.play}
           unavailable={sounds.unavailable}
-          source={!canMeasure ? openSource : undefined}
-          calibrate={
-            canMeasure && role === 'admin' && !settings.demoMode
-              ? () => {
-                  sounds.stop();
-                  setCalibrationReturn('home');
-                  setTechnicalCalibration(true);
-                  setAdvanceAfterCalibration(false);
-                  setScreen({ id: 'calibrate' });
-                }
-              : undefined
-          }
+          source={openSource}
           logout={signOut}
         />
       );
@@ -1838,7 +1967,7 @@ export default function ClinicApp() {
         : vi
           ? 'Dữ liệu và riêng tư'
           : 'Data and privacy';
-      body = <PrivacySettings settings={settings} uid={uid} patch={patchSettings} guard={guard} />;
+      body = <PrivacySettings settings={settings} patch={patchSettings} guard={guard} />;
     } else if (screen.id === 'roles' && role === 'admin') {
       title = compact ? (vi ? 'Vai trò' : 'Roles') : vi ? 'Phân quyền' : 'Manage roles';
       body = (
@@ -2061,21 +2190,30 @@ function ResultDetails({
   return (
     <View style={styles.stack}>
       <Text style={styles.title}>{testInfo(lang, session.testId).title}</Text>
-      <Text style={styles.body}>{patientName ?? t(lang, 'anonymousPatient')}</Text>
+      {session.trial && <Text style={styles.trial}>{trialLegend(lang)}</Text>}
+      <Text style={styles.body}>
+        {patientName ?? t(lang, 'anonymousPatient')} · {session.id.slice(-8)}
+      </Text>
+      {session.trial && <Text style={styles.body}>{trialEvidence(session, lang)}</Text>}
       <Text style={styles.body}>{resultDate(session.createdAt, lang)}</Text>
-      <Text style={[styles.body, { color: flagColor[qualityRank(session)] }]}>
+      <Text
+        style={[
+          styles.body,
+          { color: session.trial ? clinicColors.muted : flagColor[qualityRank(session)] },
+        ]}
+      >
         {signal ?? resultQuality(lang, session.quality)}
       </Text>
       <Text style={styles.body}>
         {[
           session.deviceModel,
           session.durationMs === null ? null : (session.durationMs / 1000).toFixed(1) + ' s',
-          session.fps === null ? null : fileRateText(session.fps) + ' fps',
+          session.trial || session.fps === null ? null : fileRateText(session.fps) + ' fps',
         ]
           .filter(Boolean)
           .join(', ')}
       </Text>
-      {session.quality === 'INVALID' && (
+      {session.quality === 'INVALID' && !session.issue && (
         <Text style={styles.warn}>
           {lang === 'vi'
             ? 'Kiểm tra ánh sáng, căn mắt và làm lại trước khi xem chỉ số.'
@@ -2175,6 +2313,15 @@ const styles = StyleSheet.create({
   title: { fontFamily: faces.bold, fontSize: 27, lineHeight: 38, color: clinicColors.ink },
   section: { marginTop: 9, color: clinicColors.ink, fontSize: 18, fontFamily: faces.bold },
   body: { fontFamily: faces.regular, color: clinicColors.muted, fontSize: 15, lineHeight: 23 },
+  trial: {
+    fontFamily: faces.semi,
+    backgroundColor: clinicColors.soft,
+    color: clinicColors.petrol,
+    fontSize: 14,
+    lineHeight: 21,
+    padding: 12,
+    borderRadius: 12,
+  },
   warn: { fontFamily: faces.semi, color: cameraColors.danger, fontSize: 15, lineHeight: 22 },
   card: {
     backgroundColor: '#FFF',

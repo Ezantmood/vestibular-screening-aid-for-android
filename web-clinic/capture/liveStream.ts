@@ -51,6 +51,7 @@ export function clocksAgree(initial: number, current: number) {
 
 export type LiveFailure =
   | 'rate'
+  | 'trial-incomplete'
   | 'permission'
   | 'engine'
   | 'identity'
@@ -239,6 +240,7 @@ export class LiveStream {
     meter: FrameRateMeter;
     start: number;
     measuring: boolean;
+    trial: boolean;
     origin?: object;
     predecessor?: Visit;
   } | null = null;
@@ -498,10 +500,11 @@ export class LiveStream {
     }
     const unique = this.previewMeter.add(timestampUs, receivedMs);
     const tape = this.window;
-    if (tape && receivedMs >= tape.start) tape.meter.add(timestampUs, receivedMs);
+    if (tape && receivedMs >= tape.start && (!tape.trial || unique))
+      tape.meter.add(timestampUs, receivedMs);
     if (!unique || timestampUs <= this.lastTime) {
       this.preflight.reset();
-      if (tape?.measuring) this.fail('rate');
+      if (tape?.measuring && !tape.trial) this.fail('rate');
       return;
     }
     this.lastTime = timestampUs;
@@ -511,7 +514,7 @@ export class LiveStream {
     if (this.diagnostics?.inputOnly) return;
     this.preflight.add(item);
     if (tape && receivedMs >= tape.start) {
-      if (tape.measuring) {
+      if (tape.measuring && !tape.trial) {
         const prev = tape.frames.at(-1) ?? tape.predecessor;
         const priorSecond = tape.frames.at(-WEB_CAMERA_TARGET_FPS);
         if (
@@ -565,7 +568,8 @@ export class LiveStream {
     } else this.offer(item, this.pending ? image.clone() : image);
   }
   private skipped(item: Visit) {
-    if (this.window?.measuring && item.receivedMs >= this.window.start) this.fail('rate');
+    if (this.window?.measuring && !this.window.trial && item.receivedMs >= this.window.start)
+      this.fail('rate');
   }
   private releaseLatest() {
     this.latest?.pixels?.close();
@@ -752,7 +756,12 @@ export class LiveStream {
     item.eyes = frame.eyes.map((e) =>
       frame.hint === 'READY' || frame.hint === 'ONE_EYE' ? e : missingEye(e.eyeSide, item),
     );
-    if (this.window?.measuring && item.receivedMs >= this.window.start && !matched(item, mode)) {
+    if (
+      this.window?.measuring &&
+      !this.window.trial &&
+      item.receivedMs >= this.window.start &&
+      !matched(item, mode)
+    ) {
       this.fail('rate');
       return;
     }
@@ -800,7 +809,7 @@ export class LiveStream {
       measured,
     };
   }
-  begin(start: number, phase: 'alignment' | 'test' = 'alignment') {
+  begin(start: number, phase: 'alignment' | 'test' | 'trial' = 'alignment') {
     if (
       !this.clockOK() ||
       !this.feed?.connected() ||
@@ -811,31 +820,32 @@ export class LiveStream {
     )
       throw timeout();
     this.releaseLatest();
-    const measuring = phase === 'test';
+    const trial = phase === 'trial';
+    const measuring = phase !== 'alignment';
     if (measuring) {
       const status = this.status();
       if (
         !status.stable ||
-        !status.analysisReady ||
-        status.readiness !== 'verified' ||
-        !this.recent?.sensor
+        (!trial &&
+          (!status.analysisReady || status.readiness !== 'verified' || !this.recent?.sensor))
       )
         throw timeout();
       this.continuous = undefined;
       this.pursuit = undefined;
-      this.rateWatch = setInterval(() => {
-        const w = this.window;
-        if (!w?.measuring) return;
-        const now = performance.now();
-        const last = w.frames.at(-1)?.receivedMs ?? w.start;
-        const oldest = w.frames.at(-WEB_CAMERA_TARGET_FPS);
-        if (
-          now - last > MAX_FRAME_INTERVAL_MS ||
-          now - this.lastAnalysis > STALE_ANALYSIS_MS ||
-          (now >= w.start + 1000 && (!oldest || now - oldest.receivedMs > 1000))
-        )
-          this.fail('rate');
-      }, 8);
+      if (!trial)
+        this.rateWatch = setInterval(() => {
+          const w = this.window;
+          if (!w?.measuring) return;
+          const now = performance.now();
+          const last = w.frames.at(-1)?.receivedMs ?? w.start;
+          const oldest = w.frames.at(-WEB_CAMERA_TARGET_FPS);
+          if (
+            now - last > MAX_FRAME_INTERVAL_MS ||
+            now - this.lastAnalysis > STALE_ANALYSIS_MS ||
+            (now >= w.start + 1000 && (!oldest || now - oldest.receivedMs > 1000))
+          )
+            this.fail('rate');
+        }, 8);
     }
     this.collecting = true;
     this.window = {
@@ -843,6 +853,7 @@ export class LiveStream {
       meter: new FrameRateMeter(),
       start,
       measuring,
+      trial,
       origin: this.recent?.sensor?.source,
       predecessor: measuring ? this.preflight.latest : undefined,
     };
@@ -855,7 +866,20 @@ export class LiveStream {
     this.ending = true;
     clearInterval(this.rateWatch);
     const last = take.frames.at(-1);
-    if (!last || stoppedAt - last.receivedMs > MAX_FRAME_INTERVAL_MS) throw timeout();
+    if (!last) throw timeout();
+    // A trial can have unanalysed frames. Do not turn them into eye samples
+    // or wait indefinitely for a frame which the busy worker skipped.
+    if (take.trial) {
+      const until = Math.min(
+        last.receivedMs + STALE_ANALYSIS_MS,
+        performance.now() + STALE_ANALYSIS_MS,
+      );
+      while (this.pending && !this.signal.aborted && performance.now() < until)
+        await new Promise((resolve) => setTimeout(resolve, 4));
+      if (this.signal.aborted || take !== this.window) throw timeout();
+      return this.end(stoppedAt);
+    }
+    if (stoppedAt - last.receivedMs > MAX_FRAME_INTERVAL_MS) throw timeout();
     while (!this.signal.aborted && last.latencyMs === undefined) {
       if (performance.now() - last.receivedMs > STALE_ANALYSIS_MS) throw timeout();
       await new Promise((resolve) => setTimeout(resolve, 2));

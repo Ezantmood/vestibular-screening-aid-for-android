@@ -1,4 +1,4 @@
-import { measured } from './capture/measurement';
+import { measured, reviewable } from './capture/measurement';
 import { useState, useEffect, useRef } from 'react';
 import { Check, Download, ExternalLink, Share2, FileText, ListFilter } from 'lucide-react';
 import { testInfo, readingFor } from '../src/clinic/copy';
@@ -51,11 +51,14 @@ export function LabExport({
   );
   if (
     !entries.length ||
-    entries.some((entry) => !measured(entry) || (entry.testId === 'npc' && entry.npcCm === null))
+    entries.some((entry) => !reviewable(entry) || (entry.testId === 'npc' && entry.npcCm === null))
   )
     return (
       <p role="status" data-testid="export-blocked">
-        {tx('PDF unavailable for unverified recordings.', 'Không xuất PDF cho lượt chưa xác minh.')}
+        {tx(
+          'Complete the recording and any required ruler reading before export.',
+          'Hoàn tất lượt ghi và bổ sung số đo thước nếu cần trước khi xuất PDF.',
+        )}
       </p>
     );
   const onGet = async () => {
@@ -67,7 +70,11 @@ export function LabExport({
       const { clinicalPdf } = await import('./print');
       const pdf = new File(
         [await clinicalPdf(entries, view)],
-        'vestibular-browser-preview-' + lang + '.pdf',
+        (entries[0].trial
+          ? 'vestibular-trial-' + entries[0].id.slice(-8) + '-'
+          : 'vestibular-browser-preview-') +
+          lang +
+          '.pdf',
         { type: 'application/pdf' },
       );
       if (!active.current) return;
@@ -157,7 +164,7 @@ export function TechnicalResult({ entry }: { entry: Result }) {
   const { lang } = useClinic(),
     tx = tr(lang);
   const evidence = entry.evidence;
-  const verified = measured(entry);
+  const verified = reviewable(entry);
   if (!verified)
     return (
       <section className="stack" data-testid="legacy-result">
@@ -205,11 +212,31 @@ export function TechnicalResult({ entry }: { entry: Result }) {
         )}
       </div>
       <p className="result-limit" data-testid="rate-result">
-        {tx(
-          '120 FPS frame checks passed. Timing is estimated. Technical values only, no clinical grading.',
-          'Đạt kiểm tra khung hình 120 FPS. Thời gian ước tính. Chỉ dùng số liệu kỹ thuật, không phân loại lâm sàng.',
+        {entry.trial ? (
+          <>
+            <strong>
+              {tx('Trial', 'Thử nghiệm')} · {fpsText(evidence.received)} FPS ·{' '}
+              {analysisRateText(entry.analysedFrames, entry.durationMs)}{' '}
+              {tx('analysed/s', 'hình phân tích/s')} · {entry.id.slice(-8)}
+            </strong>
+            <br />
+            {tx(
+              'Source timing unverified. No diagnosis.',
+              'Chưa xác minh tốc độ nguồn. Không dùng để chẩn đoán.',
+            )}
+          </>
+        ) : (
+          tx(
+            'Frame checks passed. Technical data only.',
+            'Đạt kiểm tra khung hình. Chỉ dùng số liệu kỹ thuật.',
+          )
         )}
       </p>
+      {entry.capture?.invalidReason && (
+        <p role="status" className="notice">
+          {retryCopy(lang, entry)}
+        </p>
+      )}
       {entry.testId === 'npc' && entry.npcCm === null ? (
         <p className="notice" role="status">
           {tx(
@@ -217,7 +244,12 @@ export function TechnicalResult({ entry }: { entry: Result }) {
             'Cần nhập số đo từ thước. Camera không đo khoảng cách này.',
           )}
         </p>
-      ) : !entry.rows.some(hasMetricValue) ? (
+      ) : entry.testId === 'npc' && entry.npcCm !== null && !entry.rows.some(hasMetricValue) ? (
+        <strong>
+          {tx('Ruler reading ', 'Số đo từ thước ')}
+          {entry.npcCm.toFixed(1)} cm
+        </strong>
+      ) : !entry.capture?.invalidReason && !entry.rows.some(hasMetricValue) ? (
         <p className="notice" role="status">
           {tx(
             'No response met the calculation criteria. Check the directions and repeat the test.',
@@ -322,7 +354,9 @@ export function TechnicalResult({ entry }: { entry: Result }) {
             [tx('Calibration points', 'Điểm hiệu chỉnh'), String(entry.calibration?.points ?? '—')],
             [
               tx('Target of 120 received FPS', 'Mục tiêu 120 FPS thực nhận'),
-              tx('Frame checks passed', 'Đạt kiểm tra khung hình'),
+              entry.trial
+                ? tx('Unverified · experimental only', 'Chưa xác minh · Chỉ đo thử')
+                : tx('Frame checks passed', 'Đạt kiểm tra khung hình'),
             ],
           ].map(([label, value]) => (
             <div key={label}>
@@ -363,6 +397,7 @@ export function SavedReport({
     ? view.sessions
         .filter(
           (r) =>
+            r.trial === item.trial &&
             r.batteryId === item.batteryId &&
             r.patientId === item.patientId &&
             r.ownerUid === item.ownerUid,

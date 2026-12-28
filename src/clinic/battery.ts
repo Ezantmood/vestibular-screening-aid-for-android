@@ -25,7 +25,40 @@ export function keepPrevious(previous: ExamSession | undefined, attempt: ExamSes
 }
 
 export function sameSlot(a: ExamSession, b: ExamSession) {
-  return !!a.batteryId && a.batteryId === b.batteryId && a.testId === b.testId;
+  return (
+    !a.trial && !b.trial && !!a.batteryId && a.batteryId === b.batteryId && a.testId === b.testId
+  );
+}
+
+function isTrialSet(items: readonly ExamSession[]) {
+  const first = items[0];
+  return (
+    items.length > 1 &&
+    !!first.batteryId &&
+    items.every(
+      (item) =>
+        item.trial === 'android-v1' &&
+        item.testId !== 'npc' &&
+        item.batteryId === first.batteryId &&
+        item.patientId === first.patientId &&
+        item.ownerUid === first.ownerUid,
+    ) &&
+    new Set(items.map((s) => s.testId)).size === items.length &&
+    new Set(items.map((s) => s.id)).size === items.length
+  );
+}
+
+/** Resolve exactly the saved set, never the newest member of each slot. */
+export function savedTrialSet(
+  sessions: readonly ExamSession[],
+  selected?: ExamSession,
+): ExamSession[] {
+  const ids = selected?.trialSetIds;
+  if (!selected || !Array.isArray(ids) || !ids.includes(selected.id)) return [];
+  const byId = new Map(sessions.map((item) => [item.id, item]));
+  const items = ids.flatMap((id) => byId.get(id) ?? []);
+  if (items.length !== ids.length || !isTrialSet(items)) return [];
+  return items;
 }
 
 /** Validate again inside the write transaction. A stale confirmation cannot replace a new note. */
@@ -44,6 +77,7 @@ export function mergeRecordedSessions(
       continue;
     }
     if (
+      old.trial !== attempt.trial ||
       old.patientId !== attempt.patientId ||
       old.ownerUid !== attempt.ownerUid ||
       old.batteryId !== attempt.batteryId ||
@@ -65,6 +99,13 @@ export function mergeRecordedSessions(
     )
       throw Error('Replacement not confirmed');
     merged[merged.indexOf(old)] = attempt;
+  }
+  if (attempts.length > 1 && attempts.some((item) => item.trial === 'android-v1')) {
+    if (!isTrialSet(attempts)) throw Error('Invalid trial set');
+    const ids = attempts.map((item) => item.id);
+    return merged.map((item) =>
+      ids.includes(item.id) && !item.trialSetIds ? { ...item, trialSetIds: ids } : item,
+    );
   }
   return merged;
 }

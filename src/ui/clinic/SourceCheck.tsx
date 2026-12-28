@@ -53,7 +53,7 @@ type Stage = 'idle' | 'permission' | 'capture' | 'inspect' | 'export';
 export default function SourceCheck({ lang, back }: { lang: Lang; back: () => void }) {
   const vi = lang === 'vi';
   const tx = (en: string, vn: string) => (vi ? vn : en);
-  const camera = usePreviewCapture(true);
+  const camera = usePreviewCapture(true, false, true);
   const { width, fontScale } = useWindowDimensions();
   const { scroll, remember, reveal } = useSectionScroll();
   const [mode, choose] = useState<FixedMode | null>(null);

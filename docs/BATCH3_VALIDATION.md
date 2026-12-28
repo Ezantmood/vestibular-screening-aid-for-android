@@ -3,9 +3,10 @@
 Scope: Calibration → Smooth Pursuit → Horizontal Saccade. The owner operates the
 Redmi; no Wireless Debugging, ADB, remote inspection, CLI install or CLI launch.
 
-**Measurement is locked on 0.4.2.** Follow [the owner’s source check](STATUS.md#android-clinician-build)
-on this build. The calibration and trial procedures below apply only after source
-qualification. Do not use older builds to bypass the lock.
+**0.5.0 allows unscored camera trials.** Use fictional records or anonymous
+trials on the home screen. A trial is excluded from device qualification.
+For the independent 240 fps check, use [Settings → Camera check](STATUS.md#android-clinician-build).
+The engineering acceptance criteria below remain unchanged.
 
 ## One APK
 

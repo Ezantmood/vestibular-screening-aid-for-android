@@ -199,5 +199,14 @@ export async function completeEyeTestRecording(args: {
       trace: tracesFromProcessed(relative, 80, mediaStart),
     };
   }
-  return { result, timeline, signal: eye.summary, trace, tracked: eye.replay.tracked, clinician };
+  return {
+    result,
+    timeline,
+    signal: eye.summary,
+    trace,
+    tracked: eye.replay.tracked,
+    clinician,
+    timestamps: eye.replay.decodedPtsUs,
+    reliableTiming: args.session.outcome === 'completed' && args.bridge.roundTripUs <= 100_000,
+  };
 }

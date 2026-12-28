@@ -1,7 +1,6 @@
 import { useState, useEffect, type ReactNode } from 'react';
 import {
   BookOpen,
-  Upload,
   MessageSquare,
   ShieldCheck,
   UserRound,
@@ -11,17 +10,14 @@ import {
   UsersRound,
   type LucideIcon,
   Fingerprint,
-  Cloud,
-  Download,
   Trash2,
 } from 'lucide-react';
 import { logoMime, logoBytesMatch, logoRejection } from '../src/clinic/logo';
-import { backUpSample, restoreSample } from '../src/clinic/sampleBackup';
 import type { Lang, Role, NormGroup } from '../src/clinic/types';
 import { resultDate } from '../src/clinic/reportValues';
 import { useClinic } from './context';
 import { tr } from '../web/ui';
-import { actionLabel, messageFor } from './strings';
+import { actionLabel } from './strings';
 import { OfflineFiles } from './OfflineFiles';
 import { Feedback } from './Feedback';
 import { hasPlatformLock, setUpLocalLock } from './unlock';
@@ -98,34 +94,11 @@ export function Settings({ guide }: { guide: () => void }) {
   const [logo, setLogo] = useState(view.logo);
   const [working, setWorking] = useState(false);
   const [feedback, setFeedback] = useState(false);
-  const [sample, setSample] = useState('');
   const [supported, setSupported] = useState(false);
   useEffect(() => {
     void hasPlatformLock().then(setSupported);
   }, []);
   const disabled = busy || working;
-  async function transfer(action: 'save' | 'restore') {
-    if (!settings.cloudBackup || disabled) return;
-    setWorking(true);
-    setSample('');
-    try {
-      if (action === 'save') {
-        await backUpSample(who.uid);
-        setSample(tx('Fixed example saved.', 'Đã lưu mẫu cố định.'));
-      } else {
-        const fixed = await restoreSample(who.uid);
-        setSample(
-          fixed
-            ? 'Smooth pursuit ' + fixed.pursuit + ' / Saccades ' + fixed.saccade
-            : tx('No saved example.', 'Chưa có mẫu.'),
-        );
-      }
-    } catch (error) {
-      notify(messageFor(lang, error), true);
-    } finally {
-      setWorking(false);
-    }
-  }
   const date = (value: string) => resultDate(value, lang);
   return (
     <>
@@ -383,60 +356,6 @@ export function Settings({ guide }: { guide: () => void }) {
                   'Trình duyệt này chưa có mở khóa bằng thiết bị.',
                 )}
               </small>
-            )}
-          </SettingSection>
-          <SettingSection
-            id="sample"
-            icon={Cloud}
-            title={tx('Sample backup', 'Sao lưu mẫu')}
-            hint={tx(
-              'Fixed example only. No record backup.',
-              'Chỉ sao lưu ví dụ cố định, không sao lưu hồ sơ.',
-            )}
-          >
-            <p>
-              {tx(
-                'Only the fixed example can be transferred. This does not back up charts, recordings or settings.',
-                'Chỉ truyền được mẫu cố định. Tính năng này không sao lưu hồ sơ, bản ghi hay cài đặt.',
-              )}
-            </p>
-            <label className="check">
-              <input
-                type="checkbox"
-                data-testid="sample"
-                disabled={disabled}
-                checked={settings.cloudBackup}
-                onChange={(e) => {
-                  setSample('');
-                  void commit({ type: 'settings', patch: { cloudBackup: e.target.checked } });
-                }}
-              />
-              {tx('Enable sample backup', 'Bật sao lưu mẫu')}
-            </label>
-            {settings.cloudBackup && (
-              <>
-                <div className="action-line">
-                  <button
-                    className="secondary"
-                    disabled={disabled}
-                    data-testid="upload"
-                    onClick={() => void transfer('save')}
-                  >
-                    <Upload />
-                    {tx('Save example', 'Lưu mẫu')}
-                  </button>
-                  <button
-                    className="secondary"
-                    disabled={disabled}
-                    data-testid="fetch"
-                    onClick={() => void transfer('restore')}
-                  >
-                    <Download />
-                    {tx('Restore example', 'Đọc mẫu')}
-                  </button>
-                </div>
-                <p role="status">{sample}</p>
-              </>
             )}
           </SettingSection>
           {profile.role === 'admin' && (

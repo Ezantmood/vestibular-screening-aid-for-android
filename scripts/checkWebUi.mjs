@@ -7,6 +7,7 @@ const t = await setup({ context: { serviceWorkers: 'block', reducedMotion: 'redu
 const { page, get, click, fill } = t;
 const sizes = [
   [1280, 850],
+  [1366, 768],
   [768, 1024],
   [390, 844],
   [844, 390],
@@ -61,6 +62,22 @@ async function checkLayout(p, screen, langs = ['vi', 'en']) {
           .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
           .map((el) => [el.className || el.tagName, el.clientWidth, el.scrollWidth]);
       }, scale);
+      if (screen === 'empty' && scale === 100 && [390, 1366].includes(width)) {
+        for (const el of [p.locator('.find-record'), p.getByTestId('anonymous')]) {
+          assert(
+            await el.evaluate((button) => {
+              const box = button.getBoundingClientRect();
+              return (
+                box.bottom <= innerHeight &&
+                box.top >= 0 &&
+                box.left >= 0 &&
+                box.right <= innerWidth
+              );
+            }),
+            'Both home actions visible without scrolling',
+          );
+        }
+      }
       const key = [screen, lang, width, scale].join('-');
       if (issue.length) problems.push([key, issue]);
       if (issue.length || (lang === 'vi' && [390, 1280].includes(width))) {
@@ -329,7 +346,7 @@ try {
   assert.match(await page.locator('.profile-details').innerText(), /MA-026/);
   await click('person-tests');
   assert.match(await get('choose').innerText(), /MA-026/);
-  assert.match(await page.locator('.locked').innerText(), /120 FPS/);
+  assert.match(await page.locator('.trial-note').innerText(), /120 FPS/);
   await menuChecks(page, 'clinic');
   await click('test-horizontal-saccades');
   assert.match(await get('visit-patient').innerText(), /MA-026/);

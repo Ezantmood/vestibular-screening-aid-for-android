@@ -54,10 +54,10 @@ export function SourceButton({
 export function SourceLock({ lang, compact }: { lang: Lang; compact?: boolean }) {
   const label =
     lang === 'vi'
-      ? 'Đo đang khóa. Chưa xác minh 240 FPS gốc.'
+      ? 'Chưa xác minh 240 FPS. Đo thử ở trang chủ.'
       : compact
-        ? 'Tests locked. Native 240 FPS unverified.'
-        : 'Measurement locked. 240 original FPS are unverified.';
+        ? '240 FPS unverified. Trials on Home.'
+        : '240 original FPS unverified. Start a trial from Home.';
   return (
     <View testID="native-lock" accessible accessibilityLabel={label} style={s.lock}>
       <LockKeyhole size={17} color="#855014" />

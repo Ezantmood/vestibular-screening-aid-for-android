@@ -1,6 +1,6 @@
 import type { CaptureProof } from '../src/camera/frameAudit';
 import { keepPrevious } from '../src/clinic/battery';
-import { measured } from './capture/measurement';
+import { reviewable } from './capture/measurement';
 import {
   BATTERY,
   DAY_MS,
@@ -153,6 +153,7 @@ function validDraft(d: TrialDraft) {
     d.entries.every(
       (r) =>
         r.source === 'browser-camera' &&
+        r.trial === d.entries[0].trial &&
         r.ownerUid === d.ownerUid &&
         r.patientId === d.patientId &&
         (set ? r.batteryId === d.id : !r.batteryId) &&
@@ -186,6 +187,7 @@ function permissible(r: Result) {
       'testId',
       'createdAt',
       'source',
+      'trial',
       'mode',
       'quality',
       'mapping',
@@ -234,6 +236,7 @@ function permissible(r: Result) {
       'result',
     ]) &&
     evidence.requested === 120 &&
+    (r.trial === undefined || reviewable(r)) &&
     (proof === undefined ||
       summary(proof, [
         'version',
@@ -490,8 +493,9 @@ export function applyChange(data: Chart, who: Identity, change: Change, now = Da
         previous.entries.some((old) => {
           const next = draft.entries?.find((entry) => entry.testId === old.testId);
           return (
-            !measured(old) ||
+            !reviewable(old) ||
             !next ||
+            old.trial !== next.trial ||
             (old.id !== next.id &&
               (keepPrevious(old, next) ||
                 (old.quality !== 'POOR_DATA' && next.quality === 'POOR_DATA') ||
@@ -502,7 +506,7 @@ export function applyChange(data: Chart, who: Identity, change: Change, now = Da
         invalid();
       if (
         !validDraft(draft) ||
-        draft.entries.some((e) => !measured(e) || e.clinicianNote.length > 2000)
+        draft.entries.some((e) => !reviewable(e) || e.clinicianNote.length > 2000)
       )
         invalid();
       data.drafts = [...data.drafts.filter((d) => d.id !== draft.id), draft];
@@ -517,7 +521,7 @@ export function applyChange(data: Chart, who: Identity, change: Change, now = Da
       const first = change.entries[0];
       if (
         !first ||
-        change.entries.some((entry) => !measured(entry)) ||
+        change.entries.some((entry) => entry.trial !== first.trial || !reviewable(entry)) ||
         change.entries.length > 6 ||
         (change.entries.length > 1 && !first.batteryId) ||
         new Set(change.entries.map((r) => r.testId)).size !== change.entries.length
@@ -533,9 +537,10 @@ export function applyChange(data: Chart, who: Identity, change: Change, now = Da
         draft &&
         draft.entries.some(
           (old) =>
-            !measured(old) ||
+            !reviewable(old) ||
             !change.entries.some(
               (next) =>
+                next.trial === old.trial &&
                 next.id === old.id &&
                 next.testId === old.testId &&
                 next.batteryId === old.batteryId,
@@ -579,12 +584,16 @@ export function applyChange(data: Chart, who: Identity, change: Change, now = Da
         .map((e) => e.calibration)
         .filter((e) => e !== undefined)
         .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))[0];
-      if (latest) data.settingsByUid[uid].lastCalibration = latest;
+      if (latest && !first.trial) data.settingsByUid[uid].lastCalibration = latest;
       return;
     }
     case 'note': {
       const entry =
-        data.sessions.find((r) => r.id === change.id && (admin || r.ownerUid === uid)) ?? denied();
+        data.sessions.find(
+          (r) =>
+            r.id === change.id &&
+            ((admin && (!r.trial || r.patientId !== null)) || r.ownerUid === uid),
+        ) ?? denied();
       if (entry.patientId) patient(entry.patientId);
       entry.clinicianNote = clean(change.note, 2000);
       event('test', entry.testId + ' / note');

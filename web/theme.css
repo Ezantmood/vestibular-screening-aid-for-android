@@ -141,7 +141,7 @@ button svg {
   margin: 8px auto;
 }
 :focus-visible {
-  outline: 3px solid #2073dc;
+  outline: 3px solid #007a72;
   outline-offset: 4px;
 }
 .stage :focus-visible {

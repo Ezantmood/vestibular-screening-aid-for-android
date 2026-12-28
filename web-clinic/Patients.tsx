@@ -1,5 +1,5 @@
-import { measured } from './capture/measurement';
-import { useState, type FormEvent } from 'react';
+import { reviewable } from './capture/measurement';
+import { useState, useRef, useImperativeHandle, type Ref, type FormEvent } from 'react';
 import {
   Search,
   ArchiveRestore,
@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { daysLeft, searchPatients, deletedPatients, patientFieldError } from '../src/clinic/rules';
 import type { Patient, Sex } from '../src/clinic/types';
-import { CameraLimit, TestGlyph, GoBack, Modal, tr, qualityName } from '../web/ui';
+import { TestGlyph, GoBack, Modal, tr, qualityName } from '../web/ui';
 import { resultDate } from '../src/clinic/reportValues';
 import { testInfo } from '../src/clinic/copy';
 import { type Result, recordId, type FormFields } from './records';
@@ -86,16 +86,28 @@ export function PatientList({
   pick,
   position,
   selectOnly = false,
+  focusSearch,
 }: {
   pick: (id: string, query: string) => void;
   position?: ListPosition;
   selectOnly?: boolean;
+  focusSearch?: Ref<() => void>;
 }) {
   const { lang, view, commit, busy } = useClinic(),
     tx = tr(lang);
   const [removed, setRemoved] = useState(false);
-  const [query, setQuery] = useState(position?.query ?? '');
   const [restored, setRestored] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  useImperativeHandle(
+    focusSearch,
+    () => () => {
+      setRemoved(false);
+      setRestored('');
+      requestAnimationFrame(() => input.current?.focus());
+    },
+    [],
+  );
+  const [query, setQuery] = useState(position?.query ?? '');
   const [now] = useState(() => Date.now());
   const bin = deletedPatients(view.patients, now);
   const list = removed ? bin : searchPatients(view.patients, query, now);
@@ -109,6 +121,7 @@ export function PatientList({
             <Search aria-hidden="true" />
             <input
               type="search"
+              ref={input}
               value={query}
               data-testid="search"
               onChange={(e) => setQuery(e.target.value)}
@@ -398,21 +411,73 @@ export function HistoryList({
 }) {
   const { view, lang } = useClinic(),
     tx = tr(lang);
+  const [scope, setScope] = useState('all');
+  const [searchId, setSearchId] = useState('');
+  const hasTrials = list.some((r) => r.trial);
+  const term = showNames && hasTrials ? searchId.trim().toLowerCase() : '';
+  const entries = list
+    .filter((r) => !term || (r.trial && r.id.slice(-8).toLowerCase().includes(term)))
+    .filter(
+      (r) =>
+        !hasTrials ||
+        scope === 'all' ||
+        (scope === 'prior'
+          ? !r.trial
+          : r.trial &&
+            (scope === 'trial' ||
+              (scope === 'anonymous' ? r.patientId === null : r.patientId !== null))),
+    );
   return (
     <div className="entry-list">
-      {list.length === 0 && (
+      {hasTrials && (showNames || list.some((r) => !r.trial)) && (
+        <label className="history-filter">
+          {tx('Show', 'Hiển thị')}
+          <select
+            data-testid="history-filter"
+            value={scope}
+            onChange={(e) => setScope(e.target.value)}
+          >
+            <option value="all">{tx('All visits', 'Tất cả lượt')}</option>
+            <option value="trial">{tx('Trials', 'Thử nghiệm')}</option>
+            {showNames && (
+              <option value="anonymous">{tx('Anonymous trials', 'Đo thử ẩn danh')}</option>
+            )}
+            {showNames && (
+              <option value="record">{tx('Trials with a record', 'Đo thử có hồ sơ')}</option>
+            )}
+            <option value="prior">{tx('Other recordings', 'Lượt ghi khác')}</option>
+          </select>
+        </label>
+      )}
+      {hasTrials && showNames && (
+        <input
+          type="search"
+          maxLength={8}
+          autoComplete="off"
+          data-testid="history-id"
+          value={searchId}
+          onChange={(e) => setSearchId(e.target.value)}
+          aria-label={tx('Find by trial ID', 'Tìm theo mã lượt thử')}
+          placeholder={tx('Find by trial ID', 'Tìm theo mã lượt thử')}
+        />
+      )}
+      {entries.length === 0 && (
         <div className="empty">
           <History />
-          <p>{tx('No saved tests yet.', 'Chưa có bài nào được lưu.')}</p>
+          <p>
+            {term
+              ? tx('No matching trials.', 'Không tìm thấy lượt thử phù hợp.')
+              : tx('No saved tests yet.', 'Chưa có bài nào được lưu.')}
+          </p>
         </div>
       )}
-      {list.map((r) => {
+      {entries.map((r) => {
         const person =
           r.patientId === null
             ? null
             : view.patients.find((p) => p.id === r.patientId && !p.deletedAt);
         if (r.patientId !== null && !person) return null;
-        const verified = measured(r);
+        const verified = reviewable(r);
         return (
           <button className="entry" key={r.id} data-testid="history-item" onClick={() => report(r)}>
             <TestGlyph id={r.testId} />
@@ -435,7 +500,9 @@ export function HistoryList({
               </small>
               <small className={verified ? 'history-quality' : 'history-unverified'}>
                 {verified
-                  ? qualityName(lang, r)
+                  ? r.trial
+                    ? tx('Experimental', 'Thử nghiệm') + ' · ' + r.id.slice(-8)
+                    : qualityName(lang, r)
                   : tx(
                       'Unverified 120 FPS · Notes only',
                       'Chưa xác minh 120 FPS · Chỉ xem ghi chú',
@@ -461,25 +528,40 @@ export function Records({
 }) {
   const { lang } = useClinic(),
     tx = tr(lang);
+  const focusSearch = useRef<() => void>(null);
   return (
-    <section className="task-page">
-      <div className="task-heading">
-        <h1>{tx('Records', 'Hồ sơ')}</h1>
-        <button data-testid="create" onClick={() => nav.edit()}>
-          <UserPlus aria-hidden="true" />
-          {tx('New record', 'Tạo hồ sơ')}
-        </button>
-      </div>
-      <CameraLimit lang={lang} />
-      <div className="task-panel">
-        <PatientList pick={select} position={position} />
-      </div>
-      <div className="line record-footer">
-        <button className="plain helper" data-testid="anonymous" onClick={() => nav.tests(null)}>
-          <UserRoundMinus aria-hidden="true" />
-          {tx('Anonymous test', 'Kiểm tra ẩn danh')}
+    <section className="task-page trial-home">
+      <div className="trial-actions">
+        <button className="find-record" onClick={() => focusSearch.current?.()}>
+          <Search aria-hidden="true" />
+          <span>
+            {tx('Find records', 'Tìm hồ sơ')}
+            <small>{tx('Fictional records and history', 'Hồ sơ giả và lịch sử đo')}</small>
+          </span>
           <ArrowRight aria-hidden="true" />
         </button>
+        <button className="anonymous-trial" data-testid="anonymous" onClick={() => nav.tests(null)}>
+          <UserRoundMinus aria-hidden="true" />
+          <span>
+            {tx('Anonymous trial', 'Đo thử ẩn danh')}
+            <small>
+              {tx('Real camera, no record needed', 'Dùng camera thật, không cần hồ sơ')}
+            </small>
+          </span>
+          <ArrowRight aria-hidden="true" />
+        </button>
+      </div>
+      <div className="task-panel">
+        <div className="task-heading">
+          <h1>{tx('Records', 'Hồ sơ')}</h1>
+          <button className="secondary" data-testid="create" onClick={() => nav.edit()}>
+            <UserPlus aria-hidden="true" />
+            {tx('New record', 'Tạo hồ sơ')}
+          </button>
+        </div>
+        <PatientList pick={select} focusSearch={focusSearch} position={position} />
+      </div>
+      <div className="line record-footer">
         <small>
           <ShieldCheck aria-hidden="true" />
           {tx('Saved in this browser only', 'Chỉ lưu trên trình duyệt này')}

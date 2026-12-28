@@ -4,7 +4,7 @@ import { strict as assert } from 'node:assert';
 import { build } from 'esbuild';
 import { resolve } from 'node:path';
 import { projectId } from './clinicHarness.mjs';
-import { stopped } from './cameraFixture.mjs';
+import { stopped, tapWhenReady } from './cameraFixture.mjs';
 
 export async function loadFixtures(t) {
   assert.ok(t.root.startsWith(resolve('artifacts/test-clinic') + '/'));
@@ -206,7 +206,7 @@ export async function checkSyntheticFaults(t, id) {
   assert.ok(Object.values(rejections).every(Boolean));
 }
 
-export async function expectLocked(t) {
+export async function expectTrial(t, record = false, replay = false) {
   const { page, get } = t;
   await get('check-summary').or(get('camera-error')).first().waitFor({ timeout: 65000 });
   if (await get('camera-error').count())
@@ -214,29 +214,39 @@ export async function expectLocked(t) {
       'Unexpected interruption during alignment: ' + (await get('camera-error').innerText()),
     );
   await get('begin-live').waitFor();
-  assert.ok(await get('begin-live').isDisabled());
-  assert.match(
-    await get('rate-label').innerText(),
-    /Below target|not verified|Chưa đủ|Chưa xác minh/,
-  );
-  assert.equal(await get('begin-live').getAttribute('aria-describedby'), 'camera-verdict');
-  // A queued click must not create a trial after eligibility is lost.
-  await get('begin-live').evaluate((button) =>
-    button.dispatchEvent(new MouseEvent('click', { bubbles: true })),
-  );
-  assert.ok(await get('begin-live').isDisabled());
-  assert.equal(
-    await page
-      .locator(
-        '[data-testid=board],[data-testid=lab-result],[data-testid=export],[data-testid=ruler],[data-testid=want-video],[data-testid=replay],[data-metric]',
-      )
-      .count(),
-    0,
-  );
-  assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 0);
-  assert.equal(await page.evaluate(() => window.fixtureCamera.load?.started.length ?? 0), 0);
-  await t.click('close-camera');
-  await get('start').waitFor();
+
+  assert.match(await get('begin-live').innerText(), /Start trial|Bắt đầu đo thử/);
+  if (await get('allow-relative').count()) await get('allow-relative').check();
+  await page.waitForSelector('[data-testid=begin-live]:enabled');
+  assert.equal(await get('export').count(), 0);
+  assert.equal(await get('lab-result').count(), 0);
+  if (record) {
+    if (replay) await get('want-video').check();
+    await tapWhenReady(t, 'begin-live');
+    await get('lab-result').or(get('camera-error')).first().waitFor({ timeout: 30000 });
+    if (await get('camera-error').count()) throw Error(await get('camera-error').innerText());
+    if (replay) {
+      await get('play-clip').waitFor();
+      assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 1);
+      await t.click('play-clip');
+      await get('replay').locator('svg text').nth(1).waitFor({ timeout: 10000 });
+      assert.deepEqual(
+        await get('replay')
+          .locator('svg text')
+          .evaluateAll((labels) => labels.map((label) => label.getAttribute('fill').toLowerCase())),
+        ['#83f4df', '#83f4df'],
+      );
+      await t.shot('trial-replay');
+    }
+    assert.match(await get('rate-result').innerText(), /Trial .*FPS|Thử nghiệm .*FPS/);
+    assert.doesNotMatch(
+      await get('lab-result').textContent(),
+      /checks passed|Đạt kiểm tra khung hình/i,
+    );
+  } else {
+    await t.click('close-camera');
+    await get('start').waitFor();
+    assert.equal(await get('save-live').count(), 0);
+  }
   assert.ok(await stopped(t));
-  assert.equal(await get('save-live').count(), 0);
 }

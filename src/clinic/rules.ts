@@ -176,7 +176,23 @@ export function traceFromSamples(
   samples: readonly { tMs: number; x: number | null; y: number | null }[],
   maxPoints = 80,
 ): EyeTrace {
-  return { eyeSide, points: downsample(samples, maxPoints) };
+  const points = downsample(samples, maxPoints);
+  // A reduced chart must not draw through a blink or a long missing interval.
+  // Keep full-resolution analysis inputs unchanged.
+  if (points.length === samples.length) return { eyeSide, points };
+  let previous = 0;
+  for (let i = 1; i < points.length; i++) {
+    const end = Math.round((i * (samples.length - 1)) / (points.length - 1));
+    for (let j = previous + 1; j <= end; j++) {
+      const current = samples[j];
+      if (current.x === null || current.y === null || current.tMs - samples[j - 1].tMs > 150) {
+        points[i] = { tMs: points[i].tMs, x: null, y: null };
+        break;
+      }
+    }
+    previous = end;
+  }
+  return { eyeSide, points };
 }
 
 export function median(values: number[]): number | null {
@@ -566,7 +582,11 @@ export function visibleSessions(
   role: Role,
   uid: string,
 ): ExamSession[] {
-  const rows = role === 'admin' ? sessions : sessions.filter((session) => session.ownerUid === uid);
+  const rows = sessions.filter(
+    (session) =>
+      session.ownerUid === uid ||
+      (role === 'admin' && (!session.trial || session.patientId !== null)),
+  );
   return [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 

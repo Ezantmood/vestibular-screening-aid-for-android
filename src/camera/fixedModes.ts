@@ -70,3 +70,72 @@ export function collectFixedModes(cameras: Camera2ProbeResult[]): FixedMode[] {
   found.sort((a, b) => modePriority(a) - modePriority(b));
   return found;
 }
+
+// A requested AE range is never evidence of the delivered frame rate.
+// Prefer a balanced ordinary stream. Keep diagnostics on collectFixedModes.
+export function trialModes(cameras: Camera2ProbeResult[]): FixedMode[] {
+  const modes: FixedMode[] = [];
+  for (const c of cameras) {
+    if (c.error || c.sensorOrientation == null || !['FRONT', 'BACK'].includes(c.lensFacing))
+      continue;
+    const ranges = new Map<number, number>();
+    for (const { min, max } of c.aeFpsRanges ?? []) {
+      if (min > 0 && max >= min && max < 120) ranges.set(max, Math.max(min, ranges.get(max) ?? 0));
+    }
+    for (const { width, height } of c.recordingSizes ?? []) {
+      for (const [fpsMax, fpsMin] of ranges) {
+        modes.push({
+          cameraId: c.cameraId,
+          lensFacing: c.lensFacing,
+          sensorOrientation: c.sensorOrientation,
+          width,
+          height,
+          fpsMin,
+          fpsMax,
+          label:
+            'Cam ' +
+            c.cameraId +
+            ' ' +
+            c.lensFacing +
+            ' ' +
+            width +
+            'x' +
+            height +
+            ' [' +
+            fpsMin +
+            ',' +
+            fpsMax +
+            ']',
+        });
+      }
+    }
+  }
+  modes.push(
+    ...collectFixedModes(cameras).filter(
+      (m) =>
+        m.fpsMax >= 120 && m.sensorOrientation != null && ['FRONT', 'BACK'].includes(m.lensFacing),
+    ),
+  );
+  const rank = (m: FixedMode) =>
+    (m.lensFacing === 'FRONT' ? 0 : 10000) +
+    (m.fpsMax === 30 ? 0 : m.fpsMax === 60 ? 100 : m.fpsMax >= 120 ? 300 : 200) +
+    Math.abs(m.height - 720) / 100;
+  return modes.sort((a, b) => rank(a) - rank(b));
+}
+
+/** Match the camera used for calibration even if enumeration order or labels change. */
+export function alignedTrialModes(probe: Camera2ProbeResult[], selected?: FixedMode): FixedMode[] {
+  if (!selected) return [];
+  return trialModes(probe)
+    .filter(
+      (mode) =>
+        mode.cameraId === selected.cameraId &&
+        mode.lensFacing === selected.lensFacing &&
+        mode.sensorOrientation === selected.sensorOrientation &&
+        mode.width === selected.width &&
+        mode.height === selected.height &&
+        mode.fpsMin === selected.fpsMin &&
+        mode.fpsMax === selected.fpsMax,
+    )
+    .slice(0, 1);
+}

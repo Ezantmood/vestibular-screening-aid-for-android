@@ -2,15 +2,19 @@
 
 ## Android and browser review
 
-The source baseline is Android 0.3.3 (39dc418). The browser target is 120 received
+The 0.5.0 trial build retains a browser target of 120 received
 frames per second. Keep the original Android FR-17 target (240 fps) separate.
 Neither configured frame rates nor simulation prove camera performance.
-The evaluation build is for synthetic data and must not accept real patient records.
+Use fictional records or anonymous camera trials only.
 Phases 09 and 10 remain open. See the [hospital evaluation plan](ROADMAP.md#hospital-evaluation)
 for the evidence and review needed before any patient use.
 
-Android 0.4.1 adds an owner-operated rear camera check. Live clinical trials
-are locked on both camera products, including in Android training mode.
+Version 0.5.0 keeps independent capture checks and enables unscored, real-camera
+trials on Web and Android when FPS is low or the source is unverified. Both use
+teal controls and Be Vietnam Pro. Web places record lookup and anonymous trials
+first. Live and replay eye markers share a light teal outline. Trial results
+retain their platform, ID, timing, limitations and local owner. A prior visit
+cannot be promoted by relabelling its rate. Simulation is for development only.
 A locked chart can still be retried without deleting the vault.
 Missing encryption keys and invalid collections block updates. The manifest
 excludes overlay, external storage and microphone permissions.
@@ -34,8 +38,7 @@ reduced motion, data controls, permissions, activity and feedback. Navigation
 and save sounds are independent per account and default to off. Camera entry,
 controls, timing export and exit stay silent.
 
-Browse visits inline and filter the full history
-by notes. Unverified visits retain their original notes without metrics or PDF.
+Browse visits inline and filter history by trial ID, record type or notes. Legacy unverified visits retain their original notes without metrics or PDF.
 The editor checks duplicate records, keeps drafts on failure and refuses stale
 writes. Deletion offers an immediate undo and the existing 30-day recovery.
 
@@ -81,7 +84,7 @@ against the version listed in the release notes. The access page links to the
 Android release without passing an access code or session to GitHub.
 
 A code opens a 30-minute session followed by verified account sign-in.
-All 22 assets pass through the server gate. The code, signed cookie and
+All private assets pass through the server gate. The code, signed cookie and
 session key stay out of the URL and offline files. Only a verified login
 installs the hosted offline cache. Settings shows its availability. A mismatched
 asset blocks installation. Explicit logout clears the preview files and locks
@@ -106,7 +109,7 @@ The offline cache contains only build assets. Encrypted charts use a
 non-extractable AES-GCM key in IndexedDB and revision checks across tabs.
 Losing site storage can permanently remove the chart and key. Local encryption
 does not protect against malicious same-origin code or an unlocked browser.
-The optional cloud transfer accepts only the fixed sample. Feedback is text
+Sample transfer controls are excluded from delivery. Feedback is text
 submitted explicitly. The simulation has a separate origin and no chart access.
 
 Use `npm run test:clinic`, `npm run test:records` and their `-- --webkit`
@@ -117,14 +120,16 @@ after `--` to use its writer. These tests do not exercise a physical upgrade.
 
 ## Browser camera checks
 
-**Measurement is locked for current browser cameras.** Only eye alignment
-and local diagnostics are available. Browser track timestamps alone cannot
+**Camera trials** use the real image stream even below 120 fps. Initial eye
+alignment, side confirmation, consent and source consistency are required.
+Trial records and drafts never enter verified trends or mixed reports.
+Browser track timestamps alone cannot
 identify original exposures. The built-in FaceTime HD camera on the tested M1
 advertises 30 fps at 720p and 480p. No Redmi source, pairing or physical
 120 fps pass has been established. See [acceptance and stop conditions](ROADMAP.md#camera-acceptance).
 
 Only a full ten-second interval with consecutive, non-repeated source frames,
-matched eye analyses and synchronized clocks can produce a new measurement.
+matched eye analyses and synchronized clocks can qualify a verified measurement.
 Require at least 120 unrounded fps on the wall, source and media clocks, 120
 new arrivals in every rolling second and no gap above 12.5 ms. Retain the
 separate analysis, eye and target checks below. An old recording without
@@ -151,21 +156,20 @@ The vision worker accepts only the three packaged asset URLs during loading
 and rejects fetches once ready, including the runtime's periodic log request.
 
 Before each alignment hold the tracker can wait up to three extra seconds for
-stability. The hold itself stays continuous. Starting a trial needs 60 fresh
+stability. The hold itself stays continuous. Only the verified path needs 60 fresh
 analyses in the preceding two seconds at the tap and again after the countdown.
-A slowdown there requires another tap. During a trial never extend the ten
-seconds, stitch fragments or ignore a late frame. A display gap over 100 ms,
-including the final callback, or clock drift over 100 ms blocks results.
+A trial may start below that rate with stable eyes. Keep each recording at ten
+seconds. A display gap over 100 ms or clock drift over 100 ms invalidates
+verified results and withholds affected trial metrics.
 During alignment and recording, request a screen wake lock where available.
 Check for device sleep even if it was granted. Wall time can invalidate an
 attempt but never supplies frame times. PDF export waits for the current
 draft so its own autosave cannot invalidate the chart revision.
 
 Relative smooth pursuit needs a continuous 1.8 s interval in a single eye.
-A missing position or gap over 45 ms splits the trace. Check that such an
-interval occurred in the last ten seconds before starting. Then check the
-independent trial alone. A fragmented trial must be discarded. The signal regression suite checks
-its duration and verifies that no unsupported metric is emitted.
+A missing position or gap over 45 ms splits the trace. The verified path
+checks continuity before starting. Both paths check the actual recording
+independently and withhold metrics on fragmented signals.
 
 **WebKit remains below the acceptance criteria.** On the M1 with competing
 work, an input-only interval was followed by a 1,122 ms detector round trip
@@ -223,14 +227,11 @@ still compares unrounded timestamps against 120 fps. No tolerance applies
 to it. When a generated source fluctuated by more than this amount Chrome
 required realignment. Hardware behaviour is still unverified.
 
-For the ten-second session, check the camera and detector through the end
-of the trial, including before the first fresh analysis and after the last.
-A gap over 400 ms on either the media or arrival clock invalidates the take,
-even if the live watchdog has not yet fired. The 30 fresh analyses per second
-minimum is separate from 120 received FPS. A new frame with a blink still
-has to pass the existing eye-signal rules. Do not count repeated images or
-late results as fresh. An invalid take has no metrics, manual NPC entry
-or temporary video replay. The prior result survives a failed repeat.
+For a verified ten-second measurement, a gap over 400 ms invalidates the take.
+Keep the preflight analysis checks separate from received FPS. For a trial,
+missing or repeated frames cannot count as fresh analyses. A clock, display
+or signal gap withholds affected metrics. Never extend the recording to make
+a test pass. An interrupted take cannot replace a prior result.
 
 The camera worker runs a pinned, local Face Landmarker model for eye boundaries.
 Dark-pixel detection uses the original resolution. Nine points check observation
@@ -247,14 +248,11 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
   `--vi --30fps` for the Vietnamese low-rate layout, with and without `--webkit`.
 - `npm run test:live -- --model --offline` checks the real model on a drawn
   source. Run separately with `--full`, `--npc`, or `--failed-retake`.
-  A low-rate drawing must not start measurement, replay or manual input.
-  The old positive `--strict` workflow cannot qualify a drawing. These tests
-  explicitly reject that flag to prevent a negative check being counted as
-  a successful live take.
-- `npm run test:live-set` checks all six alignment locks, clock changes,
-  eye choice, multiple faces and wake locks. A separate 125 Hz mathematical
-  fixture checks the real analyser, draft preservation, history and PDF.
-  Run `npm run test:records` to exercise an old 29.97 fps chart.
+  The drawing may complete an experimental run and never establishes hardware performance.
+- `npm run test:live-set` covers all six camera trials, clock changes, eye
+  choice, multiple faces, wake locks, history, trial and verified fixture PDFs,
+  and a separate 125 Hz mathematical draft. `npm run test:records` checks an
+  older 29.97 fps chart.
 - `npm run test:camera-pace -- --webkit --rounds=3` retains all three A/B
   comparisons. Add `--heavy-load --sustained` for four competing workers
   starting 65 seconds earlier. Repeat with `--continuous` for uninterrupted
@@ -263,9 +261,9 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 
 ## Android clinician build
 
-**0.4.2, code 24.** Android 13+ ARM64 only. The clinician build changes
-signing keys with a proof of rotation from 0.4.1. A physical, data-preserving
-upgrade still needs owner confirmation. Use only fictional records. From Home or Settings open
+**0.5.0, code 25.** Android 13+ ARM64 only. The clinician build uses the
+0.4.2 signing lineage with a proof of rotation from 0.4.1. A physical, data-preserving
+upgrade still needs owner confirmation. Use only fictional records. From Settings open
 **Camera check**. The front camera may align eyes. To test a Redmi Note 13 Pro
 5G, fix the rear camera upright beside the Mac with a moving, independently
 timed reference in view. Only a single, fixed 1280 × 720 rear [240, 240] mode
@@ -284,22 +282,21 @@ feasibility with a separate face count because [contour detection](https://devel
 can return just one face. This cannot confirm eye identity or gaze accuracy.
 In **Timing details**, the optional local JSON includes aggregate counts,
 rates and gaps only, no paths, images, raw timestamps or identifiers.
-No camera check authorizes a trial, LAN pairing, a chart entry or a PDF.
+The diagnostic sample stays outside charts and reports. Trial entry is independent.
 
 Run `npm run test:android-source` on the computer for an isolated React Native
 Web exercise with mocked Android services, including permission denial, source
-change, large text, cancellation, old notes and missing measurements. The
-clinical routes remain locked. Unverified historical results remain on disk
+change, large text, cancellation, old notes and missing measurements. Use `npm run test:android-trials` for isolated trial review, history and PDF checks. Legacy results remain on disk
 with readable notes and dates, excluded from metrics, comparisons and PDFs.
 
-### Trial behavior before the camera lock
+### Trial behavior
 
-These are reference behaviors for future regression testing. Do not exercise
-them on patients or revert the gate to access them.
-
-- Repeating a saved item in a set replaces that slot after confirmation. An
-  invalid retake cannot overwrite an earlier usable recording. Independent
-  tests stay separate. A successful NPC requires a manual 0–40 cm reading.
+- Camera2 trials use advertised ordinary recording modes, preferring front
+  720p30, and can also use supported high-speed modes. The app keeps the
+  selected lens, mode and orientation across alignment and capture.
+- A saved attempt has an independent ID. A retake cannot overwrite its note.
+  Automatic measurements require adequate signal and timestamps. NPC requires
+  simultaneous tracking of both eyes and a manual 0–40 cm reading.
 - Before each test, the normal flow records nine points and saves an observation
   summary. The optional full calibration runs the unchanged fit and independent
   checks. Only a valid mapping for the same camera and viewport can be used.
@@ -321,11 +318,8 @@ them on patients or revert the gate to access them.
   video is removed on leaving review. The saved chart retains processed trace
   and metrics. The encrypted vault uses AES-256-GCM, a SecureStore key and
   atomic Android writes. Android OS backup is disabled.
-- FR-32 is off by default. The backup collection stores only the fixed synthetic sample,
-  scoped to each verified account. Actual patient records and test results stay
-  on the device. A hosted smoke test verified backup, restore, cross-account
-  denial, verification and the sample payload rules. Demo measurements do not
-  enter the vault.
+- Training mode is retired on upgrade. An existing account keeps its charts.
+  The fixed sample transfer stays out of the delivery build.
 - FR-41 sends text feedback from Settings to a separate, private Firestore
   inbox. Project maintainers can read `clinicFeedback` in Firebase Console.
   Verified app users can submit or retry an identical report. The app retains
@@ -342,7 +336,7 @@ full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
 On the Redmi, the owner must first verify a data-preserving upgrade of the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.2-beta.1).
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.0-beta.1).
 Do not uninstall to resolve a signature or vault error. Stop on any evidence
 of record loss. Confirm the technical camera behavior, local cleanup after
 backgrounding, large text and TalkBack. The independent source, Web reception,

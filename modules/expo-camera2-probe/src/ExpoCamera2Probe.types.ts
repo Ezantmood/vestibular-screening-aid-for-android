@@ -26,6 +26,7 @@ export interface Camera2ProbeResult {
   sensorOrientation: number | null;
   /** Normal AE target FPS ranges (CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES). */
   aeFpsRanges: FpsRange[];
+  recordingSizes?: { width: number; height: number }[];
   /** True when REQUEST_AVAILABLE_CAPABILITIES contains CONSTRAINED_HIGH_SPEED_VIDEO. */
   constrainedHighSpeedVideoSupported: boolean;
   /** Every getHighSpeedVideoSizes() entry with its getHighSpeedVideoFpsRangesFor(size). */

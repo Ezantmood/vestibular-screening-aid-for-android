@@ -85,7 +85,9 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
   const brand = simulation ? 'Vestibular Screening Aid' : clinic || 'Vestibular Screening Aid';
   const label = simulation
     ? tx('SIMULATED DATA', 'DỮ LIỆU MÔ PHỎNG')
-    : tx('RESEARCH PREVIEW', 'BẢN THỬ NGHIỆM');
+    : rows[0].trial
+      ? tx('EXPERIMENTAL', 'THỬ NGHIỆM')
+      : tx('RESEARCH PREVIEW', 'BẢN THỬ NGHIỆM');
   const disclaimer = simulation
     ? tx(
         'Simulated eye signals. For evaluation only. Do not use for clinical decisions.',
@@ -198,7 +200,12 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       session.durationMs === null ? '' : (session.durationMs / 1000).toFixed(1) + ' s';
     const meta = simulation
       ? [group, tx('Sample playback', 'Phát mẫu'), duration]
-      : [details, group, session.deviceModel, duration];
+      : [
+          details,
+          session.trial ? tx('Experimental', 'Thử nghiệm') : group,
+          session.deviceModel,
+          duration,
+        ];
     word(meta.filter(Boolean).join('   /   '), edge, 171, 9.4, muted, regular, width);
     const invalid = session.quality === 'INVALID',
       limited = session.quality === 'POOR_DATA';
@@ -390,7 +397,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       width,
     );
     word(disclaimer, edge, 779, 9.2, green, bold, width);
-    word('Vestibular Screening Aid   /   0.4.0', edge, 804, 8.5, muted);
+    word('Vestibular Screening Aid   /   0.5.0', edge, 804, 8.5, muted);
     word(index + 1 + ' / ' + rows.length, W - edge - 32, 804, 8.5, muted, bold);
   }
   const binary = await doc.save();

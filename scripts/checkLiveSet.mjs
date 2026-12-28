@@ -1,4 +1,4 @@
-import { expectLocked, loadFixtures, seedDraft } from './cameraCheckpoints.mjs';
+import { expectTrial, loadFixtures, seedDraft } from './cameraCheckpoints.mjs';
 import { strict as assert } from 'node:assert';
 import { setup } from './clinicHarness.mjs';
 import {
@@ -12,7 +12,7 @@ import {
 for (const option of process.argv.slice(2)) {
   assert.ok(
     ['--webkit', '--recover'].includes(option),
-    'This drawing checks alignment locks and recovery. It cannot certify a live battery.',
+    'This drawing checks unverified trials and recovery. It cannot certify a live battery.',
   );
 }
 const t = await setup({ context: { serviceWorkers: 'block' } });
@@ -142,21 +142,31 @@ try {
     }
     await tapWhenReady(t, 'calibrate');
     await get('alignment').waitFor();
-    await expectLocked(t);
-    console.log(t.name, id, 'low-rate source locked after alignment');
-    await click('skip-test');
+    await expectTrial(t, true);
+    console.log(t.name, id, 'low-rate trial completed');
+    await t.fill('trial-note', 'Trial only ' + id);
+    await get('checkpoint').filter({ hasText: 'Draft saved' }).waitFor({ timeout: 15000 });
+    await click('next-live');
   }
   await get('slot-okn').waitFor();
-  assert.equal(await get('save-live').count(), 0);
-  assert.equal(await get('export').count(), 0);
-  assert.equal(await get('checkpoint').count(), 0);
-  await shot('series-unqualified');
+  assert.match(await get('save-live').innerText(), /6\s*\/\s*6/);
+  const [trialDownload] = await Promise.all([
+    page.waitForEvent('download', { timeout: 85000 }),
+    click('export'),
+  ]);
+  await trialDownload.saveAs(t.output + '/trial-battery.pdf');
+  await click('save-live');
+  await get('save-live').waitFor({ state: 'detached' });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await get('create').waitFor();
   assert.equal(await get('drafts').count(), 0);
-  assert.equal(await get('resume-draft').count(), 0);
   await click('tab-history');
-  assert.equal(await page.locator('button.entry').count(), 0);
+  await get('history-filter').selectOption('anonymous');
+  assert.equal(await get('history-item').count(), 6);
+  await get('history-filter').selectOption('prior');
+  assert.equal(await get('history-item').count(), 0);
+  await get('history-filter').selectOption('all');
+  await shot('trial-history');
   // Independent 125 Hz mathematical examples go through the real analysis,
   // storage, resume, history and PDF. They never open a camera.
   await loadFixtures(t);
@@ -166,7 +176,7 @@ try {
     await click('slot-' + id);
     await get('lab-result').waitFor();
     assert.equal(await get('trial-note').inputValue(), 'NoteOnlyOnDevice ' + id);
-    assert.match(await get('rate-result').innerText(), /frame checks passed/);
+    assert.match(await get('rate-result').innerText(), /frame checks passed/i);
     if (id === 'horizontal-saccades')
       assert.match(await get('lab-result').innerText(), /Checked screen mapping/);
     await t.fill('trial-note', 'Updated ' + id);
@@ -205,13 +215,17 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await click('tab-history');
   await page.locator('button.entry').first().waitFor();
-  assert.equal(await page.locator('button.entry').count(), 6);
+  assert.equal(await page.locator('button.entry').count(), 12);
+  await get('history-filter').selectOption('trial');
+  assert.equal(await get('history-item').count(), 6);
+  await get('history-filter').selectOption('prior');
+  assert.equal(await get('history-item').count(), 6);
   await shot('series-saved');
   assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 0);
   t.assertClean();
   console.log(
     t.name,
-    'Six camera alignment locks plus separate synthetic draft, interrupted retake, notes, report and history passed.',
+    'Six unverified camera trials and PDF plus separate synthetic draft, interrupted retake, notes, report and history passed.',
   );
 } catch (e) {
   await t.debug();

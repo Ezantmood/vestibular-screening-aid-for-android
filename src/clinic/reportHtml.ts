@@ -1,3 +1,4 @@
+import { nativeTrial, trialLegend, trialEvidence } from './nativeMeasurement';
 import { fileRateText } from '../camera/fileRate';
 import { flagLabel, readingFor, t, testInfo } from './copy';
 import { logoMarkup } from './logo';
@@ -71,30 +72,67 @@ export function reportHtml(args: {
   lang?: Lang;
 }): string {
   const { profile, patient, session, lang = 'en' } = args;
-  const sections = [session, ...(args.additionalSessions ?? [])]
+  const entries = [session, ...(args.additionalSessions ?? [])];
+  const trial = session.trial === 'android-v1';
+  if (
+    entries.some((item) => item.trial !== session.trial) ||
+    (session.trial !== undefined &&
+      (!trial ||
+        !profile ||
+        (patient?.id ?? null) !== session.patientId ||
+        (patient && patient.deletedAt !== null) ||
+        (patient && patient.ownerUid !== profile.uid && profile.role !== 'admin') ||
+        (session.patientId === null && session.ownerUid !== profile.uid) ||
+        (session.patientId !== null &&
+          session.ownerUid !== patient?.ownerUid &&
+          session.ownerUid !== profile.uid) ||
+        (entries.length > 1 && !session.batteryId) ||
+        entries.length > 6 ||
+        new Set(entries.map((item) => item.testId)).size !== entries.length ||
+        entries.some(
+          (entry) =>
+            !nativeTrial(entry) ||
+            entry.patientId !== session.patientId ||
+            entry.batteryId !== session.batteryId ||
+            entry.ownerUid !== session.ownerUid,
+        )))
+  )
+    throw Error('Invalid trial report');
+  const sections = entries
     .map((entry) => {
       const signal = signalLabel(lang, entry);
       const rows = entry.rows
         .filter(hasMetricValue)
         .map(
           (row) =>
-            `<tr><td>${escapeHtml(resultMetricLabel(lang, row))}</td><td>${escapeHtml(metricText(lang, row))}</td><td style="color:${flagColor[row.flag]}">${row.flag === 'unscored' ? '' : escapeHtml(flagLabel(lang, row.flag))}</td></tr>`,
+            `<tr><td>${escapeHtml(resultMetricLabel(lang, row))}</td><td>${escapeHtml(metricText(lang, row))}</td>${trial ? '' : `<td style="color:${flagColor[row.flag]}">${row.flag === 'unscored' ? '' : escapeHtml(flagLabel(lang, row.flag))}</td>`}</tr>`,
         )
         .join('');
       const interpretation = readingFor(lang, worstFlag(entry.rows.map((row) => row.flag)));
       return `<section>
       <h2>${escapeHtml(testInfo(lang, entry.testId).title)}</h2>
-      <p class="muted">${escapeHtml(resultDate(entry.createdAt, lang))}, ${escapeHtml(entry.deviceModel)}${entry.durationMs === null ? '' : ', ' + (entry.durationMs / 1000).toFixed(1) + ' s'}${entry.fps === null ? '' : ', ' + escapeHtml(fileRateText(entry.fps)) + ' fps'}</p>
+      ${
+        trial
+          ? `<p><strong>${escapeHtml(trialLegend(lang))}</strong></p>
+        <p>${escapeHtml((patient?.externalId || patient?.name || t(lang, 'anonymousPatient')) + ' · ' + entry.id.slice(-8))}</p>
+        <p>${escapeHtml(trialEvidence(entry, lang))}</p>`
+          : ''
+      }
+      <p class="muted">${escapeHtml(resultDate(entry.createdAt, lang))}, ${escapeHtml(entry.deviceModel)}${entry.durationMs === null ? '' : ', ' + (entry.durationMs / 1000).toFixed(1) + ' s'}${trial || entry.fps === null ? '' : ', ' + escapeHtml(fileRateText(entry.fps)) + ' fps'}</p>
       <p>${escapeHtml(signal ?? resultQuality(lang, entry.quality))}</p>
-      ${entry.normGroup ? `<p class="muted">${escapeHtml(t(lang, 'norm'))}: ${escapeHtml(t(lang, entry.normGroup === 'adult' ? 'adult' : 'older'))}</p>` : ''}
+      ${!trial && entry.normGroup ? `<p class="muted">${escapeHtml(t(lang, 'norm'))}: ${escapeHtml(t(lang, entry.normGroup === 'adult' ? 'adult' : 'older'))}</p>` : ''}
       ${spark(entry, lang)}
-      ${rows ? `<table><tr><th>${lang === 'vi' ? 'Chỉ số' : 'Metric'}</th><th>${lang === 'vi' ? 'Kết quả' : 'Value'}</th><th>${lang === 'vi' ? 'Tham chiếu' : 'Reference'}</th></tr>${rows}</table>` : ''}
+      ${rows ? `<table><tr><th>${lang === 'vi' ? 'Chỉ số' : 'Metric'}</th><th>${lang === 'vi' ? 'Kết quả' : 'Value'}</th>${trial ? '' : '<th>' + (lang === 'vi' ? 'Tham chiếu' : 'Reference') + '</th>'}</tr>${rows}</table>` : ''}
       ${worstFlag(entry.rows.map((row) => row.flag)) === 'unscored' ? '' : `<p>${escapeHtml(interpretation)}</p>`}
       ${entry.clinicianNote ? `<p class="note"><b>${escapeHtml(t(lang, 'note'))}</b> ${escapeHtml(entry.clinicianNote)}</p>` : ''}
     </section>`;
     })
     .join('');
   return `<!doctype html><html lang="${lang}"><head><meta charset="utf-8"><style>
+    @page { margin: 20mm 12mm 16mm }
+    .trial-banner {font-size:11px;font-weight:bold;color:#006b65}
+    @media print { .trial-banner {position:fixed;top:-36px;left:0;right:0} }
+    section {break-inside:avoid} p, td, th { overflow-wrap:anywhere }
     body { font-family: sans-serif; color: #142D3D; padding: 28px; }
     h1 { font-size: 22px; margin-bottom: 4px; } h2 { margin: 20px 0 6px; font-size: 17px; }
     p, td, th { font-size: 13px; line-height: 1.4; }
@@ -102,6 +140,7 @@ export function reportHtml(args: {
     td, th { border-bottom: 1px solid #D8E5E9; text-align: left; padding: 6px 4px; }
     h2, tr, svg { break-inside: avoid; } .muted { color: #526A78; } .note { white-space: pre-wrap; }
   </style></head><body>
+  ${trial ? `<div class="trial-banner">${escapeHtml(trialLegend(lang))}</div>` : ''}
   ${logoMarkup(args.logoDataUri) || defaultMark}
   <h1>${escapeHtml(profile?.workplace || 'Vestibular Screening Aid')}</h1>
   <p>${escapeHtml([profile?.name, profile?.specialty].filter(Boolean).join(', '))}</p>
@@ -112,6 +151,6 @@ export function reportHtml(args: {
       .join(''),
   )}</p>
   ${sections}
-  <p class="muted">${escapeHtml(args.disclaimer)}</p>
+  <p class="muted">${escapeHtml(trial ? trialLegend(lang) : args.disclaimer)}</p>
   </body></html>`;
 }

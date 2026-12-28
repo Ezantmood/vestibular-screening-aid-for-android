@@ -96,7 +96,9 @@ try {
       if (access.length) problems.push({ width, access });
     }
     await get('rate-label')
-      .filter({ hasText: /Below target|not verified|Chưa đủ|Chưa xác minh/ })
+      .filter({
+        hasText: /Below 120|unverified|Dưới 120|Chưa xác minh|Limited tracking|phân tích thấp/,
+      })
       .waitFor();
     assert.match(await get('capture-patient').innerText(), /Anonymous|Ẩn danh/);
     assert.match(await get('camera-source').innerText(), /Both eyes|Hai mắt/);
@@ -227,7 +229,9 @@ try {
     assert.match(await get('capture-patient').innerText(), /MA-026/);
   }
   await get('rate-label')
-    .filter({ hasText: /Below target|not verified|Chưa đủ|Chưa xác minh/ })
+    .filter({
+      hasText: /Below 120|unverified|Dưới 120|Chưa xác minh|Limited tracking|phân tích thấp/,
+    })
     .waitFor();
   await shot('eyes-named');
   await click('calibrate');

@@ -4,13 +4,14 @@ import { testInfo } from '../src/clinic/copy';
 import { type DisplaySample, stimulusAt } from '../src/clinic/assessment';
 import { RECORD_MS } from '../src/clinic/protocols';
 import type { ClinicTestId, Lang } from '../src/clinic/types';
-import { sampleSignalAvailable, type Scenario } from '../src/clinic/simulation';
+import type { Scenario } from '../src/clinic/simulation';
 
 const READY_MS = 3000;
 type Props = {
   lang: Lang;
   test: ClinicTestId;
-  scenario: Scenario;
+  scenario?: Scenario;
+  sampleSignal?: (elapsed: number) => boolean;
   cancel: () => void;
   finish: () => void;
   live?: {
@@ -21,7 +22,7 @@ type Props = {
   };
 };
 
-export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
+export function Stage({ lang, test, scenario, sampleSignal, cancel, finish, live }: Props) {
   const vi = lang === 'vi';
   const txt = (en: string, vn: string) => (vi ? vn : en);
   const [paused, setPaused] = useState(false);
@@ -171,7 +172,7 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
     </button>
   );
   const ready = elapsed < 0;
-  const visible = sampleSignalAvailable(scenario, Math.max(0, elapsed));
+  const visible = sampleSignal?.(Math.max(0, elapsed)) ?? false;
   return (
     <main tabIndex={-1} className="stage" aria-label={testInfo(lang, test).title}>
       {live ? (

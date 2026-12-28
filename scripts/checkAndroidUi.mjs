@@ -574,7 +574,7 @@ async function check(browser, engine, options) {
     assert.equal(await get('home-records').count(), 0);
     await page.getByRole('button', { name: 'Dùng vân tay hoặc khuôn mặt' }).click();
     await get('home-records').waitFor();
-    await shape('quick unlock', ['home-records', 'native-home-lock']);
+    await shape('quick unlock', ['home-records', 'home-camera']);
     await page.getByRole('button', { name: 'Để sau' }).click();
     await click('home-records');
     await page.getByText('Chưa có hồ sơ trên máy').waitFor();
@@ -715,7 +715,7 @@ async function check(browser, engine, options) {
     assert.deepEqual(await page.evaluate(() => window.brandPaths), paths);
     await page.evaluate(() => document.fonts.ready);
     if (engine === 'chromium' && !big) await page.addScriptTag({ content: axes });
-    await widths('home', ['clinic-header', 'native-home-lock']);
+    await widths('home', ['clinic-header', 'home-camera']);
     await auditScreen('home');
     await records();
     await guides();
@@ -736,7 +736,7 @@ async function check(browser, engine, options) {
       ...(options.admin ? ['roles'] : []),
     ]) {
       await click('settings-' + item);
-      if (item === 'privacy') await click('settings-backup');
+      if (item === 'privacy') assert.equal(await get('settings-backup').count(), 0);
       if (item === 'preferences') await click('norm-info');
       await widths(item, ['clinic-header']);
       await auditScreen(item);
@@ -749,10 +749,8 @@ async function check(browser, engine, options) {
     await auditScreen('feedback');
     await back();
     await active('open-feedback');
-    assert.equal(await get('settings-training').getAttribute('aria-checked'), 'false');
-    await click('settings-training');
-    await page.waitForFunction(() => window.data.settingsByUid.test.demoMode);
-    assert.equal(await get('settings-training').getAttribute('aria-checked'), 'true');
+    assert.equal(await get('settings-training').count(), 0);
+    assert.equal(await page.evaluate(() => window.data.settingsByUid.test.demoMode), false);
     assert.equal(await get('source-settings').getAttribute('data-quiet'), 'yes');
     const played = await page.evaluate(() => window.lab.played);
     await click('source-settings');
@@ -817,9 +815,9 @@ async function check(browser, engine, options) {
     await back();
     await active('home-settings');
     assert.equal(await page.evaluate(() => window.lab.played), played + 1);
-    await get('native-home-lock').waitFor();
-    assert.equal(await get('home-records').count(), 0);
-    assert.equal(await get('home-history').count(), 0);
+    await get('home-camera').waitFor();
+    assert.equal(await get('home-records').count(), 1);
+    assert.equal(await get('home-history').count(), 1);
     assert.equal(await page.getByRole('button', { name: /PDF|Share|Chia sẻ/ }).count(), 0);
     assert.ok(
       await page.evaluate(
@@ -832,7 +830,7 @@ async function check(browser, engine, options) {
     if (vi && !big) await recordAccess();
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
-    console.log(key, 'passed navigation, records, history, diagrams, camera and training');
+    console.log(key, 'passed navigation, records, history, diagrams, camera and trial entry');
   } catch (e) {
     console.error(
       key,

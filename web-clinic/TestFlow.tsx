@@ -1,4 +1,4 @@
-import { measured } from './capture/measurement';
+import { reviewable } from './capture/measurement';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, RotateCcw, Save } from 'lucide-react';
 import type { Patient, ClinicTestId } from '../src/clinic/types';
@@ -29,6 +29,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
   const { lang, commit, busy, who } = useClinic(),
     tx = tr(lang);
   const battery = plan.length > 1;
+  const [attemptId, setAttemptId] = useState(() => recordId());
   const [draftId] = useState(() => initial?.id ?? recordId());
   const batteryId = battery ? draftId : undefined;
   const [step, go] = useState<Step>(initial ? (battery ? 'summary' : 'result') : 'intro');
@@ -47,8 +48,8 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
   const remaining = plan.find(
     (id) => !skipped.includes(id) && !entries.some((r) => r.testId === id),
   );
-  const legacy = entries.some((entry) => !measured(entry));
-  const npc = current?.testId === 'npc' && measured(current);
+  const legacy = entries.some((entry) => !reviewable(entry));
+  const npc = current?.testId === 'npc' && reviewable(current);
   const missing = npc && (current.npcCm === null || parseNpcCm(ruler) !== current.npcCm);
   const patientId = patient?.id ?? null;
   const checkpoint = JSON.stringify([
@@ -130,6 +131,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
     );
   };
   const intro = (id: ClinicTestId) => {
+    setAttemptId(recordId());
     setVideo(null);
     setSelected(id);
     setKept(false);
@@ -172,6 +174,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
         <h1>{tx('Previous draft', 'Bản nháp trước đây')}</h1>
         <div className="editing-name">
           {label}
+          {step === 'intro' && ' · ' + attemptId.slice(-8)}
           {patient && <PatientIdentifiers patient={patient} compact />}
         </div>
         <p className="notice" role="status">
@@ -192,6 +195,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
     return (
       <CameraVisit
         test={selected}
+        attemptId={attemptId}
         patient={patient}
         batteryId={batteryId}
         facing={facing}
@@ -201,7 +205,8 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
         }}
         done={(item, clip, wanted) => {
           if (
-            !measured(item) ||
+            !reviewable(item) ||
+            entries.some((e) => e.trial !== item.trial) ||
             item.ownerUid !== who.uid ||
             item.testId !== selected ||
             item.patientId !== patientId ||
@@ -239,7 +244,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
       className={'wrap workspace exam' + (step === 'intro' ? ' capture-intro' : '')}
     >
       <div className="lab-meta">
-        <span>{tx('Technical preview', 'Bản thử kỹ thuật')}</span>
+        <span>{tx('Trial · No clinical use', 'Đo thử · Không dùng để chẩn đoán')}</span>
         {entries.length > 0 && (
           <span id="draft-state" role="status" data-testid="checkpoint">
             {!pending ? (
@@ -255,6 +260,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
         )}
         <strong data-testid="visit-patient">
           {label}
+          {step === 'intro' && ' · ' + attemptId.slice(-8)}
           {patient && <PatientIdentifiers patient={patient} compact />}
         </strong>
       </div>
@@ -310,24 +316,8 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
                 'Dùng hồ sơ giả. Xác nhận người thử đồng ý trước khi mở camera. Hình ảnh xử lý trên máy, không thu âm. Dừng nếu khó chịu.',
               )}
             </small>
-            <p className="setup-requirement">
-              {tx(
-                'Without verified 120 FPS, only alignment and technical checks are available.',
-                'Chưa xác minh đủ 120 FPS thực nhận thì chỉ được căn mắt và kiểm tra kỹ thuật.',
-              )}
-            </p>
           </Details>
           <div className="action-line">
-            <a
-              href="https://vestibular-review.little-crater.workers.dev/"
-              target="_blank"
-              rel="noreferrer"
-            >
-              {tx(
-                'Simulation without a camera (code required)',
-                'Mô phỏng không dùng camera (cần mã)',
-              )}
-            </a>
             {battery && !current && !skipped.includes(selected) && (
               <button className="plain" data-testid="skip-test" onClick={skipTest}>
                 {tx('Skip this test', 'Bỏ qua bài này')}

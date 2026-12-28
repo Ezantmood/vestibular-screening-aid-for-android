@@ -67,10 +67,11 @@ try {
       );
     };
     const enter = async () => {
-      assert.equal(await get('home-camera').getAttribute('data-quiet'), 'yes');
-      await page
-        .getByRole('button', { name: vi ? 'Kiểm tra camera' : 'Camera check', exact: true })
-        .click();
+      if (await get('home-settings').count()) {
+        await click('home-settings');
+        if (lang !== 'en') expectedCues.push('navigate');
+      }
+      await click('source-settings');
       await get('source-check').waitFor();
       await get('native-lock').waitFor();
       assert.doesNotMatch(
@@ -91,8 +92,13 @@ try {
       );
       await page.addScriptTag({ content: fixture });
       await page.addScriptTag({ content: bundle });
-      await get('native-home-lock').waitFor();
+      await get('home-camera').waitFor();
       await assertSafe();
+      assert.equal(await get('home-records').count(), 1);
+      assert.equal(
+        await page.evaluate(() => window.data.settingsByUid.test?.demoMode ?? false),
+        false,
+      );
       if (lang !== 'demo') {
         await click('home-history');
         const oldVisit = get('session-row').first();
@@ -116,7 +122,7 @@ try {
         await click('settings-navigation');
         await click('settings-confirmation');
         await click('page-back');
-        await get('native-home-lock').waitFor();
+        await get('home-camera').waitFor();
         expectedCues.push('navigate', 'saved', 'navigate');
         await assertSafe();
       }
@@ -367,11 +373,13 @@ try {
         await get('source-rear').waitFor();
       }
       await click('source-back');
-      await get('native-home-lock').waitFor();
+      await click('page-back');
+      if (lang !== 'en') expectedCues.push('navigate');
+      await get('home-camera').waitFor();
       await assertSafe();
       console.log(
         lang,
-        'Android UI simulation passed. Locked measurements, permission, source selection, cancellation, local summary, prior records intact.',
+        'Android UI simulation passed. Separate diagnostics, permission, source selection, cancellation, local summary, prior records intact.',
       );
     } catch (e) {
       console.error(errors, (await page.locator('body').innerText()).slice(0, 600));

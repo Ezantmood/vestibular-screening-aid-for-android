@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Camera, RotateCcw, Video, X, LockKeyhole, CheckCircle2 } from 'lucide-react';
+import { ArrowRight, Camera, RotateCcw, Video, X, Info, CheckCircle2 } from 'lucide-react';
 import type { Lang, ClinicTestId, Patient } from '../../src/clinic/types';
 import { testInfo } from '../../src/clinic/copy';
 import { marker, type EyeMode } from '../../src/camera/landmarkFrame';
@@ -22,7 +22,7 @@ import {
   type Selection,
 } from './liveStream';
 import { TemporaryVideo, canReplay, type ReplayData, replayData } from './Replay';
-import { analyseRecording } from './analyse';
+import { analyseRecording, analyseTrial } from './analyse';
 import { contextFor, mapperFor, type Check } from './calibration';
 import { signalHint, signalMessages, checkCopy } from './copy';
 import { Fixations } from './Fixations';
@@ -31,6 +31,7 @@ import { Timing } from './Timing';
 type Page = 'align' | 'fixations' | 'confirm' | 'test' | 'processing';
 type Props = {
   test: ClinicTestId;
+  attemptId: string;
   patient: Patient | null;
   batteryId?: string;
   facing: 'user' | 'environment';
@@ -57,14 +58,14 @@ function Rate({
   const checking = !status || label === 'checking';
   return (
     <div className={'capture-verdict' + (ready ? ' clear' : '')} id="camera-verdict">
-      {ready ? <CheckCircle2 aria-hidden="true" /> : <LockKeyhole aria-hidden="true" />}
+      {ready ? <CheckCircle2 aria-hidden="true" /> : <Info aria-hidden="true" />}
       <div>
         <strong>
           {wrongLens
             ? tx('Camera mismatch', 'Sai nguồn camera')
             : ready
               ? tx('Frame checks passed', 'Đạt kiểm tra khung hình')
-              : tx('Alignment only', 'Chỉ căn mắt')}
+              : tx('Camera trial', 'Đo thử bằng camera')}
         </strong>
         <p data-testid="rate-label" role="status">
           {wrongLens
@@ -75,19 +76,16 @@ function Rate({
             : checking
               ? tx('Checking the 120 FPS target…', 'Đang kiểm tra mốc 120 FPS…')
               : label === 'below-target'
-                ? tx(
-                    'Below target. Measurement requires at least 120 received FPS.',
-                    'Chưa đủ 120 FPS thực nhận để đo.',
-                  )
+                ? tx('Below 120 FPS. Trial results only.', 'Dưới 120 FPS. Chỉ dùng để đo thử.')
                 : label === 'analysis'
                   ? tx(
-                      'Not every frame has a fresh analysis. Measurement is locked.',
-                      'Chưa phân tích đủ từng khung hình mới. Đã khóa đo.',
+                      'Limited tracking. Trial results only.',
+                      'Tốc độ phân tích thấp. Chỉ dùng để đo thử.',
                     )
                   : !ready
                     ? tx(
-                        '120 received FPS not verified. Measurement is locked.',
-                        'Chưa xác minh được 120 FPS thực nhận. Đã khóa đo.',
+                        '120 FPS unverified. Trial results only.',
+                        'Chưa xác minh 120 FPS. Chỉ dùng để đo thử.',
                       )
                     : tx('Technical testing only.', 'Chỉ dùng để thử kỹ thuật.')}
         </p>
@@ -95,7 +93,7 @@ function Rate({
     </div>
   );
 }
-export function CameraVisit({ test, patient, batteryId, back, done, facing }: Props) {
+export function CameraVisit({ test, attemptId, patient, batteryId, back, done, facing }: Props) {
   const patientId = patient?.id ?? null;
   const { lang, who, view } = useClinic(),
     tx = tr(lang);
@@ -104,6 +102,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
   const board = useRef<HTMLDivElement>(null);
   const clip = useRef<TemporaryVideo | null>(null);
   const take = useRef<{
+    trial: boolean;
     start: number;
     mapper: CalibrationMapper | null;
     display: DisplaySample[];
@@ -119,6 +118,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
   const [relative, setRelative] = useState(false);
   const [retryStart, setRetryStart] = useState(false);
   const active = useRef(false);
+  const [trialAtTap, setTrialAtTap] = useState(false);
   const preview = page === 'align' || page === 'confirm';
   const onBack = useRef(back);
   useEffect(() => {
@@ -227,9 +227,8 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
     status?.readiness === 'verified' &&
     !readyToRecord(status);
   const allowedToRecord =
-    verifiable &&
     canStart &&
-    readyToRecord(status) &&
+    (!verifiable || readyToRecord(status)) &&
     !!check &&
     !check.failedPoints &&
     (!full || check.valid || relative);
@@ -242,7 +241,8 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
       !current?.stable ||
       (current.diagnostic && current.diagnostic.phase !== 'complete') ||
       (next === 'test' &&
-        (!allowedToRecord || current.readiness !== 'verified' || !readyToRecord(current)))
+        (!allowedToRecord ||
+          (verifiable && (current.readiness !== 'verified' || !readyToRecord(current)))))
     ) {
       setRetryStart(true);
       if (source && current) setStatus({ ...current, source });
@@ -250,6 +250,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
     }
     setRetryStart(false);
     if (next === 'fixations') setRelative(false);
+    if (next === 'test') setTrialAtTap(!verifiable);
     if (next === 'test' && replay && source.stream) {
       // Prepare the optional silent replay outside the presentation loop.
       // No capture occurs during preparation or the countdown.
@@ -279,8 +280,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
       const activeLens = source.stream.getVideoTracks()[0]?.getSettings().facingMode;
       if (
         (activeLens && activeLens !== facing) ||
-        cue.readiness !== 'verified' ||
-        !readyToRecord(cue)
+        (!trialAtTap && (cue.readiness !== 'verified' || !readyToRecord(cue)))
       ) {
         // The detector slowed during the countdown. Do not begin a take,
         // draw a target or record a clip. A new explicit tap is required.
@@ -291,7 +291,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
         setPage('confirm');
         return false;
       }
-      source.begin(clock, 'test');
+      source.begin(clock, trialAtTap ? 'trial' : 'test');
       if (clip.current) {
         try {
           clip.current.start();
@@ -300,7 +300,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
           clip.current = null;
         }
       }
-      take.current = { start: clock, mapper, display: [] };
+      take.current = { trial: trialAtTap, start: clock, mapper, display: [] };
       return true;
     } catch {
       leave('geometry');
@@ -329,7 +329,8 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
       }
       source.close();
       const time = performance.now();
-      const result = analyseRecording({
+      const analyse = take.current.trial ? analyseTrial : analyseRecording;
+      const result = analyse({
         ...take.current,
         stoppedAt,
         tape,
@@ -343,7 +344,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
         facing: actual === 'user' || actual === 'environment' ? actual : 'unknown',
       });
       if (!result) {
-        leave('rate');
+        leave(take.current.trial ? 'trial-incomplete' : 'rate');
         return;
       }
       const file = await videoDone;
@@ -356,7 +357,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
       result.processingMs = performance.now() - time;
       clip.current = null;
       active.current = false;
-      done(result, playback, replay);
+      done({ ...result, id: attemptId }, playback, replay);
     } catch {
       leave('interrupted');
     }
@@ -374,7 +375,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
         ? tx('Right eye', 'Mắt phải')
         : tx('Both eyes', 'Hai mắt');
   // Use the same space during alignment and recording to preserve screen mapping.
-  const subject = patient?.name ?? tx('Anonymous', 'Ẩn danh');
+  const subject = (patient?.name ?? tx('Anonymous', 'Ẩn danh')) + ' · ' + attemptId.slice(-8);
   const stageHeader = (page === 'fixations' || page === 'test') && (
     <>
       <header>
@@ -400,6 +401,7 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
           {patient ? (patient.externalId || patient.birthDate) + ' · ' + subject : subject}
         </strong>
         <span>{lens}</span>
+        {trialAtTap && page === 'test' && <span>{tx('Trial', 'Thử nghiệm')}</span>}
         <span>{side}</span>
       </div>
     </>
@@ -664,14 +666,9 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
                     <>
                       <strong>{side}</strong>
                       <p data-testid="check-summary" role="status">
-                        {!verifiable && !check.reason && !check.failedPoints
-                          ? tx(
-                              'Alignment complete. No measurement was recorded.',
-                              'Đã căn mắt. Chưa ghi kết quả đo.',
-                            )
-                          : checkCopy(lang, check)}
+                        {checkCopy(lang, check)}
                       </p>
-                      {verifiable && !check.failedPoints && (
+                      {!check.failedPoints && (
                         <>
                           <p>{testInfo(lang, test).look}</p>
                           {check.result && !check.valid && (
@@ -712,7 +709,9 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
                           onClick={() => begin('test')}
                         >
                           <Video />
-                          {tx('Start measurement', 'Bắt đầu đo')}
+                          {verifiable
+                            ? tx('Start measurement', 'Bắt đầu đo')
+                            : tx('Start trial', 'Bắt đầu đo thử')}
                         </button>
                       )}
                       <button
@@ -773,7 +772,6 @@ export function CameraVisit({ test, patient, batteryId, back, done, facing }: Pr
           <Stage
             test={test}
             lang={lang}
-            scenario="complete"
             cancel={() => leave()}
             finish={() => void finish()}
             live={{

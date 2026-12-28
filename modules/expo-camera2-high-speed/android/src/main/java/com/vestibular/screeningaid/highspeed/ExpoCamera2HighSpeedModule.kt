@@ -674,7 +674,7 @@ class ExpoCamera2HighSpeedModule : Module() {
         session.createHighSpeedRequestList(builder.build())
       } catch (e: Exception) {
         sessionState = "CONFIGURE_FAILED"
-        failure = "createHighSpeedRequestList failed: ${e.message}."
+        failure = "Preview request configuration failed: ${e.message}."
         event("requestListFailed")
         return report(
           cameraId, lensFacing, width, height, fpsMin, fpsMax,
@@ -820,14 +820,14 @@ class ExpoCamera2HighSpeedModule : Module() {
   // =====================================================================
   // P3.5 — live preview + high-speed recording in ONE constrained session.
   //
-  // Architecture: front camera -> [preview Surface (TextureView) +
-  // MediaRecorder Surface] in a single CameraConstrainedHighSpeedCaptureSession
-  // (1920x1080 fixed [120,120]). The recorder surface joins the session at
+  // A preview Surface and silent MediaRecorder share one Camera2 session.
+  // Ordinary clinician trials use an advertised AE range and compatible size.
+  // High speed still requires an exact advertised mode. The recorder joins at
   // open time (prepared but idle) so `startPreviewRecording()` is only
   // `recorder.start()` — the visible preview never drops when recording
   // starts. After stop, the recorder is re-prepared and the session is
   // recreated around the SAME preview surface, so preview resumes for the
-  // next take. Recording integrity (~120 fps encoded) outranks preview
+  // next take. Recording integrity outranks preview
   // refresh rate: the TextureView drops to display vsync on its own.
   //
   // The one-shot `startHighSpeedTest` path above is untouched; `cameraOwner`
@@ -835,9 +835,9 @@ class ExpoCamera2HighSpeedModule : Module() {
   // =====================================================================
 
   /** Live-preview session handles (closed via closePreviewCamera / finally). */
-  private class PreviewSession {
+  private class PreviewSession(val mode: PreviewMode) {
     @Volatile var camera: CameraDevice? = null
-    @Volatile var session: CameraConstrainedHighSpeedCaptureSession? = null
+    @Volatile var session: CameraCaptureSession? = null
     @Volatile var recorder: MediaRecorder? = null
     @Volatile var pendingFile: File? = null
     @Volatile var previewSurface: Surface? = null
@@ -1003,54 +1003,53 @@ class ExpoCamera2HighSpeedModule : Module() {
     return opened.get()!!
   }
 
-  private fun createHighSpeedSessionBlocking(
+  private fun createPreviewSessionBlocking(
     camera: CameraDevice,
     surfaces: List<Surface>,
     handler: Handler,
+    mode: PreviewMode,
     onEvent: (String) -> Unit,
-  ): CameraConstrainedHighSpeedCaptureSession {
+  ): CameraCaptureSession {
     val latch = CountDownLatch(1)
-    val sessionRef = AtomicReference<CameraConstrainedHighSpeedCaptureSession?>(null)
+    val sessionRef = AtomicReference<CameraCaptureSession?>(null)
     val error = AtomicReference<String?>(null)
     try {
-      camera.createConstrainedHighSpeedCaptureSession(
-        surfaces,
-        object : CameraCaptureSession.StateCallback() {
-          override fun onConfigured(captureSession: CameraCaptureSession) {
-            sessionRef.set(captureSession as CameraConstrainedHighSpeedCaptureSession)
-            latch.countDown()
-          }
+      val callback = object : CameraCaptureSession.StateCallback() {
+        override fun onConfigured(captureSession: CameraCaptureSession) {
+          sessionRef.set(captureSession)
+          latch.countDown()
+        }
 
-          override fun onConfigureFailed(captureSession: CameraCaptureSession) {
-            error.set("onConfigureFailed")
-            latch.countDown()
-          }
+        override fun onConfigureFailed(captureSession: CameraCaptureSession) {
+          error.set("onConfigureFailed")
+          latch.countDown()
+        }
 
-          override fun onClosed(captureSession: CameraCaptureSession) {
-            onEvent("sessionClosed")
-          }
-        },
-        handler,
-      )
+        override fun onClosed(captureSession: CameraCaptureSession) {
+          onEvent("sessionClosed")
+        }
+      }
+      if (mode == PreviewMode.ORDINARY) camera.createCaptureSession(surfaces, callback, handler)
+      else camera.createConstrainedHighSpeedCaptureSession(surfaces, callback, handler)
     } catch (e: CameraAccessException) {
       throw CodedException(
         "ERR_SESSION_CREATE",
-        "createConstrainedHighSpeedCaptureSession failed: ${e.message} (reason=${e.reason})",
+        "Preview session failed: ${e.message} (reason=${e.reason})",
         e,
       )
     }
     if (!latch.await(10, TimeUnit.SECONDS) || sessionRef.get() == null) {
       throw CodedException(
         "ERR_SESSION_CREATE",
-        "High-speed preview session failed: ${error.get() ?: "timeout waiting for onConfigured"}.",
+        "Camera preview session failed: ${error.get() ?: "timeout waiting for onConfigured"}.",
         null,
       )
     }
     return sessionRef.get()!!
   }
 
-  private fun buildHighSpeedRequestList(
-    session: CameraConstrainedHighSpeedCaptureSession,
+  private fun buildPreviewRequests(
+    session: CameraCaptureSession,
     camera: CameraDevice,
     targets: List<Surface>,
     fpsMin: Int,
@@ -1063,11 +1062,13 @@ class ExpoCamera2HighSpeedModule : Module() {
       }
       builder.set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, Range(fpsMin, fpsMax))
       builder.set(CaptureRequest.CONTROL_MODE, CaptureRequest.CONTROL_MODE_AUTO)
-      return session.createHighSpeedRequestList(builder.build())
+      return if (session is CameraConstrainedHighSpeedCaptureSession) {
+        session.createHighSpeedRequestList(builder.build())
+      } else listOf(builder.build())
     } catch (e: Exception) {
       throw CodedException(
         "ERR_REQUEST_LIST",
-        "createHighSpeedRequestList failed: ${e.message}.",
+        "Preview request configuration failed: ${e.message}.",
         e,
       )
     }
@@ -1141,7 +1142,15 @@ class ExpoCamera2HighSpeedModule : Module() {
         e,
       )
     }
-    validateHighSpeedMode(characteristics, cameraId, width, height, fpsMin, fpsMax)
+    val mode = PreviewMode.select(clinicianTemporary, fpsMin, fpsMax)
+    if (mode == PreviewMode.ORDINARY) {
+      val map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+      val size = android.util.Size(width, height)
+      require(map?.getOutputSizes(MediaRecorder::class.java)?.contains(size) == true &&
+        map.getOutputSizes(android.graphics.SurfaceTexture::class.java)?.contains(size) == true &&
+        characteristics.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+          ?.contains(Range(fpsMin, fpsMax)) == true) { "Unsupported ordinary recording mode" }
+    } else validateHighSpeedMode(characteristics, cameraId, width, height, fpsMin, fpsMax)
     val lensFacing = lensFacingString(characteristics)
 
     val generation = previewGeneration.get()
@@ -1172,7 +1181,7 @@ class ExpoCamera2HighSpeedModule : Module() {
       )
     }
 
-    val s = PreviewSession().apply {
+    val s = PreviewSession(mode).apply {
       this.cameraId = cameraId
       this.recorderTag = if (clinicianTemporary) "clinic-$cameraId" else cameraId
       this.lensFacing = lensFacing
@@ -1209,12 +1218,12 @@ class ExpoCamera2HighSpeedModule : Module() {
       }
       s.camera = camera
       previewEvent(s, "cameraOpened")
-      val session = createHighSpeedSessionBlocking(
-        camera, listOf(previewSurface, recorder.surface), bgHandler,
+      val session = createPreviewSessionBlocking(
+        camera, listOf(previewSurface, recorder.surface), bgHandler, s.mode,
       ) { label -> previewEvent(s, label) }
       s.session = session
       previewEvent(s, "sessionConfigured preview+recorder")
-      val requests = buildHighSpeedRequestList(
+      val requests = buildPreviewRequests(
         session, camera, listOf(previewSurface, recorder.surface), fpsMin, fpsMax,
       )
       session.setRepeatingBurst(requests, previewCaptureCallback(s), bgHandler)
@@ -1457,10 +1466,10 @@ class ExpoCamera2HighSpeedModule : Module() {
               failure = (failure?.plus(" ") ?: "") + "Camera handle lost; reopen preview."
               previewEvent(s, "previewResumeNoCamera")
             } else {
-              val session = createHighSpeedSessionBlocking(
-                camera, listOf(surface, nextRecorder.surface), handler,
+              val session = createPreviewSessionBlocking(
+                camera, listOf(surface, nextRecorder.surface), handler, s.mode,
               ) { label -> previewEvent(s, label) }
-              val requests = buildHighSpeedRequestList(
+              val requests = buildPreviewRequests(
                 session, camera, listOf(surface, nextRecorder.surface), s.fpsMin, s.fpsMax,
               )
               session.setRepeatingBurst(requests, previewCaptureCallback(s), handler)

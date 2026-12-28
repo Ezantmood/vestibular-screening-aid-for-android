@@ -55,6 +55,7 @@ export function parseVault(json: string): VaultData {
       'id',
       (item) =>
         owned(item) &&
+        (item.trial === undefined || item.trial === 'android-v1' || item.trial === 'web-v1') &&
         (item.patientId === null ||
           (typeof item.patientId === 'string' && item.patientId.length > 0)) &&
         [...BATTERY, 'npc'].some((id) => id === item.testId) &&

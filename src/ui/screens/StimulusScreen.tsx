@@ -11,7 +11,13 @@ import {
   View,
 } from 'react-native';
 import { getCamera2Capabilities } from '../../camera/camera2Probe';
-import { collectFixedModes, portraitFaceRotation, type FixedMode } from '../../camera/fixedModes';
+import { nativeTrialSource } from '../../clinic/nativeMeasurement';
+import {
+  alignedTrialModes,
+  collectFixedModes,
+  portraitFaceRotation,
+  type FixedMode,
+} from '../../camera/fixedModes';
 import { isLivePreviewAvailable } from '../../camera/livePreview';
 import { assertCurrentPupilDetector } from '../../camera/pupilDetector';
 import {
@@ -72,6 +78,8 @@ export default function StimulusScreen({
   clinicMode = false,
   discardRecording = false,
   testCalibration,
+  trialMode,
+  trialId,
   keepReview = false,
   lang = 'vi',
 }: {
@@ -84,6 +92,7 @@ export default function StimulusScreen({
       durationMs: number | null;
       clip?: ReviewClip;
       eyeDiagnostics?: EyeDiagnostics;
+      nativeSource?: ReturnType<typeof nativeTrialSource>;
       relative?: { rows: MetricRow[]; trace: EyeTrace[]; signal: EyeSignalSummary };
     },
   ) => void;
@@ -94,6 +103,8 @@ export default function StimulusScreen({
   diagnostics?: boolean;
   clinicMode?: boolean;
   discardRecording?: boolean;
+  trialId?: string;
+  trialMode?: FixedMode;
   testCalibration?: CalibrationResult | null;
   keepReview?: boolean;
   lang?: Lang;
@@ -188,7 +199,11 @@ export default function StimulusScreen({
         throw new Error('Chưa được cấp quyền camera.');
       const probe = await getCamera2Capabilities();
       if (!mounted.current) return;
-      setModes(collectFixedModes(probe).filter((m) => m.lensFacing === 'FRONT'));
+      const options = clinicMode
+        ? alignedTrialModes(probe, trialMode)
+        : collectFixedModes(probe).filter((m) => m.lensFacing === 'FRONT');
+      setModes(options);
+      if (clinicMode && !options.length) setError(t(lang, 'cameraModeChanged'));
     } catch (e) {
       if (mounted.current) {
         setError(clinicMode ? t(lang, 'cameraUnavailable') : String(e));
@@ -329,6 +344,9 @@ export default function StimulusScreen({
           ...evidence,
           clip,
           relative: analysis.clinician,
+          nativeSource: clinicMode
+            ? nativeTrialSource(mode, analysis.timestamps, analysis.reliableTiming)
+            : undefined,
         });
       }
     } catch (e) {
@@ -402,6 +420,7 @@ export default function StimulusScreen({
           clinicMode
             ? [
                 camera.stage === 'countdown' ? String(camera.countdown) : null,
+                trialId && (lang === 'vi' ? 'Thử nghiệm ' : 'Trial ') + trialId.slice(-8),
                 pupilStatusLabel(lang, camera.eyeStatus),
                 camera.stage === 'recording' ? Math.floor(camera.elapsed) + ' s' : null,
               ]

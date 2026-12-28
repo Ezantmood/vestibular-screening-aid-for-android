@@ -13,7 +13,7 @@ import {
 } from './cameraFixture.mjs';
 import {
   checkSyntheticFaults,
-  expectLocked,
+  expectTrial,
   loadFixtures,
   seedDraft,
 } from './cameraCheckpoints.mjs';
@@ -22,7 +22,7 @@ import {
 for (const option of process.argv.slice(2)) {
   assert.match(
     option,
-    /^--(model|offline|full|npc|30fps|failed-retake|clock-jump|wrong-frame|freeze-end|lost-countdown|load|heavy-load|sustained|preflight|webkit)$/,
+    /^--(model|offline|full|npc|30fps|replay|failed-retake|clock-jump|wrong-frame|freeze-end|lost-countdown|load|heavy-load|sustained|preflight|webkit)$/,
     'This fixture only checks rejection and recovery. It cannot certify a successful live take. Use test:camera-pace to test cadence.',
   );
 }
@@ -45,6 +45,7 @@ const id = npc ? 'npc' : 'smooth-pursuit';
 const t = await setup({ context: { serviceWorkers: offline ? 'allow' : 'block' } });
 const { page, get, click, shot } = t;
 let loaded = false;
+let savedTrial = false;
 try {
   if (!actualModel) await installDrawnLandmarks(t);
   await cameraFixture(t);
@@ -103,6 +104,12 @@ try {
     { timeout: 12000 },
   );
   await shot('eyes');
+  assert.deepEqual(
+    await page
+      .locator('.eye-mark')
+      .evaluateAll((marks) => marks.map((m) => getComputedStyle(m).borderTopColor)),
+    ['rgb(131, 244, 223)', 'rgb(131, 244, 223)'],
+  );
   if (!npc && !actualModel) {
     await setInput(t, 'one');
     await hint('One eye');
@@ -141,7 +148,7 @@ try {
       window.fixtureCamera.slow = true;
     });
     await page.waitForTimeout(3400);
-    assert.match(await get('rate-label').innerText(), /target|not verified/);
+    assert.match(await get('rate-label').innerText(), /Below 120|unverified|Limited tracking/);
     await page.evaluate(() => {
       window.fixtureCamera.slow = false;
     });
@@ -166,7 +173,18 @@ try {
       /did not match|did not stabilise|stopped|ended|interrupted|updating/i,
     );
   } else {
-    await expectLocked(t);
+    savedTrial = !flag('failed-retake') && !loaded;
+    await expectTrial(t, savedTrial, flag('replay'));
+    if (savedTrial) {
+      if (npc) {
+        await t.fill('ruler', '4.7');
+        await click('apply-ruler');
+      }
+      await t.fill('trial-note', 'Low rate camera trial');
+      await shot('trial-result');
+      await click('save-live');
+      await get('lab-result').waitFor({ state: 'detached' });
+    }
   }
   if (loaded) {
     loaded = false;
@@ -176,7 +194,16 @@ try {
   assert.ok(await stopped(t));
   assert.equal(await get('lab-result').count(), 0);
   assert.equal(await get('replay').count(), 0);
-  assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 0);
+  if (savedTrial && flag('replay')) {
+    await page.waitForFunction(
+      () => {
+        const { clipUrls, purged } = window.fixtureCamera;
+        return clipUrls.length === 1 && clipUrls.every((url) => purged.includes(url));
+      },
+      undefined,
+      { timeout: 4500 },
+    );
+  } else assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 0);
   if (offline) await t.context.setOffline(false);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await get('create').waitFor();
@@ -193,17 +220,37 @@ try {
   await click('tab-history');
   assert.equal(await get('drafts').count(), 0);
   assert.equal(await get('resume-draft').count(), 0);
-  assert.equal(await page.locator('button.entry').count(), flag('failed-retake') ? 1 : 0);
+  assert.equal(
+    await page.locator('button.entry').count(),
+    flag('failed-retake') || savedTrial ? 1 : 0,
+  );
   if (flag('failed-retake')) {
     await page.locator('button.entry').first().click();
     await get('lab-result').waitFor();
     assert.equal(await get('session-note').inputValue(), 'NoteOnlyOnDevice ' + id);
   }
+  if (savedTrial) {
+    const code = (await page.locator('button.entry').first().innerText()).match(
+      /Experimental · ([a-z0-9-]{8})/i,
+    )?.[1];
+    assert.ok(code);
+    await get('history-filter').selectOption('anonymous');
+    await t.fill('history-id', 'zzzzzzzz');
+    assert.equal(await page.locator('button.entry').count(), 0);
+    await t.fill('history-id', code.toUpperCase());
+    await page.locator('button.entry').first().click();
+    await get('lab-result').waitFor();
+    assert.match(await get('rate-result').innerText(), /Trial .*FPS/);
+    assert.equal(await get('session-note').inputValue(), 'Low rate camera trial');
+    await get('export').waitFor();
+  }
   t.assertClean();
   console.log(
     t.name,
     id,
-    'Drawn source: no recording, data, clip or new result. Pre-existing synthetic draft preserved when present.',
+    savedTrial
+      ? 'Drawn camera trial saved and reopened without verified status.'
+      : 'Interrupted/cancelled trial discarded, previous draft preserved.',
   );
 } catch (e) {
   if (loaded) await confirmLoad(t, workers).catch((error) => console.error(error.message));

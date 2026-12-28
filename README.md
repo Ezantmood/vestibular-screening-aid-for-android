@@ -10,23 +10,26 @@ Xóa dữ liệu trang có thể làm mất hồ sơ.
 **Chỉ thử với hồ sơ giả.** Không dùng kết quả để chẩn đoán, phân luồng hoặc
 quyết định điều trị. Xem [kế hoạch đánh giá trước khi dùng tại bệnh viện](docs/ROADMAP.md#hospital-evaluation).
 
-## Kiểm tra camera
+## Đo thử bằng camera thật
 
-- **Web** yêu cầu ít nhất 120 khung hình gốc được xác minh mỗi giây.
-  Để so sánh 10 giây chỉ nhận hình và 10 giây phân tích mắt, mở
-  **Thông tin kỹ thuật** rồi chọn **Kiểm tra 20 giây**.
-- **Android** giữ mục tiêu riêng 240 FPS. Chọn **Kiểm tra camera** ở trang chủ.
-  Camera trước chỉ căn mắt. Camera sau ở chế độ 720p240 cần xác nhận ghi mẫu
-  10 giây. Video tạm không tiếng chỉ lưu trên máy và được xóa khi xong hoặc hủy.
-  Có thể lưu JSON tổng hợp. Chưa truyền hình sang Mac và chưa nghiệm thu trên Redmi.
+1. Chọn **Đo thử ẩn danh** hoặc **Tìm hồ sơ** và chọn một hồ sơ giả.
+2. Chọn một bài hoặc cả bộ sáu bài. NPC làm riêng, cần hai mắt và khoảng cách đo bằng thước.
+3. Xác nhận đồng ý, mở camera, căn mắt và làm theo hướng dẫn. Dừng nếu thấy khó chịu.
+4. Xem đồ thị và chỉ số đủ dữ liệu, lưu kết quả, mở lại trong **Lịch sử** hoặc xuất PDF.
 
-Không dùng FPS hiển thị, FPS cấu hình hoặc FPS tệp để mở đo. Bản thử khóa bài đo,
-NPC, biểu đồ và xuất PDF cho dữ liệu camera chưa xác minh. Hồ sơ và ghi chú cũ
-vẫn đọc được. Xem [điều kiện dừng](docs/ROADMAP.md#camera-acceptance).
+Web dưới 120 FPS và Android dưới 240 FPS vẫn cho đo thử. Lượt chưa xác minh có
+nhãn **Thử nghiệm** và không chấm điểm. Tốc độ cài đặt, FPS tệp và tốc độ phân tích
+là các số liệu riêng. Không đưa lượt thử vào so sánh chuẩn. Video tạm không thu âm
+và bị xóa khi rời phần xem lại.
+
+Để kiểm tra tốc độ riêng, trên Web mở **Thông tin kỹ thuật** khi căn mắt.
+Trên Android mở **Cài đặt → Kiểm tra camera**. Mẫu camera sau 720p240 chỉ phục vụ
+kiểm tra nguồn. [Nghiệm thu thiết bị thật](docs/ROADMAP.md#camera-acceptance)
+và độ chính xác vẫn cần kiểm chứng.
 
 ## Tải và cập nhật
 
-**[Bản kiểm thử 0.4.2 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.2-beta.1)**
+**[Bản kiểm thử 0.5.0 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.0-beta.1)**
 
 [Toàn bộ Releases](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases)
 
@@ -35,7 +38,7 @@ APK, mã kiểm tra SHA-256, thay đổi từng phiên bản và kết quả ki�
 
 | File trong Release                     | Mục đích                                       |
 | -------------------------------------- | ---------------------------------------------- |
-| `vestibular-clinic.apk`                | Bản thử nguồn camera Android và đọc hồ sơ cũ   |
+| `vestibular-clinic.apk`                | Ứng dụng đo thử bằng camera Android            |
 | `SHA256SUMS` / `release-manifest.json` | Đối chiếu file tải, phiên bản và source commit |
 
 Tải `vestibular-clinic.apk` cho **Android 13 trở lên, ARM64**. Đăng ký và
@@ -71,7 +74,7 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home npm run
 | `npm run check`                            | TypeScript + ESLint                                          |
 | `npm test`                                 | Kiểm thử logic và mô phỏng                                   |
 | `npm run format`                           | Kiểm tra Prettier                                            |
-| `npm run release:prepare -- v0.4.2-beta.1` | Chuẩn bị APK/checksum/manifest từ source commit sạch         |
+| `npm run release:prepare -- v0.5.0-beta.1` | Chuẩn bị APK/checksum/manifest từ source commit sạch         |
 
 [Development Build và Metro](docs/DEVELOPMENT_BUILD.md) ·
 [Kiểm chứng calibration và hai bài mắt](docs/BATCH3_VALIDATION.md) ·

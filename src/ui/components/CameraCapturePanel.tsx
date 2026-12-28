@@ -14,7 +14,7 @@ import { LIVE_PUPIL_EXPIRY_MS, pupilPoint, type EyeMinimum } from '../../eyetrac
 import type { PreviewCaptureController } from '../hooks/usePreviewCapture';
 import LiveCameraPreviewView from './LiveCameraPreviewView';
 import EyeSignalDetails from './EyeSignalDetails';
-import CameraModePicker from './CameraModePicker';
+import CameraModePicker, { modeName } from './CameraModePicker';
 import { CameraButton, CameraDetails, CameraProgress, cameraColors } from './CameraUI';
 
 const hints: Record<FramingState, string> = {
@@ -51,6 +51,7 @@ export default function CameraCapturePanel({
   previewAspect,
   lang,
   confirmSingleEye = false,
+  requireBothEyes = false,
   onPause,
   paused = false,
   diagnostics = false,
@@ -74,6 +75,7 @@ export default function CameraCapturePanel({
   previewAspect?: number;
   lang?: Lang;
   confirmSingleEye?: boolean;
+  requireBothEyes?: boolean;
   onPause?: () => void;
   paused?: boolean;
   diagnostics?: boolean;
@@ -95,10 +97,13 @@ export default function CameraCapturePanel({
   const recording = ['countdown', 'recording', 'finishing'].includes(camera.stage);
   const processing = busy && camera.stage === 'closed';
   const front = mode?.lensFacing === 'FRONT';
-  const faceReady = !requireFace || !front || framing.ready;
-  const needsPupils = front && confirmSingleEye;
-  const ready = faceReady && (!needsPupils || camera.eyeReady !== null);
-  const tracking = lang && front ? pupilStatusLabel(lang, camera.eyeStatus) : null;
+  const trackEyes = front || (!!lang && !sourceCheck);
+  const faceReady = !requireFace || !trackEyes || framing.ready;
+  const needsPupils = trackEyes && (confirmSingleEye || requireBothEyes);
+  const ready =
+    faceReady &&
+    (!needsPupils || (requireBothEyes ? camera.eyeReady === 'both' : camera.eyeReady !== null));
+  const tracking = lang && trackEyes ? pupilStatusLabel(lang, camera.eyeStatus) : null;
   const clearEyes = camera.clearEyes;
   const resetPreview = useCallback(() => {
     clearTimeout(expiry.current);
@@ -128,7 +133,7 @@ export default function CameraCapturePanel({
     }
     const eyes = camera.eyeReadiness();
     if (eyes === 'both') onCapture('both');
-    else if (eyes === 'one') {
+    else if (!requireBothEyes && eyes === 'one') {
       Alert.alert(t(lang, 'trackingPartial'), t(lang, 'trackingOneEyePrompt'), [
         { text: t(lang, 'trackingReframe'), style: 'cancel' },
         { text: t(lang, 'trackingContinue'), onPress: () => onCapture('one') },
@@ -136,7 +141,7 @@ export default function CameraCapturePanel({
     }
   }
 
-  const hint = front
+  const hint = trackEyes
     ? framing.settling
       ? 'Giữ nguyên vị trí, đầu và điện thoại yên. Đang xác nhận căn khung; không cần đưa lại gần thêm.'
       : (framingHints?.[framing.observed] ?? hints[framing.observed])
@@ -291,7 +296,7 @@ export default function CameraCapturePanel({
                         ? lang === 'en'
                           ? 'Get ready'
                           : 'Chuẩn bị'
-                        : lang && front
+                        : lang && trackEyes
                           ? faceReady
                             ? vi
                               ? 'Mặt đúng vị trí'
@@ -310,7 +315,7 @@ export default function CameraCapturePanel({
                   accessibilityLiveRegion="polite"
                   style={[
                     styles.badgeText,
-                    { color: camera.eyeReady === 'both' ? '#A7F3D0' : '#FDE68A' },
+                    { color: camera.eyeReady === 'both' ? '#A7F3D0' : '#83F4DF' },
                   ]}
                 >
                   {tracking}
@@ -359,16 +364,22 @@ export default function CameraCapturePanel({
       {(!lang || modes.length > 1) && (
         <CameraModePicker
           modes={modes}
+          lang={lang}
           selectedIndex={selectedIndex}
           onSelect={onSelect}
           disabled={busy || camera.stage !== 'closed'}
         />
       )}
+      {lang && mode && modes.length === 1 && (
+        <Text style={styles.hint}>
+          {modeName(mode, lang)} · {vi ? 'Cấu hình' : 'Requested'}
+        </Text>
+      )}
       {preview}
       {instruction && <Text style={styles.instruction}>{instruction}</Text>}
       {camera.stage === 'preview' && (
         <View accessibilityLiveRegion="polite">
-          <Text style={styles.hint}>{lang && front ? liveHint : hint}</Text>
+          <Text style={styles.hint}>{lang && trackEyes ? liveHint : hint}</Text>
         </View>
       )}
       {diagnostics && sample && (
@@ -537,7 +548,7 @@ const styles = StyleSheet.create({
     height: 8,
     borderRadius: 4,
     borderWidth: 2,
-    borderColor: '#FDE68A',
+    borderColor: '#83F4DF',
   },
   placeholderTitle: { color: '#FFF', fontSize: 19, fontWeight: '700', textAlign: 'center' },
   placeholderNote: {

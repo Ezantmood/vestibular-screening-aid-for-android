@@ -60,7 +60,20 @@ export type CalibrationObservation = { recordedAt: string; points: number; frame
 export type EyeSignalSummary = { observedFrames: number; observedMs: number };
 export type ResultIssue = 'decode-failed' | 'skipped';
 
+export type NativeTrialSource = {
+  lens: 'FRONT' | 'BACK';
+  requestedMin: number;
+  requestedMax: number;
+  analysedHz: number | null;
+  analysedFrames: number;
+  coordinates: 'screen' | 'relative' | 'pupil';
+  limitation?: 'timing' | 'signal' | 'two-eyes' | 'alignment';
+};
+
 export type ExamSession = {
+  nativeSource?: NativeTrialSource;
+  /** Camera trials are never proof of an independently qualified measurement. */
+  trial?: 'web-v1' | 'android-v1';
   id: string;
   patientId: string | null;
   ownerUid: string;
@@ -76,6 +89,8 @@ export type ExamSession = {
   npcCm: number | null;
   normGroup?: NormGroup;
   batteryId?: string;
+  /** The first complete set this attempt was saved with. Retakes have new IDs. */
+  trialSetIds?: string[];
   calibration?: CalibrationObservation;
   signal?: EyeSignalSummary;
   issue?: ResultIssue;

@@ -123,6 +123,14 @@ class ExpoCamera2ProbeModule : Module() {
     val constrainedHighSpeedVideoSupported =
       capabilities.contains(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_CONSTRAINED_HIGH_SPEED_VIDEO)
 
+    // Only offer ordinary streams which support both preview and silent recording.
+    val recordingSizes = runCatching {
+      val config = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
+      val preview = config?.getOutputSizes(android.graphics.SurfaceTexture::class.java).orEmpty().toSet()
+      config?.getOutputSizes(android.media.MediaRecorder::class.java).orEmpty()
+        .filter { it in preview && it.width <= 1920 && it.height <= 1080 && it.width >= 640 }
+        .map { mapOf("width" to it.width, "height" to it.height) }
+    }.getOrDefault(emptyList())
     val highSpeedVideoSizes = queryHighSpeedSizes(characteristics)
 
     return mapOf(
@@ -133,6 +141,7 @@ class ExpoCamera2ProbeModule : Module() {
       "aeFpsRanges" to aeFpsRanges,
       "constrainedHighSpeedVideoSupported" to constrainedHighSpeedVideoSupported,
       "highSpeedVideoSizes" to highSpeedVideoSizes,
+      "recordingSizes" to recordingSizes,
       "error" to null,
     )
   }
