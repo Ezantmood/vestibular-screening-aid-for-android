@@ -95,11 +95,9 @@ try {
       await assertSafe();
       if (lang !== 'demo') {
         await click('home-history');
-        await page
-          .getByText(vi ? 'Chưa xác minh' : 'Unverified', { exact: false })
-          .filter({ hasText: /\|/ })
-          .first()
-          .click();
+        const oldVisit = get('session-row').first();
+        assert.match(await oldVisit.innerText(), vi ? /Chưa xác minh/ : /Unverified/);
+        await oldVisit.click();
         await get('native-legacy').waitFor();
         assert.match(await page.locator('body').innerText(), /Fictional note stays/);
         assert.equal(await page.getByRole('button', { name: /PDF|Share|Chia sẻ/ }).count(), 0);

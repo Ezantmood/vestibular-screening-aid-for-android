@@ -11,7 +11,7 @@ import { SettingsHome, Preferences, type SettingsChild } from './Settings';
 import { PrivacySettings } from './PrivacySettings';
 import { AccountSettings } from './AccountSettings';
 import { ActivityLog, Roles } from './TeamSettings';
-import { ChevronDown, ChevronUp, Settings } from 'lucide-react-native';
+import { Settings } from 'lucide-react-native';
 import { clinicColors } from './clinicTheme';
 import {
   BackHeader,
@@ -19,12 +19,22 @@ import {
   HeaderBar,
   HomeAction,
   LockedNotice,
-  RowGroup,
   TestTile,
   faces,
 } from './Visual';
 import { Guide, GuideDetail } from './Guide';
-import { Records, displayBirthDate, patientDescription } from './Records';
+import { Records, patientDescription } from './Records';
+import { RecordEditor } from './RecordEditor';
+import { RecordDetails, DeletedRecords, RecordNotice } from './RecordDetails';
+import { RecordHistory, InlineHistory, EarlierVisit, initialHistory } from './RecordHistory';
+import { Note } from './SettingControls';
+import {
+  displayBirthDate,
+  noteTarget,
+  sameRecord,
+  RecordChanged,
+  type PatientDraft,
+} from '../../clinic/androidRecords';
 import { PageScroll, useAndroidBack, useReturnRow, useScreenTrail } from './navigation';
 import FeedbackPage from './FeedbackPage';
 import type { EyeDiagnostics } from '../../eyetracking/livePupils';
@@ -39,7 +49,6 @@ import {
   useWindowDimensions,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import Constants from 'expo-constants';
@@ -54,7 +63,7 @@ import {
   type BatteryOutcomes,
 } from '../../clinic/battery';
 import { parseNpcCm } from '../../clinic/protocols';
-import { fill, flagLabel, readingFor, t, testInfo } from '../../clinic/copy';
+import { flagLabel, readingFor, t, testInfo } from '../../clinic/copy';
 import { clinicLogoDataUri, removeClinicLogo } from '../../clinic/logoFile';
 import { reportHtml } from '../../clinic/reportHtml';
 import {
@@ -67,13 +76,11 @@ import {
 } from '../../clinic/reportValues';
 import { cleanAbandonedRecordings, type ReviewClip } from '../../camera/temporaryRecording';
 import {
-  daysLeft,
   deletedPatients,
   ensureProfile,
   isPurged,
   newId,
   ownedPatients,
-  patientFieldError,
   qualityRank,
   rowsFromEyeTest,
   searchPatients,
@@ -96,7 +103,6 @@ import {
   type MetricRow,
   type Patient,
   type Role,
-  type Sex,
   type VaultData,
 } from '../../clinic/types';
 import { audit, deleteRecordingFile, updateVault, wipeClinicalData } from '../../clinic/vault';
@@ -165,16 +171,6 @@ type Pending = {
   signal?: EyeSignalSummary;
   issue?: ResultIssue;
 };
-type FormState = { name: string; birthDate: string; sex: Sex; externalId: string; notes: string };
-
-const blankForm = (): FormState => ({
-  name: '',
-  birthDate: '',
-  sex: 'unspecified',
-  externalId: '',
-  notes: '',
-});
-
 function deviceLabel(): string {
   const name = Constants.deviceName?.trim();
   return name ? name : Platform.OS;
@@ -182,13 +178,6 @@ function deviceLabel(): string {
 
 function isCore(id: ClinicTestId): id is MvpTestId {
   return id === 'smooth-pursuit' || id === 'horizontal-saccades';
-}
-
-function sexLabel(lang: VaultData['settingsByUid'][string]['language'], sex: Sex): string {
-  if (sex === 'female') return t(lang, 'female');
-  if (sex === 'male') return t(lang, 'male');
-  if (sex === 'other') return t(lang, 'other');
-  return t(lang, 'unspecified');
 }
 
 function batteryResults(sessions: readonly ExamSession[], batteryId: string | undefined) {
@@ -226,20 +215,23 @@ export default function ClinicApp() {
   const { width, height, fontScale } = useWindowDimensions();
   const compact = width / fontScale < 285 || height / fontScale < 485;
   const [expandedGuide, setExpandedGuide] = useState(false);
-  const [formError, setFormError] = useState<'name' | 'birthDate' | null>(null);
-  const nameInput = useRef<TextInput>(null);
-  const birthInput = useRef<TextInput>(null);
+  const [historyView, setHistoryView] = useState(initialHistory);
+  const [changedId, setChangedId] = useState<string | null>(null);
   const [writingForm, setWritingForm] = useState(false);
   const writingRecord = useRef(false);
+  // Keep the editor and its pinned identity together until the user leaves a stale draft.
+  const afterDraft = useRef<VaultData | null>(null);
   const signedIn = useRef(false);
-  const [optionalFields, setOptionalFields] = useState(false);
-  const [expandedPatient, setExpandedPatient] = useState<{ id: string; y: number } | null>(null);
+  const [expandedPatient, setExpandedPatient] = useState<{
+    id: string;
+    y: number;
+    visit?: string;
+  } | null>(null);
   const [booted, setBooted] = useState(false);
   const [bootAttempt, setBootAttempt] = useState(0);
   const [locked, setLocked] = useState(false);
   const [nowMs, setNowMs] = useState(0);
   const [query, setQuery] = useState('');
-  const [form, setForm] = useState<FormState>(blankForm);
   const [picked, setPicked] = useState<ClinicTestId[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [outcomes, setOutcomes] = useState<BatteryOutcomes>({});
@@ -258,7 +250,6 @@ export default function ClinicApp() {
   );
   const [advanceAfterCalibration, setAdvanceAfterCalibration] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
-  const [armedDelete, setArmedDelete] = useState(false);
   const writingResult = useRef(false);
 
   useEffect(() => {
@@ -330,8 +321,6 @@ export default function ClinicApp() {
     : 'Measurement locked. 240 original frames per second are unverified.';
   const sourceTitle = vi ? 'Kiểm tra camera' : 'Camera check';
   const recordsTitle = vi ? 'Tìm hồ sơ' : 'Find records';
-  const restoredNotice = vi ? 'Đã khôi phục hồ sơ.' : 'Record restored.';
-  const deletedNotice = vi ? 'Đã chuyển vào hồ sơ đã xóa.' : 'Record moved to deleted records.';
   const historyTitle = vi ? 'Lịch sử ẩn danh' : 'Anonymous history';
   const cameraCheck =
     screen.id === 'source-check' || (!canMeasure && requiresNativeMeasurement(screen.id));
@@ -345,8 +334,10 @@ export default function ClinicApp() {
   const confirmSave = () => sounds.play('confirmationSound');
   const scrollTop = () => navigation.scroll.current?.scrollTo({ y: 0, animated: false });
   const go = (next: Screen, row?: string) => {
+    if (writingRecord.current) return;
     setBanner(null);
-    setArmedDelete(false);
+    setChangedId(null);
+    if (next.id === 'history' || next.id === 'patient') setHistoryView(initialHistory);
     if (next.id === 'source-check' || requiresNativeMeasurement(next.id)) sounds.stop();
     else sounds.play('navigationSound');
     navigation.push(next, row);
@@ -356,10 +347,13 @@ export default function ClinicApp() {
     else sounds.play('navigationSound');
     if (screen.id === 'form') {
       Keyboard.dismiss();
-      setForm(blankForm());
+      if (afterDraft.current) {
+        setVault(afterDraft.current);
+        afterDraft.current = null;
+      }
     }
     setBanner(null);
-    setArmedDelete(false);
+    setChangedId(null);
     if (navigation.canGoBack) navigation.back();
     else resetScreen({ id: 'home' });
   };
@@ -448,19 +442,6 @@ export default function ClinicApp() {
   }
 
   function openForm(patient: Patient | null) {
-    setOptionalFields(!!patient);
-    setForm(
-      patient
-        ? {
-            name: patient.name,
-            birthDate: patient.birthDate,
-            sex: patient.sex,
-            externalId: patient.externalId,
-            notes: patient.notes,
-          }
-        : blankForm(),
-    );
-    setFormError(null);
     go({ id: 'form', patientId: patient?.id ?? null }, patient ? 'patient-edit' : 'patient-new');
   }
 
@@ -475,80 +456,79 @@ export default function ClinicApp() {
     )
       return;
     setVault(data);
-    setForm(blankForm());
+    setChangedId(null);
+    setBanner(
+      vi
+        ? 'Hồ sơ không còn khả dụng. Vui lòng chọn lại.'
+        : 'Record unavailable. Please select again.',
+    );
     setExpandedPatient(null);
     setQuery('');
     resetScreen({ id: 'home' });
     throw new Error('Record unavailable');
   }
 
-  async function saveForm(stamp: number) {
-    if (!uid || settings.demoMode || screen.id !== 'form' || writingRecord.current) return;
-    setBanner(null);
-    const problem = patientFieldError(form, stamp);
-    if (problem) {
-      setFormError(problem);
-      navigation.scroll.current?.scrollTo({ y: 0, animated: false });
-      (problem === 'name' ? nameInput : birthInput).current?.focus();
+  async function saveForm(initial: Patient | null, form: PatientDraft) {
+    if (
+      !uid ||
+      screen.id !== 'form' ||
+      settings.demoMode ||
+      writingRecord.current ||
+      screen.patientId !== (initial?.id ?? null)
+    )
       return;
-    }
-    const now = new Date(stamp).toISOString();
-    const editingId = screen.patientId;
-    const patientId = editingId ?? newId();
-    Keyboard.dismiss();
+    const now = new Date().toISOString();
+    const patientId = initial?.id ?? newId();
     writingRecord.current = true;
     setWritingForm(true);
+    setBanner(null);
     try {
       await commit((data) => {
-        if (editingId) {
-          const patient = permittedPatient(data, editingId);
+        if (initial) {
+          const patient = permittedPatient(data, patientId);
           requireRecordAccess(data, !!patient);
-          patient.name = form.name.trim();
-          patient.birthDate = form.birthDate.trim();
-          patient.sex = form.sex;
-          patient.externalId = form.externalId.trim();
-          patient.notes = form.notes.trim();
-          patient.updatedAt = now;
-          audit(data, { at: now, uid, action: 'patient-edit', detail: patient.id });
-          return;
+          if (!sameRecord(patient, initial)) {
+            afterDraft.current = data;
+            throw new RecordChanged();
+          }
+          Object.assign(patient, form, { updatedAt: now });
+        } else {
+          requireRecordAccess(data, !data.patients.some((item) => item.id === patientId));
+          data.patients.push({
+            ...form,
+            id: patientId,
+            ownerUid: uid,
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          });
         }
-        requireRecordAccess(data, !data.patients.some((item) => item.id === patientId));
-        const patient: Patient = {
-          id: patientId,
-          ownerUid: uid,
-          name: form.name.trim(),
-          birthDate: form.birthDate.trim(),
-          sex: form.sex,
-          externalId: form.externalId.trim(),
-          notes: form.notes.trim(),
-          createdAt: now,
-          updatedAt: now,
-          deletedAt: null,
-        };
-        data.patients.push(patient);
-        audit(data, { at: now, uid, action: 'patient-create', detail: patient.id });
+        audit(data, {
+          at: now,
+          uid,
+          action: initial ? 'patient-edit' : 'patient-create',
+          detail: patientId,
+        });
       });
-      setForm(blankForm());
-      if (editingId) {
-        navigation.back();
-      } else {
+      if (!signedIn.current) return;
+      if (initial) navigation.back();
+      else {
         setQuery('');
         setExpandedPatient(null);
+        setHistoryView(initialHistory);
         setScreen({ id: 'patient', patientId });
       }
       setBanner(t(lang, 'saved'));
       confirmSave();
-    } catch {
-      setBanner(t(lang, 'failed'));
-      navigation.scroll.current?.scrollTo({ y: 0, animated: false });
     } finally {
       writingRecord.current = false;
       setWritingForm(false);
     }
   }
 
-  async function changeDeletion(patientId: string, restore: boolean) {
+  async function changeDeletion(initial: Patient, restore: boolean) {
     if (!uid || settings.demoMode || writingRecord.current) return;
+    const patientId = initial.id;
     const now = new Date().toISOString();
     writingRecord.current = true;
     setWritingForm(true);
@@ -557,6 +537,13 @@ export default function ClinicApp() {
       await commit((data) => {
         const patient = permittedPatient(data, patientId, restore);
         requireRecordAccess(data, !!patient && (patient.deletedAt !== null) === restore);
+        if (!sameRecord(patient, initial)) {
+          setVault(data);
+          setExpandedPatient(null);
+          setChangedId(null);
+          resetScreen({ id: 'home' });
+          throw new RecordChanged();
+        }
         patient.deletedAt = restore ? null : now;
         patient.updatedAt = now;
         audit(data, {
@@ -566,13 +553,19 @@ export default function ClinicApp() {
           detail: patientId,
         });
       });
+      if (!signedIn.current) return;
       setExpandedPatient(null);
-      setArmedDelete(false);
-      if (!restore) navigation.back();
-      setBanner(restore ? restoredNotice : deletedNotice);
-    } catch {
-      setBanner(t(lang, 'failed'));
-      navigation.scroll.current?.scrollTo({ y: 0, animated: false });
+      setChangedId(patientId);
+      if (!restore) navigation.back(true);
+      else scrollTop();
+      confirmSave();
+    } catch (error) {
+      if (error instanceof RecordChanged) {
+        setBanner(
+          vi ? 'Hồ sơ đã thay đổi. Mở lại để kiểm tra.' : 'This record changed. Reopen to review.',
+        );
+      } else setBanner(t(lang, 'failed'));
+      scrollTop();
     } finally {
       writingRecord.current = false;
       setWritingForm(false);
@@ -803,19 +796,33 @@ export default function ClinicApp() {
   }
 
   async function updateNote() {
-    if (!uid || !pending?.savedId || settings.demoMode) return;
-    const savedId = pending.savedId;
-    await commit((data) => {
-      const session = data.sessions.find((item) => item.id === savedId);
-      if (
-        session &&
-        (session.ownerUid === uid ||
-          (session.patientId && permittedPatient(data, session.patientId)))
-      )
-        session.clinicianNote = note;
-    });
-    setBanner(t(lang, 'saved'));
-    confirmSave();
+    if (!uid || !pending?.savedId || !draft || settings.demoMode || writingResult.current) return;
+    const original = vault.sessions.find((session) => session.id === pending.savedId);
+    if (
+      !original ||
+      original.patientId !== draft.patientId ||
+      original.testId !== pending.testId ||
+      !eligibleNativeResult(original)
+    ) {
+      setBanner(t(lang, 'failed'));
+      return;
+    }
+    writingResult.current = true;
+    try {
+      await commit((data) => {
+        const target = noteTarget(data, uid, original);
+        if (!signedIn.current || !target || !eligibleNativeResult(target))
+          throw new RecordChanged();
+        target.clinicianNote = note;
+      });
+      if (!signedIn.current) return;
+      setBanner(t(lang, 'saved'));
+      confirmSave();
+    } catch {
+      setBanner(t(lang, 'failed'));
+    } finally {
+      writingResult.current = false;
+    }
   }
 
   function buildPreview(): ExamSession | null {
@@ -884,7 +891,6 @@ export default function ClinicApp() {
         }
         const file = await Print.printToFileAsync({ html });
         temporaryPdf = file.uri;
-        confirmSave();
         await Sharing.shareAsync(file.uri, { mimeType: 'application/pdf', UTI: 'com.adobe.pdf' });
       }
       await commit((data) =>
@@ -1059,6 +1065,26 @@ export default function ClinicApp() {
       pinned && !compact && patient.externalId.length <= 20,
     );
   }
+  const changed =
+    changedId && (screen.id === 'patients' || screen.id === 'deleted')
+      ? (removed.find((item) => item.id === changedId) ??
+        patients.find((item) => item.id === changedId))
+      : undefined;
+  function openVisit(session: ExamSession) {
+    go({ id: 'replay', sessionId: session.id, patientId: session.patientId }, session.id);
+  }
+  function visitList(history: ExamSession[], anonymous = false) {
+    return (
+      <RecordHistory
+        history={history}
+        lang={lang}
+        open={openVisit}
+        view={historyView}
+        change={setHistoryView}
+        anonymous={anonymous}
+      />
+    );
+  }
   const currentTest = draft?.tests[draft.index] ?? null;
   const info = currentTest ? testInfo(lang, currentTest) : null;
 
@@ -1182,22 +1208,7 @@ export default function ClinicApp() {
             {t(lang, 'calibrationRecorded')} {resultDate(settings.lastCalibration.recordedAt, lang)}
           </Text>
         )}
-        {history.length === 0 ? (
-          <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>
-        ) : (
-          <RowGroup>
-            {history.map((session) => (
-              <SessionLine
-                key={session.id}
-                session={session}
-                lang={lang}
-                onPress={() =>
-                  go({ id: 'replay', sessionId: session.id, patientId: null }, session.id)
-                }
-              />
-            ))}
-          </RowGroup>
-        )}
+        {visitList(history, true)}
       </View>
     );
   } else if (screen.id === 'patients' && !settings.demoMode) {
@@ -1211,6 +1222,7 @@ export default function ClinicApp() {
           search={(value) => {
             auth.markActivity();
             setBanner(null);
+            setChangedId(null);
             setQuery(value);
             setExpandedPatient(null);
           }}
@@ -1220,29 +1232,28 @@ export default function ClinicApp() {
           expand={(id) => {
             sounds.play('navigationSound');
             setBanner(null);
+            setChangedId(null);
             if (!id && expandedPatient)
               navigation.scroll.current?.scrollTo({ y: expandedPatient.y, animated: false });
             setExpandedPatient(id ? { id, y: navigation.currentY() } : null);
           }}
-          renderHistory={(patient) => {
-            const history = sessionsFor(sessions, patient.id);
-            if (!history.length) return <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>;
-            return history.map((session) => (
-              <SessionLine
-                key={session.id}
-                session={session}
-                lang={lang}
-                inline
-                onPress={() =>
-                  go({ id: 'replay', sessionId: session.id, patientId: patient.id }, session.id)
-                }
-              />
-            ));
-          }}
+          renderHistory={(patient) => (
+            <InlineHistory
+              history={sessionsFor(sessions, patient.id)}
+              lang={lang}
+              open={openVisit}
+              activeId={expandedPatient?.visit}
+              change={(visit) => {
+                if (expandedPatient?.id !== patient.id) return;
+                setExpandedPatient({ ...expandedPatient, visit });
+                sounds.play('navigationSound');
+              }}
+            />
+          )}
           select={(patient) => go({ id: 'patient', patientId: patient.id }, patient.id)}
           create={() => openForm(null)}
-          showDeleted={() => {
-            setNowMs(Date.now());
+          showDeleted={(openedAt) => {
+            setNowMs(openedAt);
             go({ id: 'deleted' }, 'patient-deleted');
           }}
         />
@@ -1250,127 +1261,34 @@ export default function ClinicApp() {
       </View>
     );
   } else if (screen.id === 'form' && !settings.demoMode) {
-    const editing = screen.patientId;
-    title = editing ? (vi ? 'Sửa hồ sơ' : 'Edit record') : vi ? 'Thêm hồ sơ' : 'Add record';
-    body =
-      editing && !selected ? (
-        <Text style={styles.warn} accessibilityRole="alert">
-          {unavailable}
-        </Text>
-      ) : (
-        <View style={styles.stack} pointerEvents={writingForm ? 'none' : 'auto'}>
-          {editing && (
-            <Text style={styles.section} accessibilityRole="header">
-              {title}
-            </Text>
-          )}
-          <Field
-            label={t(lang, 'patientName')}
-            value={form.name}
-            next={birthInput}
-            inputRef={nameInput}
-            error={formError === 'name' ? t(lang, 'needName') : undefined}
-            onChangeText={(name) => {
-              setForm({ ...form, name });
-              if (formError === 'name') setFormError(null);
-            }}
-            testID="patient-name"
-          />
-          <Field
-            label={t(lang, 'birth')}
-            value={form.birthDate}
-            inputRef={birthInput}
-            error={formError === 'birthDate' ? t(lang, 'needBirth') : undefined}
-            placeholder="1992-05-18"
-            onChangeText={(birthDate) => {
-              setForm({ ...form, birthDate });
-              if (formError === 'birthDate') setFormError(null);
-            }}
-            testID="patient-birth"
-          />
-          <Pressable
-            android_disableSound
-            accessibilityRole="button"
-            testID="patient-options"
-            style={styles.optional}
-            accessibilityState={{ expanded: optionalFields }}
-            aria-expanded={optionalFields}
-            onPress={() => {
-              Keyboard.dismiss();
-              setOptionalFields((value) => !value);
-            }}
-          >
-            <Text style={[styles.shortcut, styles.flex]}>
-              {vi ? 'Mã, giới tính và ghi chú' : 'Record ID, sex and notes'}
-            </Text>
-            {optionalFields ? (
-              <ChevronUp size={20} color={clinicColors.primary} />
-            ) : (
-              <ChevronDown size={20} color={clinicColors.primary} />
-            )}
-          </Pressable>
-          {optionalFields && (
-            <>
-              <Field
-                label={t(lang, 'idOptional')}
-                testID="patient-id"
-                value={form.externalId}
-                onChangeText={(externalId) => setForm({ ...form, externalId })}
-              />
-              <Text style={styles.label}>{t(lang, 'sex')}</Text>
-              <View style={styles.row}>
-                {(['female', 'male', 'other', 'unspecified'] as const).map((sex) => (
-                  <Chip
-                    key={sex}
-                    label={sexLabel(lang, sex)}
-                    active={form.sex === sex}
-                    onPress={() => setForm({ ...form, sex })}
-                  />
-                ))}
-              </View>
-              <Field
-                label={t(lang, 'notes')}
-                testID="patient-notes"
-                value={form.notes}
-                multiline
-                onChangeText={(notes) => setForm({ ...form, notes })}
-              />
-            </>
-          )}
-        </View>
-      );
+    title = screen.patientId
+      ? vi
+        ? 'Sửa hồ sơ'
+        : 'Edit record'
+      : vi
+        ? 'Thêm hồ sơ'
+        : 'Add record';
+    if (screen.patientId && !selected) body = <Note kind="error">{unavailable}</Note>;
   } else if (screen.id === 'patient' && !settings.demoMode) {
     title = vi ? 'Chi tiết hồ sơ' : 'Record details';
     const patient = selected;
     const history = patient ? sessionsFor(sessions, patient.id) : [];
     body = !patient ? (
-      <Text accessibilityRole="alert" style={styles.warn}>
-        {unavailable}
-      </Text>
+      <Note kind="error">{unavailable}</Note>
     ) : (
-      <View style={styles.stack}>
-        <View style={styles.identity}>
-          {showFullName && <Text style={styles.section}>{patient.name}</Text>}
-          <Text style={styles.body}>{describePatient(patient, true)}</Text>
-        </View>
-        {patient.notes ? (
-          <Text selectable style={styles.body}>
-            {patient.notes}
-          </Text>
-        ) : null}
-        {canMeasure ? (
+      <RecordDetails
+        patient={patient}
+        lang={lang}
+        owner={patientOwner(patient)}
+        busy={writingForm}
+        guard={guard}
+        edit={() => openForm(patient)}
+        lock={canMeasure ? null : measurementNotice}
+        onChange={changeDeletion}
+      >
+        {canMeasure && (
           <CameraButton title={t(lang, 'startExam')} onPress={() => openSetup(patient.id, false)} />
-        ) : (
-          <LockedNotice>{measurementNotice}</LockedNotice>
         )}
-        <CameraButton
-          ref={navigation.restore?.row === 'patient-edit' ? navigation.destination : undefined}
-          testID="patient-edit"
-          disabled={writingForm}
-          title={vi ? 'Sửa hồ sơ' : 'Edit record'}
-          tone="clinic"
-          onPress={() => openForm(patient)}
-        />
         {canMeasure && history.some(eligibleNativeResult) && (
           <CameraButton
             title={t(lang, 'compare')}
@@ -1378,87 +1296,20 @@ export default function ClinicApp() {
             onPress={() => setScreen({ id: 'compare', patientId: patient.id })}
           />
         )}
-        <Text style={styles.section} accessibilityRole="header">
-          {t(lang, 'history')}
-        </Text>
-        {history.length === 0 ? (
-          <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>
-        ) : (
-          <RowGroup>
-            {history.map((session) => (
-              <SessionLine
-                key={session.id}
-                session={session}
-                lang={lang}
-                onPress={() =>
-                  go({ id: 'replay', sessionId: session.id, patientId: patient.id }, session.id)
-                }
-              />
-            ))}
-          </RowGroup>
-        )}
-        {!armedDelete ? (
-          <Pressable
-            android_disableSound
-            accessibilityRole="button"
-            testID="patient-remove"
-            style={styles.remove}
-            onPress={() => setArmedDelete(true)}
-          >
-            <Text style={styles.removeLabel}>{vi ? 'Xóa hồ sơ' : 'Delete record'}</Text>
-          </Pressable>
-        ) : (
-          <View style={styles.stack}>
-            <Text accessibilityRole="alert" style={styles.warn}>
-              {patient.name} · {describePatient(patient)}
-              {'\n'}
-              {t(lang, 'confirmDelete')}
-            </Text>
-            <CameraButton
-              testID="patient-cancel"
-              disabled={writingForm}
-              title={vi ? 'Hủy' : 'Cancel'}
-              tone="secondary"
-              onPress={() => setArmedDelete(false)}
-            />
-            <CameraButton
-              testID="patient-confirm"
-              disabled={writingForm}
-              title={t(lang, 'yesDelete')}
-              tone="danger"
-              onPress={() => void changeDeletion(patient.id, false)}
-            />
-          </View>
-        )}
-      </View>
+        {visitList(history)}
+      </RecordDetails>
     );
   } else if (screen.id === 'deleted' && !settings.demoMode) {
     title = vi ? 'Hồ sơ đã xóa' : 'Deleted records';
     body = (
-      <View style={styles.stack}>
-        {removed.length === 0 && (
-          <Text style={styles.body}>{vi ? 'Không có hồ sơ đã xóa.' : 'No deleted records.'}</Text>
-        )}
-        {removed.map((patient) => (
-          <View key={patient.id} style={styles.card}>
-            <Text style={styles.cardTitle}>{patient.name}</Text>
-            <Text style={styles.body}>{describePatient(patient)}</Text>
-            <Text style={styles.body}>
-              {fill(t(lang, 'daysLeft'), String(daysLeft(patient, nowMs)))}
-            </Text>
-            <CameraButton
-              title={t(lang, 'restore')}
-              testID="patient-restore"
-              disabled={writingForm}
-              accessibilityLabel={[t(lang, 'restore'), patient.name, describePatient(patient)].join(
-                ', ',
-              )}
-              tone="secondary"
-              onPress={() => void changeDeletion(patient.id, true)}
-            />
-          </View>
-        ))}
-      </View>
+      <DeletedRecords
+        removed={removed}
+        owner={patientOwner}
+        lang={lang}
+        now={nowMs}
+        busy={writingForm}
+        onChange={changeDeletion}
+      />
     );
   } else if (screen.id === 'setup') {
     body = (
@@ -1866,33 +1717,26 @@ export default function ClinicApp() {
       (item) => item.id === screen.sessionId && item.patientId === screen.patientId,
     );
     const patient = patients.find((item) => item.id === session?.patientId);
-    const battery = batteryResults(sessions, session?.batteryId);
+    const battery = batteryResults(
+      sessions.filter(
+        (item) => item.patientId === session?.patientId && item.ownerUid === session?.ownerUid,
+      ),
+      session?.batteryId,
+    );
     body = (
       <View style={styles.stack}>
         {session && !eligibleNativeResult(session) ? (
-          <>
-            <Text style={styles.title}>{testInfo(lang, session.testId).title}</Text>
-            {patient && (
-              <View style={styles.identity}>
-                {showFullName && <Text style={styles.cardTitle}>{patient.name}</Text>}
-                <Text style={styles.body}>{describePatient(patient, true)}</Text>
-              </View>
-            )}
-            <Text style={styles.body}>{resultDate(session.createdAt, lang)}</Text>
-            <Text style={styles.warn} testID="native-legacy">
-              {vi
-                ? 'Lượt cũ thiếu bằng chứng từng khung. Giữ nguyên hồ sơ và ghi chú. Đã ẩn chỉ số, biểu đồ và PDF.'
-                : 'This earlier recording lacks per-frame evidence. The record and notes are preserved. Metrics, charts and PDF are unavailable.'}
-            </Text>
-            {!!session.clinicianNote && (
-              <>
-                <Text style={styles.section}>{t(lang, 'note')}</Text>
-                <Text selectable style={styles.body}>
-                  {session.clinicianNote}
-                </Text>
-              </>
-            )}
-          </>
+          <EarlierVisit
+            session={session}
+            lang={lang}
+            identity={
+              patient
+                ? [showFullName && patient.name, describePatient(patient, true)]
+                    .filter(Boolean)
+                    .join('  |  ')
+                : undefined
+            }
+          />
         ) : session ? (
           <>
             <ResultDetails session={session} patientName={patient?.name} lang={lang} />
@@ -2122,6 +1966,18 @@ export default function ClinicApp() {
         )}
         {fullScreen ? (
           <View style={styles.flex}>{body}</View>
+        ) : isForm ? (
+          <RecordEditor
+            key={selected?.id ?? 'new'}
+            lang={lang}
+            patient={selected ?? null}
+            records={patients}
+            guard={guard}
+            navigation={navigation}
+            discard={popScreen}
+            save={saveForm}
+            busy={writingForm}
+          />
         ) : (
           <PageScroll key={screen.id} navigation={navigation} contentStyle={styles.content}>
             {longHeader && childPage && (
@@ -2129,17 +1985,25 @@ export default function ClinicApp() {
                 {title}
               </Text>
             )}
-            {banner && (
-              <Text
-                accessibilityLiveRegion="polite"
-                style={
-                  [t(lang, 'saved'), deletedNotice, restoredNotice].includes(banner)
-                    ? styles.success
-                    : styles.warn
-                }
-              >
-                {banner}
-              </Text>
+            {banner &&
+              (banner === t(lang, 'saved') ? (
+                <Note kind="success" testID="saved-notice">
+                  {banner}
+                </Note>
+              ) : (
+                <Note kind="error" testID="action-error">
+                  {banner}
+                </Note>
+              ))}
+            {changed && (
+              <RecordNotice
+                lang={lang}
+                patient={changed}
+                owner={patientOwner(changed)}
+                busy={writingForm}
+                onChange={changeDeletion}
+                open={() => go({ id: 'patient', patientId: changed.id }, 'patient-restored-open')}
+              />
             )}
             {body}
             {auth.biometricOfferVisible && screen.id === 'home' && (
@@ -2158,17 +2022,6 @@ export default function ClinicApp() {
               </View>
             )}
           </PageScroll>
-        )}
-        {isForm && (
-          <View style={styles.saveDock}>
-            <CameraButton
-              title={writingForm ? (vi ? 'Đang lưu…' : 'Saving…') : t(lang, 'save')}
-              tone="clinic"
-              disabled={writingForm}
-              onPress={() => void saveForm(Date.now())}
-              testID="patient-save"
-            />
-          </View>
         )}
         {canMeasure && screen.id === 'setup' && (
           <View style={styles.bottomActions}>
@@ -2288,53 +2141,6 @@ function batteryItemSummary(lang: ClinicSettings['language'], session: ExamSessi
     : (signalLabel(lang, session) ?? resultQuality(lang, session.quality));
 }
 
-function SessionLine({
-  inline = false,
-  session,
-  lang,
-  onPress,
-}: {
-  inline?: boolean;
-  session: ExamSession;
-  lang: ClinicSettings['language'];
-  onPress: () => void;
-}) {
-  const row = useReturnRow(session.id);
-  return (
-    <Pressable
-      android_disableSound
-      ref={row}
-      testID="session-row"
-      accessibilityRole="button"
-      onPress={onPress}
-      style={({ pressed }) => [
-        styles.session,
-        inline && styles.inlineSession,
-        pressed && styles.pressed,
-      ]}
-    >
-      <Text style={styles.cardTitle}>{testInfo(lang, session.testId).title}</Text>
-      {eligibleNativeResult(session) ? (
-        <Text style={{ color: flagColor[qualityRank(session)] }}>
-          {resultDate(session.createdAt, lang)}, {batteryItemSummary(lang, session)}
-        </Text>
-      ) : (
-        <Text style={styles.body}>
-          {resultDate(session.createdAt, lang)} | {lang === 'vi' ? 'Chưa xác minh' : 'Unverified'}
-        </Text>
-      )}
-      {inline && !!session.clinicianNote && (
-        <Text style={styles.notePreview} numberOfLines={2}>
-          {session.clinicianNote}
-        </Text>
-      )}
-      {inline && (
-        <Text style={styles.shortcut}>{lang === 'vi' ? 'Xem lượt này' : 'View this entry'}</Text>
-      )}
-    </Pressable>
-  );
-}
-
 const styles = StyleSheet.create({
   bottomActions: {
     flexDirection: 'row',
@@ -2384,32 +2190,7 @@ const styles = StyleSheet.create({
     lineHeight: 20,
     textAlign: 'center',
   },
-  optional: {
-    flexDirection: 'row',
-    gap: 8,
-    alignItems: 'center',
-    minHeight: 48,
-    paddingVertical: 8,
-  },
-  saveDock: {
-    borderTopWidth: 1,
-    borderColor: clinicColors.border,
-    backgroundColor: 'white',
-    paddingHorizontal: 16,
-    paddingVertical: 5,
-    width: '100%',
-    alignSelf: 'center',
-    maxWidth: 620,
-  },
-  inlineSession: { padding: 10, borderRadius: 12, backgroundColor: clinicColors.background },
-  notePreview: { fontSize: 14, lineHeight: 21, fontFamily: faces.regular, color: clinicColors.ink },
   pressed: { opacity: 0.7 },
-  success: {
-    padding: 12,
-    color: cameraColors.primary,
-    backgroundColor: cameraColors.soft,
-    fontFamily: faces.semi,
-  },
   iconButton: {
     flexDirection: 'row',
     gap: 5,
@@ -2419,11 +2200,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   caption: { fontFamily: faces.regular, color: cameraColors.muted, fontSize: 13, lineHeight: 20 },
-  identity: { gap: 5 },
-  session: { padding: 16, minHeight: 64, gap: 6, backgroundColor: 'white' },
-  remove: { minHeight: 48, justifyContent: 'center', alignItems: 'center', marginTop: 10 },
-  removeLabel: { fontFamily: faces.semi, color: cameraColors.danger, fontSize: 15 },
-  label: { fontFamily: faces.semi, color: clinicColors.ink, fontSize: 14 },
   offer: {
     marginTop: 4,
     padding: 14,

@@ -19,6 +19,7 @@ export function Field({
   onChangeText,
   placeholder,
   error,
+  fieldRef,
   inputRef,
   next,
   multiline = false,
@@ -32,17 +33,18 @@ export function Field({
   onChangeText: (value: string) => void;
   placeholder?: string;
   error?: string;
+  fieldRef?: React.Ref<View>;
   inputRef?: React.Ref<TextInput>;
   next?: React.RefObject<TextInput | null>;
   multiline?: boolean;
   testID?: string;
   maxLength?: number;
   editable?: boolean;
-  keyboardType?: 'default' | 'decimal-pad';
+  keyboardType?: 'default' | 'decimal-pad' | 'number-pad';
 }) {
   const auth = useAuth();
   return (
-    <View>
+    <View ref={fieldRef} collapsable={fieldRef ? false : undefined}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
         ref={inputRef}

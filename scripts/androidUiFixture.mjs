@@ -38,6 +38,28 @@ const render = `
     fps:240,durationMs:10000,npcCm:null,deviceModel:'fixture'};
   data.sessions=[session,{...session,id:'anon',patientId:null,testId:'horizontal-saccades',
     clinicianNote:vi?'Ghi chú ẩn danh đã lưu trên máy.':'Anonymous note kept on this device.'}];
+  if(window.visitHistory){
+    const examples=[
+      ['horizontal-saccades','2026-01-07T06:12:00Z','',''],
+      ['npc','2025-12-17T02:14:00Z','Đã xem minh họa NPC.','Reviewed the NPC illustration.'],
+      ['vertical-saccades','2025-12-03T08:08:00Z','Ghi chú mẫu trước đây.\\nĐã đổi vị trí ghế.','Example note.\\nMoved the chair.'],
+      ['anti-saccade','2025-11-09T07:37:00Z','',''],
+      ['okn','2025-11-02T02:04:00Z','Đã đọc hướng dẫn.','Read the instructions.'],
+      ['gaze-nystagmus','2025-10-30T01:10:00Z','',''],
+      ['smooth-pursuit','2025-10-29T09:30:00Z','Buổi đầu dùng bộ minh họa.','First visit with illustrations.']
+    ];
+    examples.forEach(([testId,createdAt,vn,en],i)=>{
+      data.sessions.push({...session,id:'old-'+i,testId,createdAt,clinicianNote:vi?vn:en,
+        rows:[],quality:i%2?'POOR_DATA':'INVALID',fps:null,durationMs:null});
+    });
+    data.sessions.push({...session,id:'other-visit',patientId:'item-9',ownerUid:'other',
+      clinicianNote:vi?'Ghi chú riêng của MA-028.':'Separate note for MA-028.'});
+    data.patients[1].notes=vi?'Dùng bộ minh họa khi xem lại hướng dẫn.':'Use the illustrations when reviewing the guide.';
+    data.patients[5].notes=vi?
+      'Ghi chú mẫu dài để xem cách xuống dòng.\\nHồ sơ từng được sửa tên.\\nGiữ mã cũ khi tra cứu.\\nDòng cuối ghi chú hồ sơ.':
+      'Sample note to review line breaks.\\nThe name was edited.\\nKeep the original ID.\\nEnd of the record note.';
+    data.patients[10].deletedAt=new Date(Date.now()-28*86400000).toISOString();
+  }
   if(window.emptyRecords){data.patients=[];data.sessions=[]}
   data.audit=[{uid:'test',action:'login',at:stamp,detail:''}];
   window.data=data;

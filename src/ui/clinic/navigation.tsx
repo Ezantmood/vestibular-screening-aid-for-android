@@ -59,14 +59,17 @@ export function useScreenTrail<T>(screen: T, change: (value: T) => void) {
     remember(0);
     change(next);
   };
-  const back = useCallback(() => {
-    const destination = trail.at(-1);
-    if (!destination) return;
-    setTrail(trail.slice(0, -1));
-    setRestore(destination);
-    remember(destination.y);
-    change(destination.screen);
-  }, [change, trail, remember]);
+  const back = useCallback(
+    (top = false) => {
+      const destination = trail.at(-1);
+      if (!destination) return;
+      setTrail(trail.slice(0, -1));
+      setRestore(top ? null : destination);
+      remember(top ? 0 : destination.y);
+      change(destination.screen);
+    },
+    [change, trail, remember],
+  );
   const reset = useCallback(
     (next: T) => {
       setTrail([]);

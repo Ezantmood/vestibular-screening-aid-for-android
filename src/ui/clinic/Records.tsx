@@ -10,17 +10,13 @@ import {
 } from 'react-native';
 import { ChevronDown, ChevronRight, ChevronUp, Plus, Search, Trash2, X } from 'lucide-react-native';
 import { t } from '../../clinic/copy';
+import { displayBirthDate, recordKey } from '../../clinic/androidRecords';
 import type { Lang, Patient } from '../../clinic/types';
 import { clinicColors as c } from './clinicTheme';
 import { faces } from './Visual';
 import { useReturnRow } from './navigation';
 
 type RevealRow = (target: RefObject<View | null>) => void;
-
-// Retain the exact calendar day without a Date/time-zone conversion.
-export function displayBirthDate(value: string, lang: Lang) {
-  return lang === 'vi' ? value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1') : value;
-}
 
 export function patientDescription(patient: Patient, lang: Lang, owner?: string, hideId = false) {
   const vi = lang === 'vi';
@@ -32,16 +28,6 @@ export function patientDescription(patient: Patient, lang: Lang, owner?: string,
   ]
     .filter(Boolean)
     .join('  |  ');
-}
-
-// Compare only. Keep the original spelling and codes for display and use the internal ID for selection.
-function searchKey(text: string) {
-  return text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/đ/g, 'd')
-    .replace(/[\s-]/g, '');
 }
 
 function RecordRow({
@@ -167,7 +153,7 @@ export function Records({
   renderHistory: (patient: Patient) => ReactNode;
   select: (patient: Patient) => void;
   create: () => void;
-  showDeleted: () => void;
+  showDeleted: (openedAt: number) => void;
 }) {
   const vi = lang === 'vi';
   const { width, fontScale } = useWindowDimensions();
@@ -178,12 +164,12 @@ export function Records({
     () =>
       patients.map((patient) => ({
         patient,
-        name: searchKey(patient.name),
-        code: searchKey(patient.externalId),
+        name: recordKey(patient.name),
+        code: recordKey(patient.externalId),
       })),
     [patients],
   );
-  const term = searchKey(query);
+  const term = recordKey(query);
   const filtering = !!query.trim();
   const matches = filtering
     ? index.filter(({ name, code }) => term && (name.includes(term) || code.includes(term)))
@@ -297,7 +283,7 @@ export function Records({
         accessibilityRole="button"
         testID="patient-deleted"
         style={({ pressed }) => [s.action, s.deleted, pressed && s.pressed]}
-        onPress={showDeleted}
+        onPress={() => showDeleted(Date.now())}
       >
         <Trash2 size={18} color={c.muted} />
         <Text style={s.detail}>{vi ? 'Hồ sơ đã xóa' : 'Deleted records'}</Text>

@@ -201,6 +201,7 @@ export function SettingSwitch({
 
 export function Action({
   label,
+  accessibleLabel,
   testID,
   onPress,
   icon: Icon,
@@ -208,17 +209,20 @@ export function Action({
   busy,
   tone = 'primary',
 }: ActionProps & {
+  accessibleLabel?: string;
   tone?: 'primary' | 'plain' | 'danger' | 'remove';
   busy?: boolean;
 }) {
   const filled = tone === 'primary' || tone === 'danger';
+  const focus = useReturnRow(testID);
   const color = filled ? 'white' : tone === 'remove' ? accent.red[0] : c.primary;
   return (
     <Pressable
       android_disableSound
+      ref={focus}
       testID={testID}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={accessibleLabel ?? label}
       accessibilityState={{ disabled: !!(disabled || busy), busy }}
       disabled={!!(disabled || busy)}
       onPress={onPress}

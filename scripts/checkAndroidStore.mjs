@@ -36,7 +36,8 @@ async function compile(location, output) {
   await build({
     stdin: {
       contents:
-        "export * from './src/clinic/vault'; export {ensureProfile,ownedPatients,visibleSessions} from './src/clinic/rules'; export {defaultSettings} from './src/clinic/types'",
+        "export * from './src/clinic/vault'; export {ensureProfile,ownedPatients,visibleSessions} from './src/clinic/rules'; export {defaultSettings} from './src/clinic/types';" +
+        (output === 'reader' ? "export {noteTarget} from './src/clinic/androidRecords';" : ''),
       resolveDir: root,
       loader: 'ts',
     },
@@ -123,6 +124,43 @@ assert.deepEqual(
   ['run-doctor'],
 );
 assert.equal(next.visibleSessions(old.sessions, 'admin', a).length, 2);
+// This only checks ownership and identity. Camera eligibility is still checked separately.
+const visit = old.sessions.find((s) => s.ownerUid === b);
+assert.equal(next.noteTarget(old, b, visit), visit);
+assert.equal(next.noteTarget(old, a, visit), undefined);
+for (const change of [
+  (data) => {
+    data.sessions.pop();
+  },
+  (data) => {
+    data.sessions.push({ ...visit });
+  },
+  (data) => {
+    data.sessions[1].patientId = null;
+  },
+  (data) => {
+    data.sessions[1].clinicianNote = 'newer';
+  },
+  (data) => {
+    data.sessions[1].testId = 'npc';
+  },
+  (data) => {
+    data.patients[1].ownerUid = a;
+  },
+  (data) => {
+    data.patients[1].deletedAt = time;
+  },
+  (data) => {
+    data.settingsByUid[b].demoMode = true;
+  },
+  (data) => {
+    data.profiles.pop();
+  },
+]) {
+  const fresh = structuredClone(old);
+  change(fresh);
+  assert.equal(next.noteTarget(fresh, b, visit), undefined);
+}
 disk.fail = true;
 await assert.rejects(
   next.updateVault((v) => {
