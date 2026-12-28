@@ -170,8 +170,9 @@ export function PreviewGate({ children, lock }: { children: ReactNode; lock: () 
     );
   if (state === 'closed')
     return (
-      <main className="wrap workspace">
+      <main className="wrap session-closed">
         <section className="sheet stack" data-testid="preview-closed">
+          <span className="account-step">Vestibular Screening Aid</span>
           <h1>{tx('Preview closed', 'Đã đóng phiên thử')}</h1>
           {notice && <p role="alert">{notice}</p>}
           <p>
@@ -180,7 +181,7 @@ export function PreviewGate({ children, lock }: { children: ReactNode; lock: () 
               'Kết nối mạng để mở phiên mới bằng mã truy cập.',
             )}
           </p>
-          <a href={lang === 'vi' ? '/?lang=vi' : '/'}>
+          <a className="session-reopen" href={lang === 'vi' ? '/?lang=vi' : '/'}>
             {tx('Return to access', 'Trở lại trang nhập mã')}
           </a>
         </section>

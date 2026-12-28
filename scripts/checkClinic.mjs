@@ -44,6 +44,7 @@ try {
   assert.equal(await get('person').count(), 1);
   console.log('Create, edit, delete, restore, search and reload passed');
   await click('tab-settings');
+  await click('settings-profile');
   await fill('staff-name', 'Test staff');
   await fill('specialty', 'Research');
   await fill('workplace', 'PrivateChart');
@@ -51,6 +52,7 @@ try {
   await page.locator('.clinic-logo').waitFor();
   await click('save-staff');
   await page.getByText('Test staff', { exact: true }).waitFor();
+  await click('settings-preferences');
   await get('group').selectOption('older-adult');
   await page.waitForFunction(
     () => document.querySelector('[data-testid=group]').value === 'older-adult',
@@ -60,10 +62,12 @@ try {
   await shot('settings-vi');
   await get('lang').selectOption('en');
   await page.locator('html[lang=en-AU]').waitFor();
+  await click('settings-access');
   await page.getByTestId('roles').locator('select').first().selectOption('clinician');
   await page.getByText(/Keep at least one administrator/).waitFor();
   assert.equal(await page.getByTestId('roles').locator('select').first().inputValue(), 'admin');
   await page.locator('.toast button').click();
+  await click('settings-sample');
   await click('sample');
   await click('upload');
   await page.getByText('Fixed example saved.').waitFor();
@@ -79,6 +83,9 @@ try {
   await fill('feedback-text', 'Check the settings controls');
   await click('send');
   await page.getByText(/Could not send/).waitFor();
+  await page.keyboard.press('Escape');
+  await click('feedback');
+  assert.equal(await get('feedback-text').inputValue(), 'Check the settings controls');
   fixture.blockFeedback = false;
   await click('send');
   await page.getByText('Feedback received.').waitFor();
@@ -100,6 +107,7 @@ try {
   );
   assert.equal(await get('staff-name').inputValue(), '');
   assert.equal(await get('sample').isChecked(), false);
+  await click('settings-privacy');
   await click('wipe');
   await page.waitForFunction(() => document.querySelector('[data-testid=wipe]').checked);
   await logout();

@@ -11,6 +11,7 @@ import { recordId, type Result, type TrialDraft } from './records';
 import { LabExport, TechnicalResult } from './Reports';
 import { Replay, type ReplayData } from './capture/Replay';
 import { errorCopy } from './capture/copy';
+import { PatientIdentifiers } from './Patients';
 import { CameraVisit } from './capture/CameraVisit';
 import type { LiveFailure } from './capture/liveStream';
 import { noteRuler } from './capture/analyse';
@@ -169,6 +170,10 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
       <main className="wrap workspace exam narrow stack">
         <GoBack lang={lang} onClick={cancel} label={tx('Back', 'Quay lại')} />
         <h1>{tx('Previous draft', 'Bản nháp trước đây')}</h1>
+        <div className="editing-name">
+          {label}
+          {patient && <PatientIdentifiers patient={patient} compact />}
+        </div>
         <p className="notice" role="status">
           {tx(
             'This draft includes an unverified recording. Keep the original notes here and start a new session for measurement.',
@@ -187,7 +192,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
     return (
       <CameraVisit
         test={selected}
-        patientId={patient?.id ?? null}
+        patient={patient}
         batteryId={batteryId}
         facing={facing}
         back={(reason) => {
@@ -248,7 +253,10 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
             )}
           </span>
         )}
-        <strong>{label}</strong>
+        <strong data-testid="visit-patient">
+          {label}
+          {patient && <PatientIdentifiers patient={patient} compact />}
+        </strong>
       </div>
       {step === 'intro' && (
         <>
@@ -296,10 +304,10 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
                 <option value="environment">{tx('Rear', 'Phía sau')}</option>
               </select>
             </label>
-            <small>
+            <small id="camera-consent">
               {tx(
-                'Use fictional records with the tester’s consent. Video stays on this device. No audio. Stop if uncomfortable.',
-                'Chỉ thử khi có sự đồng ý và dùng hồ sơ giả. Hình ảnh xử lý trên máy, không thu âm. Dừng nếu khó chịu.',
+                'Use a fictional record. Confirm the tester agrees before opening the camera. Video stays on this device. No audio. Stop if uncomfortable.',
+                'Dùng hồ sơ giả. Xác nhận người thử đồng ý trước khi mở camera. Hình ảnh xử lý trên máy, không thu âm. Dừng nếu khó chịu.',
               )}
             </small>
             <p className="setup-requirement">

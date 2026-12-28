@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
-import { testInfo } from '../../src/clinic/copy';
-import type { ClinicTestId, Lang } from '../../src/clinic/types';
+import type { Lang } from '../../src/clinic/types';
 import type { EyeMode } from '../../src/camera/landmarkFrame';
 import {
   CALIBRATION_POLICY,
@@ -19,7 +18,7 @@ import type { LiveStream, LiveFailure } from './liveStream';
 
 type Props = {
   stream: LiveStream;
-  test: ClinicTestId;
+  stageHeader: ReactNode;
   lang: Lang;
   mode: EyeMode;
   full: boolean;
@@ -28,7 +27,7 @@ type Props = {
   finish: (result: Check) => void;
 };
 
-export function Fixations({ stream, test, lang, mode, full, abort, cancel, finish }: Props) {
+export function Fixations({ stream, stageHeader, lang, mode, full, abort, cancel, finish }: Props) {
   const tx = tr(lang);
   const ref = useRef<HTMLDivElement>(null);
   const dot = useRef<HTMLDivElement>(null);
@@ -136,10 +135,7 @@ export function Fixations({ stream, test, lang, mode, full, abort, cancel, finis
   }, [length, mode, stream]);
   return (
     <main className="stage" tabIndex={-1} aria-label={tx('Eye alignment', 'Căn mắt')}>
-      <header>
-        <strong>{testInfo(lang, test).title}</strong>
-        <span>{tx('Align', 'Căn mắt')}</span>
-      </header>
+      {stageHeader}
       <div className="stage-board" data-testid="alignment" ref={ref}>
         <div ref={dot} className="dot" aria-hidden="true" />
         {index < 0 && (

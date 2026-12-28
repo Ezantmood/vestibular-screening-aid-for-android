@@ -181,6 +181,7 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await get('create').waitFor();
   if (flag('failed-retake')) {
+    await click('drafts');
     await click('resume-draft');
     assert.equal(await get('trial-note').inputValue(), 'NoteOnlyOnDevice ' + id);
     assert.equal(await get('replay').count(), 0);
@@ -190,6 +191,7 @@ try {
     await page.reload({ waitUntil: 'domcontentloaded' });
   }
   await click('tab-history');
+  assert.equal(await get('drafts').count(), 0);
   assert.equal(await get('resume-draft').count(), 0);
   assert.equal(await page.locator('button.entry').count(), flag('failed-retake') ? 1 : 0);
   if (flag('failed-retake')) {

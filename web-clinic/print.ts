@@ -1,10 +1,10 @@
 import { measured } from './capture/measurement';
 import { retryCopy } from './capture/copy';
 import { PDFDocument, rgb } from 'pdf-lib';
-import { analysisRateText, displayGapText, fpsText } from './strings';
+import { analysisRateText, displayGapText, fpsText, eyeName, resultUnits } from './strings';
 import fontkit from '@pdf-lib/fontkit';
 import { testInfo } from '../src/clinic/copy';
-import { tr } from '../web/ui';
+import { tr, qualityName } from '../web/ui';
 import { createReport } from '../web/pdf';
 import type { Result, ChartView } from './records';
 
@@ -39,16 +39,30 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
     throw Error('Record unavailable');
   const name = person?.name ?? tx('Anonymous', 'Ẩn danh');
   const short = (s: string, n: number) => (s.length <= n ? s : s.slice(0, n - 1) + '…');
+  const identifier = person && (person.externalId || person.birthDate);
+  // Keep the whole identifier on each chart, including unusually long IDs.
+  const chartLabel = !identifier
+    ? short(name, 25)
+    : identifier.length > 29
+      ? identifier
+      : identifier + ' / ' + short(name, 35 - identifier.length);
+  const scope = (s: Result) => {
+    const units = resultUnits(lang, s.rows);
+    return [eyeName(lang, s.mode), units && tx('Units ', 'Đơn vị ') + units]
+      .filter(Boolean)
+      .join(' / ');
+  };
   const charts = await createReport({
     source: 'browser-camera',
     lang,
     logo: view.logo,
-    name: short(name, 25),
+    name: chartLabel,
     details: tx('Timing estimated', 'Thời gian ước tính'),
     clinic: short(owner.workplace, 24),
     rows: entries.map((s) => ({
       ...s,
       clinicianNote: '',
+      cameraScope: scope(s),
       deviceModel: fpsText(s.evidence.received) + ' FPS',
     })),
   });
@@ -110,7 +124,7 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
         color: ink,
       });
       y += 23;
-      let title = personLine;
+      let title = chartLabel;
       while (bold.widthOfTextAtSize(title, 11) > 505) title = short(title, title.length - 1);
       page.drawText(title, { x: 40, y: H - y, font: bold, size: 11, color: teal });
       y += 26;
@@ -182,21 +196,19 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       color: rgb(0.8, 0.88, 0.88),
       thickness: 0.8,
     });
-    const status =
-      s.quality === 'INVALID' ? tx(' / Recording unsuitable', ' / Lượt ghi không đạt') : '';
-    paragraph(i + 1 + '. ' + testInfo(lang, s.testId).title + status, 'h2');
+    paragraph(i + 1 + '. ' + testInfo(lang, s.testId).title + ' / ' + qualityName(lang, s), 'h2');
     const ev = s.evidence;
-    const eyes =
-      s.mode === 'both'
-        ? tx('Both eyes', 'Hai mắt')
-        : s.mode === 'left'
-          ? tx('Left eye', 'Mắt trái')
-          : tx('Right eye', 'Mắt phải');
     const map =
       s.mapping === 'checked'
         ? tx('Checked mapping', 'Ánh xạ đã kiểm tra')
         : tx('Relative signal', 'Tín hiệu tương đối');
-    paragraph([s.createdAt.slice(0, 19).replace('T', ' ') + ' UTC', eyes, map].join(' / '));
+    paragraph([s.createdAt.slice(0, 19).replace('T', ' ') + ' UTC', scope(s), map].join(' / '));
+    if (s.capture?.invalidReason) paragraph(retryCopy(lang, s));
+    if (s.clinicianNote) {
+      if (entries.length < 3) paragraph(tx('Clinician note', 'Ghi chú chuyên viên'), 'h2');
+      paragraph((entries.length >= 3 ? tx('Note  ', 'Ghi chú  ') : '') + s.clinicianNote);
+    }
+    if (entries.length < 3) paragraph(tx('Technical details', 'Thông tin kỹ thuật'), 'h2');
     paragraph(
       tx('FPS requested, configured, received', 'FPS yêu cầu, cấu hình, thực nhận') +
         '   ' +
@@ -205,10 +217,9 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
         fpsText(ev.configured) +
         ' / ' +
         fpsText(ev.received) +
-        '     ' +
+        ' / ' +
         tx('Frame checks passed', 'Đạt kiểm tra khung hình'),
     );
-    if (s.capture?.invalidReason) paragraph(retryCopy(lang, s));
     if (s.capture) {
       paragraph(
         tx(
@@ -281,10 +292,6 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
             ' / ' +
             s.calibration.frames,
         );
-    }
-    if (s.clinicianNote) {
-      if (entries.length < 3) paragraph(tx('Clinician note', 'Ghi chú chuyên viên'), 'h2');
-      paragraph((entries.length >= 3 ? tx('Note  ', 'Ghi chú  ') : '') + s.clinicianNote);
     }
   }
   return new Blob([new Uint8Array(await doc.save())], { type: 'application/pdf' });

@@ -6,7 +6,7 @@ import type { Check } from './calibration';
 import type { Result } from '../records';
 import { tr } from '../../web/ui';
 
-export function signalHint(lang: Lang, hint: LiveHint) {
+export function signalMessages(lang: Lang): Record<LiveHint, string> {
   const tx = tr(lang);
   return {
     NO_FACE: tx('Face the camera', 'Nhìn vào camera'),
@@ -22,7 +22,10 @@ export function signalHint(lang: Lang, hint: LiveHint) {
     ONE_EYE: tx('One eye visible', 'Chỉ thấy một mắt'),
     STALE: tx('Waiting for fresh frames', 'Chờ khung mới'),
     READY: tx('Tracking', 'Đang theo dõi'),
-  }[hint];
+  };
+}
+export function signalHint(lang: Lang, hint: LiveHint) {
+  return signalMessages(lang)[hint];
 }
 export function errorCopy(lang: Lang, reason: LiveFailure) {
   const tx = tr(lang);

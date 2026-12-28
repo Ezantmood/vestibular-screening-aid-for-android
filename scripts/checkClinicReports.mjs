@@ -21,6 +21,7 @@ try {
             await write(db,key,revision,data,()=>true);
           }finally{db.close()}
         }
+        export {summarizeEyeSignal} from '../src/clinic/trace';
         export {syntheticRecord} from '../scripts/measurementFixture';
         export {clinicalPdf} from './print';
         export { retryCopy } from './capture/copy';
@@ -97,9 +98,8 @@ try {
   await app.enter();
   await app.add('a');
   await page.evaluate(async (name) => {
-    const { chartCommand, syntheticRecord, previousVault, clinicalPdf } = await import(
-      new URL('/test-only.js', location.href).href
-    );
+    const { chartCommand, syntheticRecord, previousVault, clinicalPdf, summarizeEyeSignal } =
+      await import(new URL('/test-only.js', location.href).href);
     const who = { uid: 'a', email: 'staff-a@example.invalid', emailVerified: true };
     const run = (change) => chartCommand(name, who, () => true, change);
     const { patients } = await run(null);
@@ -203,33 +203,87 @@ try {
       mapping: 'relative',
       display: undefined,
     };
-    for (let i = 0; i < 3; i++)
+    for (let i = 0; i < 4; i++) {
+      // Preserve missing samples as a break in both lines, including in the PDF.
+      const trace = (i === 0 ? fixture.trace.slice(0, 1) : fixture.trace).map((eye) => ({
+        ...eye,
+        points: eye.points.map((p) =>
+          i === 2 && p.tMs >= 4000 && p.tMs < 4400 ? { ...p, x: null, y: null } : p,
+        ),
+      }));
       await run({
         type: 'results',
         entries: [
           {
             ...fixture,
             id: 'fixture-' + i,
-            trace: i === 0 ? fixture.trace.slice(0, 1) : fixture.trace,
+            trace,
+            signal: summarizeEyeSignal(trace),
             mode: i === 0 ? 'left' : 'both',
             rows: [
               {
                 id: 'relative-follow',
-                value: ['0.1', '0.42', '0.53'][i],
+                value: ['0.1', '0.42', '0.53', '—'][i],
                 label: 'Eye and target correlation',
                 flag: 'unscored',
                 source: 'relative',
                 unit: 'ratio',
               },
             ],
-            createdAt: new Date(1700000000000 + i * 3600000).toISOString(),
+            createdAt: new Date(1700000000000 + (i === 3 ? -1 : i) * 3600000).toISOString(),
           },
         ],
       });
+    }
+    const draft = {
+      ...candidate,
+      id: 'pending-record',
+      patientId: patients[0].id,
+      ownerUid: 'a',
+      clinicianNote: 'Draft kept here.',
+    };
+    await run({
+      type: 'checkpoint',
+      value: {
+        id: 'pending-session',
+        patientId: draft.patientId,
+        plan: [draft.testId],
+        entries: [draft],
+        skipped: [],
+      },
+    });
+    // Test the full allowed identifier length on a separately rendered chart.
+    const widest = await run(null);
+    widest.patients[0].externalId = 'W'.repeat(40);
+    widest.patients[0].name = 'V'.repeat(80);
+    const wide = await clinicalPdf([draft], widest);
+    if (!wide.size) throw Error('Blank long-ID chart');
   }, 'vsa-clinic-' + projectId);
   await page.reload({ waitUntil: 'domcontentloaded' });
+  await click('drafts');
+  const draft = await get('resume-draft').innerText();
+  for (const text of ['PersonAlpha', 'LocalCase707-a', '1/1', 'Saved', 'Expires'])
+    assert(draft.includes(text));
+  await click('resume-draft');
+  assert.equal(await get('trial-note').inputValue(), 'Draft kept here.');
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await click('drafts');
+  await page.evaluate(() => {
+    const before = Date.now;
+    Date.now = () => before() + 24 * 3600000;
+    document.querySelector('[data-testid=resume-draft]').click();
+    Date.now = before;
+  });
+  await get('resume-draft').waitFor({ state: 'detached' });
+  assert.equal(await get('trial-note').count(), 0);
+  await page.keyboard.press('Escape');
   await click('person');
-  assert.equal(await get('history-item').count(), 4);
+  assert.equal(await get('history-item').count(), 5);
+  await get('history-item').nth(3).click();
+  assert.match(await get('lab-result').innerText(), /No response met the calculation criteria/);
+  assert.equal(await page.locator('[data-metric=relative-follow]').innerText(), 'Not enough data');
+  assert.doesNotMatch(await get('result-facts').innerText(), /Units/);
+  await page.locator('.back').click();
   await get('history-item').last().click();
   await get('legacy-result').waitFor();
   await get('export-blocked').waitFor();
@@ -241,10 +295,42 @@ try {
   await click('trends');
   await get('traces').waitFor();
   assert.equal(await get('traces').locator('circle').count(), 2);
+  assert.match(await page.locator('.trend-label').innerText(), /ratio.*Both eyes/);
+  await click('trend-series');
+  assert.equal(await get('series-option').count(), 2);
+  await get('series-option').filter({ hasText: 'Left eye' }).click();
+  assert.equal(await get('traces').count(), 0);
+  assert.match(await page.locator('.trend-label').innerText(), /Left eye/);
+  await click('trend-series');
+  await get('series-option').filter({ hasText: 'Both eyes' }).click();
+  await get('traces').waitFor();
   assert.equal(await page.locator('.record-summary dd').last().innerText(), '0.53');
   await shot('trends');
   await page.locator('.back').click();
+  await get('history-item').nth(2).click();
+  assert.match(await get('result-facts').innerText(), /Left eye/);
+  assert.equal(await page.locator('.legend .right').count(), 0);
+  await page.locator('.back').click();
   await get('history-item').first().click();
+  const facts = await get('result-facts').innerText();
+  assert.match(facts, /Both eyes/);
+  assert.match(facts, /Units.*ratio/);
+  assert.equal(await page.locator('.chart-plot path[fill=none]').count(), 2);
+  const visibleBreaks = await page
+    .locator('.chart-plot path[fill=none]')
+    .evaluateAll((paths) => paths.map((p) => p.getAttribute('d').split('M').length - 1));
+  assert.deepEqual(visibleBreaks, [2, 2]);
+  assert(
+    await page
+      .locator('.chart')
+      .evaluate((el) =>
+        ['.result-facts', '.interpret'].every(
+          (s) =>
+            document.querySelector(s).getBoundingClientRect().bottom <=
+            el.getBoundingClientRect().top,
+        ),
+      ),
+  );
   assert.equal(await page.locator('[data-metric=relative-follow]').innerText(), '0.53');
   await page.locator('.diagnostics summary').click();
   assert.match(await page.locator('.diagnostics').innerText(), /600 \/ 16\.67 ms/);
@@ -253,6 +339,7 @@ try {
   await get('export').waitFor();
   await shot('saved');
   await click('tab-settings');
+  await click('settings-profile');
   await fill('staff-name', 'Chuyên viên kiểm thử');
   await fill('workplace', 'PrivateChart');
   await get('logo').setInputFiles(app.output + '/trends.png');
@@ -282,6 +369,7 @@ try {
   );
   if (device) {
     await click('tab-settings');
+    await click('settings-privacy');
     await click('passkey');
     await get('lock').waitFor();
     await click('lock');
@@ -294,6 +382,7 @@ try {
     await click('unlock');
     await get('create').waitFor();
     await click('tab-settings');
+    await click('settings-privacy');
     await click('passkey');
     await get('lock').waitFor({ state: 'detached' });
     console.log('Unlock and relock on reload verified with a virtual authenticator');

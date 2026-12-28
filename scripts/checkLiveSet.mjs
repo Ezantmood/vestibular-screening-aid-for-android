@@ -153,6 +153,7 @@ try {
   await shot('series-unqualified');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await get('create').waitFor();
+  assert.equal(await get('drafts').count(), 0);
   assert.equal(await get('resume-draft').count(), 0);
   await click('tab-history');
   assert.equal(await page.locator('button.entry').count(), 0);
@@ -173,6 +174,7 @@ try {
     await click('next-live');
     if (id === 'vertical-saccades') {
       await page.reload({ waitUntil: 'domcontentloaded' });
+      await click('drafts');
       await click('resume-draft');
     }
   }

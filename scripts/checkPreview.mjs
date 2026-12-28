@@ -196,8 +196,17 @@ try {
   t.fixture.verified = true;
   await page.goto(server.url + '/?lang=vi');
   await gate.waitFor();
-  assert.match(await page.locator('h1').innerText(), /Mở bản thử kỹ thuật/);
+  assert.match(await page.locator('h1').innerText(), /Mở phiên thử/);
+  assert.match(await page.locator('.step').innerText(), /Bước 1\/2/);
+  assert.equal(await get('email').count(), 0);
+  await gate.fill('incorrect');
+  await page.locator('button[type=submit]').click();
+  await page.getByRole('alert').waitFor();
+  assert.equal(await gate.getAttribute('aria-invalid'), 'true');
+  assert.equal(await gate.inputValue(), '');
   await grant();
+  assert.match(await page.locator('.account-step').innerText(), /Bước 2\/2/);
+  assert.equal(await gate.count(), 0);
   assert.equal(await page.locator('html').getAttribute('lang'), 'vi');
   const exit = page.waitForResponse((r) => r.url().endsWith('/logout'), { timeout: 10000 });
   await get('exit-preview').click();

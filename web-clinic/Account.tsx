@@ -123,7 +123,32 @@ export function Account({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  type Field = 'email' | 'password' | 'confirm';
+  const [invalid, setInvalid] = useState<Field | null>(null);
   const [error, setError] = useState('');
+  const propsFor = (field: Field) => ({
+    name: field,
+    'aria-describedby': invalid === field ? 'account-field-error' : undefined,
+    'aria-invalid': invalid === field || undefined,
+    onInput: () => {
+      if (invalid === field) setInvalid(null);
+    },
+  });
+  const hint = (field: Field) =>
+    invalid === field && (
+      <span role="alert" className="field-error" id="account-field-error">
+        {field === 'email'
+          ? tx('Enter a valid email address.', 'Nhập địa chỉ email hợp lệ.')
+          : field === 'confirm'
+            ? tx('The passwords differ.', 'Mật khẩu nhập lại chưa khớp.')
+            : !password
+              ? tx('Enter your password.', 'Nhập mật khẩu.')
+              : tx(
+                  'Use at least eight characters, a letter and a number.',
+                  'Dùng ít nhất tám ký tự gồm chữ và số.',
+                )}
+      </span>
+    );
   const [message, setMessage] = useState(notice);
   const register = page === 'register',
     verify = page === 'verify',
@@ -139,6 +164,7 @@ export function Account({
   }, [auth, lang]);
   function go(next: Page) {
     setPage(next);
+    setInvalid(null);
     setPassword('');
     setConfirm('');
     setMessage('');
@@ -157,9 +183,25 @@ export function Account({
       setBusy(false);
     }
   }
-  function submit(event: FormEvent) {
+  function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!auth) return;
+    if (!auth || busy) return;
+    const address = normalizeEmail(email);
+    if (!verify) {
+      const field = emailError(address)
+        ? 'email'
+        : !reset && (!password || (register && passwordError(password)))
+          ? 'password'
+          : register && password !== confirm
+            ? 'confirm'
+            : null;
+      setInvalid(field);
+      if (field) {
+        setError('');
+        event.currentTarget.querySelector<HTMLInputElement>('[name="' + field + '"]')?.focus();
+        return;
+      }
+    }
     void action(async () => {
       if (verify) {
         const user = auth.currentUser;
@@ -181,11 +223,6 @@ export function Account({
         complete(identity(user));
         return;
       }
-      const address = normalizeEmail(email);
-      if (emailError(address)) {
-        setError(tx('Enter a valid email address.', 'Nhập địa chỉ email hợp lệ.'));
-        return;
-      }
       if (reset) {
         try {
           await sendPasswordResetEmail(auth, address);
@@ -200,19 +237,6 @@ export function Account({
             'Nếu email đã đăng ký, kiểm tra hướng dẫn đặt lại trong hộp thư.',
           ),
         );
-        return;
-      }
-      if (register && passwordError(password)) {
-        setError(
-          tx(
-            'Use at least eight characters, a letter and a number.',
-            'Dùng ít nhất tám ký tự gồm chữ và số.',
-          ),
-        );
-        return;
-      }
-      if (register && password !== confirm) {
-        setError(tx('The passwords differ.', 'Mật khẩu nhập lại chưa khớp.'));
         return;
       }
       const { user } = register
@@ -230,6 +254,11 @@ export function Account({
   }
   return (
     <AccessFrame lang={lang} change={change} photo={page === 'login'}>
+      {gated && (
+        <span className="account-step">
+          {tx('Step 2 of 2 · Verified account', 'Bước 2/2 · Tài khoản đã xác minh')}
+        </span>
+      )}
       <h1>{heading[page]}</h1>
       {!auth ? (
         <p role="alert">
@@ -258,7 +287,7 @@ export function Account({
               )}
             </p>
           )}
-          <form className="stack" onSubmit={submit} method="post">
+          <form className="stack" onSubmit={submit} method="post" noValidate>
             {!verify && (
               <label>
                 Email
@@ -267,10 +296,12 @@ export function Account({
                   autoCapitalize="none"
                   autoComplete="username"
                   data-testid="email"
+                  {...propsFor('email')}
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
+                {hint('email')}
               </label>
             )}
             {!verify && !reset && (
@@ -280,10 +311,12 @@ export function Account({
                   type="password"
                   required
                   data-testid="password"
+                  {...propsFor('password')}
                   value={password}
                   autoComplete={register ? 'new-password' : 'current-password'}
                   onChange={(e) => setPassword(e.target.value)}
                 />
+                {hint('password')}
                 {register && (
                   <small>
                     {tx(
@@ -301,10 +334,12 @@ export function Account({
                   type="password"
                   required
                   data-testid="confirm"
+                  {...propsFor('confirm')}
                   autoComplete="new-password"
                   value={confirm}
                   onChange={(e) => setConfirm(e.target.value)}
                 />
+                {hint('confirm')}
               </label>
             )}
             {error && (

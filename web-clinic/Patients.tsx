@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Pencil,
   UserRound,
-  Plus,
   History,
   Activity,
   UserRoundMinus,
@@ -23,7 +22,7 @@ import { resultDate } from '../src/clinic/reportValues';
 import { testInfo } from '../src/clinic/copy';
 import { type Result, recordId, type FormFields } from './records';
 import { useClinic } from './context';
-import { sexName } from './strings';
+import { eyeName, sexName } from './strings';
 
 type Navigate = {
   patient: (id: string) => void;
@@ -82,17 +81,21 @@ export function PatientIdentifiers({
   );
 }
 
+export type ListPosition = { query: string; selected: string; top: number };
 export function PatientList({
   pick,
+  position,
   selectOnly = false,
 }: {
-  pick: (id: string) => void;
+  pick: (id: string, query: string) => void;
+  position?: ListPosition;
   selectOnly?: boolean;
 }) {
   const { lang, view, commit, busy } = useClinic(),
     tx = tr(lang);
   const [removed, setRemoved] = useState(false);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(position?.query ?? '');
+  const [restored, setRestored] = useState('');
   const [now] = useState(() => Date.now());
   const bin = deletedPatients(view.patients, now);
   const list = removed ? bin : searchPatients(view.patients, query, now);
@@ -115,7 +118,14 @@ export function PatientList({
           </label>
         )}
         {!selectOnly && (
-          <button className="plain" data-testid="trash" onClick={() => setRemoved(!removed)}>
+          <button
+            className="plain"
+            data-testid="trash"
+            onClick={() => {
+              setRemoved(!removed);
+              setRestored('');
+            }}
+          >
             {removed ? <UserRound aria-hidden="true" /> : <Trash2 aria-hidden="true" />}
             {removed ? tx('Active records', 'Hồ sơ hiện có') : tx('Deleted', 'Đã xóa')}
             {!removed && bin.length > 0 && <span>({bin.length})</span>}
@@ -128,6 +138,11 @@ export function PatientList({
             'You can restore a record and its results for 30 days after deletion.',
             'Có thể khôi phục hồ sơ và kết quả trong 30 ngày sau khi xóa.',
           )}
+        </p>
+      )}
+      {removed && restored && (
+        <p role="status" className="restore-success">
+          {tx('Restored to active records', 'Đã khôi phục vào danh sách hồ sơ')} — {restored}
         </p>
       )}
       <div className="entry-list">
@@ -165,11 +180,14 @@ export function PatientList({
           <button
             key={p.id}
             data-testid={removed ? 'restore' : 'person'}
+            data-return-row={position?.selected === p.id || undefined}
             className="entry"
             disabled={busy}
             onClick={async () => {
-              if (removed) await commit({ type: 'restore', id: p.id }, true);
-              else pick(p.id);
+              if (!removed) return pick(p.id, query);
+              if (await commit({ type: 'restore', id: p.id }, true)) {
+                setRestored(p.name + ' · ' + (p.externalId || p.birthDate));
+              }
             }}
           >
             <span className="initial" aria-hidden="true">
@@ -206,7 +224,7 @@ export function RecordEditor({
   close: () => void;
   saved: (id: string) => void;
 }) {
-  const { lang, busy, commit } = useClinic(),
+  const { lang, busy, commit, view } = useClinic(),
     tx = tr(lang);
   const [form, setForm] = useState<FormFields>({
     name: item?.name ?? '',
@@ -215,30 +233,70 @@ export function RecordEditor({
     externalId: item?.externalId ?? '',
     notes: item?.notes ?? '',
   });
-  const [error, setError] = useState('');
-  const save = async (e: FormEvent) => {
-    e.preventDefault();
-    const missing = patientFieldError(form, new Date().getTime());
-    if (missing) {
-      setError(
-        missing === 'name'
+  type Field = 'name' | 'birthDate' | 'externalId';
+  const [error, setError] = useState<Field | null>(null);
+  const sameName =
+    form.name.trim() &&
+    view.patients.some(
+      (p) =>
+        !p.deletedAt &&
+        p.id !== item?.id &&
+        p.name.toLowerCase() === form.name.normalize('NFC').trim().toLowerCase(),
+    );
+  const update = (key: Field, value: string) => {
+    setForm({ ...form, [key]: value });
+    if (error === key) setError(null);
+  };
+  const fieldProps = (field: Field) => ({
+    name: field,
+    'aria-invalid': error === field || undefined,
+    'aria-describedby':
+      error === field ? 'field-error' : field === 'name' && sameName ? 'name-match' : undefined,
+  });
+  const fieldError = (field: Field) =>
+    error === field && (
+      <span role="alert" id="field-error" className="field-error">
+        {field === 'name'
           ? tx('Enter a name.', 'Nhập họ tên.')
-          : tx(
-              'Choose a valid birth date, up to today.',
-              'Chọn ngày sinh hợp lệ, không sau hôm nay.',
-            ),
+          : field === 'birthDate'
+            ? tx('Choose a valid birth date, up to today.', 'Chọn ngày sinh hợp lệ, đến hôm nay.')
+            : tx(
+                'ID already in use. Check active and deleted records or use a different ID.',
+                'Mã đã được dùng. Kiểm tra cả mục Đã xóa hoặc nhập mã khác.',
+              )}
+      </span>
+    );
+  const save = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const code = form.externalId.normalize('NFC').trim().toLowerCase();
+    const duplicate =
+      code &&
+      view.patients.some(
+        (p) =>
+          p.id !== item?.id &&
+          p.ownerUid === (item?.ownerUid ?? view.profile.uid) &&
+          p.externalId.toLowerCase() === code,
       );
+    const invalid = patientFieldError(form, Date.now()) ?? (duplicate ? 'externalId' : null);
+    if (invalid) {
+      setError(invalid);
+      e.currentTarget.querySelector<HTMLInputElement>('[name="' + invalid + '"]')?.focus();
       return;
     }
     const id = item?.id ?? recordId();
-    setError('');
+    setError(null);
     if (await commit({ type: 'patient', id, fields: form, create: !item }, true)) saved(id);
   };
   return (
     <section className="narrow stack">
       <GoBack lang={lang} onClick={close} label={tx('Back', 'Quay lại')} />
       <h1>{item ? tx('Edit record', 'Chỉnh sửa hồ sơ') : tx('New record', 'Tạo hồ sơ')}</h1>
-      <form onSubmit={save} method="post" className="sheet stack">
+      {item && (
+        <p className="editing-name">
+          {item.name} <PatientIdentifiers patient={item} />
+        </p>
+      )}
+      <form noValidate onSubmit={save} method="post" className="sheet stack record-editor">
         <p className="notice">
           {tx(
             'Use a fictional profile for this research preview. Records are saved only in this browser.',
@@ -253,8 +311,18 @@ export function RecordEditor({
             required
             autoComplete="off"
             maxLength={80}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
+            {...fieldProps('name')}
+            onChange={(e) => update('name', e.target.value)}
           />
+          {fieldError('name')}
+          {sameName && (
+            <small className="match-hint" id="name-match" role="status">
+              {tx(
+                'Another record has this name. Check the date of birth and ID.',
+                'Đã có hồ sơ trùng tên. Đối chiếu ngày sinh và mã hồ sơ.',
+              )}
+            </small>
+          )}
         </label>
         <div className="form-grid">
           <label>
@@ -264,8 +332,10 @@ export function RecordEditor({
               type="date"
               required
               value={form.birthDate}
-              onChange={(e) => setForm({ ...form, birthDate: e.target.value })}
+              {...fieldProps('birthDate')}
+              onChange={(e) => update('birthDate', e.target.value)}
             />
+            {fieldError('birthDate')}
           </label>
           <label>
             {tx('Sex', 'Giới tính')}
@@ -289,8 +359,10 @@ export function RecordEditor({
             value={form.externalId}
             autoComplete="off"
             maxLength={40}
-            onChange={(e) => setForm({ ...form, externalId: e.target.value })}
+            {...fieldProps('externalId')}
+            onChange={(e) => update('externalId', e.target.value)}
           />
+          {fieldError('externalId')}
         </label>
         <label>
           {tx('Notes (optional)', 'Ghi chú (tùy chọn)')}
@@ -302,11 +374,6 @@ export function RecordEditor({
             onChange={(e) => setForm({ ...form, notes: e.target.value })}
           />
         </label>
-        {error && (
-          <p role="alert" className="problem">
-            {error}
-          </p>
-        )}
         <div className="action-line">
           <button type="submit" data-testid="save-person" disabled={busy}>
             {busy ? tx('Saving…', 'Đang lưu…') : tx('Save record', 'Lưu hồ sơ')}
@@ -340,22 +407,39 @@ export function HistoryList({
         </div>
       )}
       {list.map((r) => {
-        const person = r.patientId
-          ? view.patients.find((p) => p.id === r.patientId)?.name
-          : tx('Anonymous', 'Ẩn danh');
+        const person =
+          r.patientId === null
+            ? null
+            : view.patients.find((p) => p.id === r.patientId && !p.deletedAt);
+        if (r.patientId !== null && !person) return null;
+        const verified = measured(r);
         return (
           <button className="entry" key={r.id} data-testid="history-item" onClick={() => report(r)}>
             <TestGlyph id={r.testId} />
             <span>
               <strong>{testInfo(lang, r.testId).title}</strong>
+              {showNames && (
+                <span className="history-person">
+                  {person ? (
+                    <>
+                      {person.name} <PatientIdentifiers patient={person} compact />
+                    </>
+                  ) : (
+                    tx('Anonymous', 'Ẩn danh')
+                  )}
+                </span>
+              )}
               <small>
-                {showNames ? person + ' / ' : ''}
                 {resultDate(r.createdAt, lang)}
+                {verified && ' · ' + eyeName(lang, r.mode)}
               </small>
-              <small>
-                {measured(r)
+              <small className={verified ? 'history-quality' : 'history-unverified'}>
+                {verified
                   ? qualityName(lang, r)
-                  : tx('Unverified 120 FPS', 'Chưa xác minh 120 FPS')}
+                  : tx(
+                      'Unverified 120 FPS · Notes only',
+                      'Chưa xác minh 120 FPS · Chỉ xem ghi chú',
+                    )}
               </small>
             </span>
             <ChevronRight />
@@ -366,7 +450,15 @@ export function HistoryList({
   );
 }
 
-export function Records({ nav }: { nav: Navigate }) {
+export function Records({
+  nav,
+  position,
+  select,
+}: {
+  nav: Navigate;
+  position?: ListPosition;
+  select: (id: string, query: string) => void;
+}) {
   const { lang } = useClinic(),
     tx = tr(lang);
   return (
@@ -380,7 +472,7 @@ export function Records({ nav }: { nav: Navigate }) {
       </div>
       <CameraLimit lang={lang} />
       <div className="task-panel">
-        <PatientList pick={nav.patient} />
+        <PatientList pick={select} position={position} />
       </div>
       <div className="line record-footer">
         <button className="plain helper" data-testid="anonymous" onClick={() => nav.tests(null)}>
@@ -413,71 +505,65 @@ export function RecordPage({
   const [confirm, setConfirm] = useState(false);
   const history = view.sessions.filter((r) => r.patientId === item.id);
   return (
-    <div className="stack">
+    <section className="narrow stack record-profile">
       <GoBack lang={lang} onClick={back} label={tx('All records', 'Danh sách hồ sơ')} />
-      <div className="line panel-head">
+      <div className="task-heading">
         <div>
-          <span className="overline">{tx('Patient record', 'Hồ sơ bệnh nhân')}</span>
           <h1>{item.name}</h1>
+          <PatientIdentifiers patient={item} />
         </div>
         <button data-testid="person-tests" onClick={() => nav.tests(item.id)}>
-          <Plus />
+          <Activity aria-hidden="true" />
           {tx('New test', 'Kiểm tra mới')}
         </button>
       </div>
-      <div className="clinic-grid">
-        <section className="sheet stack">
-          <div className="line">
-            <h2>{tx('Test history', 'Lịch sử kiểm tra')}</h2>
-            <button className="secondary" data-testid="trends" onClick={compare}>
-              <Activity />
-              {tx('Compare', 'So sánh')}
-            </button>
+      <article className="sheet stack">
+        <div className="line">
+          <h2>{tx('Record details', 'Thông tin hồ sơ')}</h2>
+          <button className="plain" data-testid="edit-person" onClick={() => nav.edit(item.id)}>
+            <Pencil aria-hidden="true" />
+            {tx('Edit', 'Chỉnh sửa')}
+          </button>
+        </div>
+        <dl className="record-summary profile-details">
+          <div>
+            <dt>{tx('Sex', 'Giới tính')}</dt>
+            <dd>{sexName(lang, item.sex)}</dd>
           </div>
-          <HistoryList list={history} report={nav.report} />
-        </section>
-        <aside className="sheet stack">
-          <h2>{tx('Details', 'Thông tin')}</h2>
-          <dl className="record-summary">
-            {[
-              [tx('Record ID', 'Mã hồ sơ'), item.externalId],
-              [tx('Date of birth', 'Ngày sinh'), item.birthDate],
-              [tx('Sex', 'Giới tính'), sexName(lang, item.sex)],
-              [tx('Notes', 'Ghi chú'), item.notes],
-            ].map(([label, value]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{value || '—'}</dd>
-              </div>
-            ))}
-          </dl>
-          <div className="action-line">
-            <button
-              className="secondary"
-              data-testid="edit-person"
-              onClick={() => nav.edit(item.id)}
-            >
-              <Pencil />
-              {tx('Edit', 'Chỉnh sửa')}
-            </button>
-            <button
-              className="plain danger"
-              data-testid="delete-person"
-              onClick={() => setConfirm(true)}
-            >
-              <Trash2 />
-              {tx('Delete', 'Xóa')}
-            </button>
+          <div>
+            <dt>{tx('Notes', 'Ghi chú')}</dt>
+            <dd>{item.notes || tx('No notes', 'Chưa có ghi chú')}</dd>
           </div>
-        </aside>
-      </div>
+        </dl>
+      </article>
+      <section className="sheet stack">
+        <div className="line">
+          <h2>{tx('Test history', 'Lịch sử kiểm tra')}</h2>
+          <button className="secondary" data-testid="trends" onClick={compare}>
+            <History aria-hidden="true" />
+            {tx('Compare', 'So sánh')}
+          </button>
+        </div>
+        <HistoryList list={history} report={nav.report} />
+      </section>
+      <button
+        className="plain danger delete-record"
+        data-testid="delete-person"
+        onClick={() => setConfirm(true)}
+      >
+        <Trash2 aria-hidden="true" />
+        {tx('Delete record', 'Xóa hồ sơ')}
+      </button>
       {confirm && (
         <Modal
           lang={lang}
           title={tx('Move record to Deleted?', 'Chuyển hồ sơ vào Đã xóa?')}
           close={() => setConfirm(false)}
         >
-          <strong>{item.name}</strong>
+          <div className="editing-name">
+            <strong>{item.name}</strong>
+            <PatientIdentifiers patient={item} />
+          </div>
           <p>
             {tx(
               'You can restore the record and its results within 30 days.',
@@ -500,6 +586,6 @@ export function RecordPage({
           </button>
         </Modal>
       )}
-    </div>
+    </section>
   );
 }

@@ -13,6 +13,9 @@ export function signInPage(vi, status, preview = false) {
   );
   const message = status === 429 ? limited : status === 401 ? invalid : '';
   const fields = {
+    variant: preview ? 'clinic-gate' : '',
+    step: '',
+    invalid: message ? 'true' : 'false',
     symbol: symbol.replace('<svg ', '<svg aria-hidden="true" '),
     lang: tx('en-AU', 'vi'),
     otherLang: tx('vi', 'en-AU'),
@@ -40,21 +43,25 @@ export function signInPage(vi, status, preview = false) {
   };
   if (preview)
     Object.assign(fields, {
+      step:
+        '<span class="step">' +
+        tx('Step 1 of 2 · Private preview', 'Bước 1/2 · Bản thử riêng') +
+        '</span>',
       mode: tx('Technical preview', 'Bản thử kỹ thuật'),
-      title: tx('Technical preview access', 'Mở bản thử kỹ thuật'),
+      title: tx('Access the workspace', 'Mở phiên thử'),
       heading: tx('Camera and clinician workspace', 'Camera và hồ sơ thử nghiệm'),
       description: tx(
         'Use fictional records only. Camera access is optional and requires permission.',
         'Chỉ dùng hồ sơ giả lập. Camera chỉ hoạt động khi bạn cấp quyền.',
       ),
       instruction: tx(
-        'Enter the technical access code for 30 minutes, then sign in with a verified test account.',
-        'Nhập mã thử kỹ thuật để mở phiên 30 phút, sau đó đăng nhập bằng tài khoản thử đã xác minh.',
+        'Enter the technical access code to open a 30-minute session. Next, sign in with a verified test account.',
+        'Mã truy cập mở phiên 30 phút. Bước tiếp theo là đăng nhập bằng tài khoản thử đã xác minh.',
       ),
       button: tx('Continue to sign in', 'Tiếp tục đăng nhập'),
       footer: tx(
-        'For technical evaluation only. No patient data or clinical use.',
-        'Chỉ kiểm tra kỹ thuật. Không nhập dữ liệu bệnh nhân hoặc dùng trong khám chữa bệnh.',
+        'Camera access requires consent. Use fictional records only. No clinical use.',
+        'Chỉ mở camera khi có sự đồng ý. Chỉ dùng hồ sơ giả, không dùng để khám chữa bệnh.',
       ),
     });
   return template.replace(/\{\{(\w+)\}\}/g, (_, field) => fields[field]);

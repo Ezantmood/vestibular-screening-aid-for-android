@@ -2,7 +2,8 @@ import { tr } from '../web/ui';
 import { TEST_POLICY } from '../src/tests/metrics/quality';
 import { MIN_ANALYSED_PER_SECOND } from './capture/liveStream';
 import { ClinicProblem } from './records';
-import type { Lang, Sex, AuditEvent } from '../src/clinic/types';
+import { hasMetricValue } from '../src/clinic/reportValues';
+import type { Lang, Sex, AuditEvent, MetricRow } from '../src/clinic/types';
 
 export function messageFor(lang: Lang, error: unknown) {
   const tx = tr(lang);
@@ -66,6 +67,44 @@ export function messageFor(lang: Lang, error: unknown) {
     'Chưa thực hiện được. Kiểm tra kết nối và thử lại.',
   );
 }
+export function eyeName(lang: Lang, mode: 'left' | 'right' | 'both') {
+  const tx = tr(lang);
+  return mode === 'both'
+    ? tx('Both eyes', 'Hai mắt')
+    : mode === 'left'
+      ? tx('Left eye', 'Mắt trái')
+      : tx('Right eye', 'Mắt phải');
+}
+
+export function unitName(lang: Lang, unit: string) {
+  const tx = tr(lang);
+  switch (unit) {
+    case 'ratio':
+      return tx('ratio', 'tỷ số');
+    case 'count':
+      return tx('count', 'số lần');
+    case 'eye-region/s':
+      return tx(unit, 'phần vùng mắt/giây');
+    case 'eye-width/s':
+      return tx(unit, 'bề rộng mắt/giây');
+    case 'viewport/s':
+      return tx(unit, 'phần màn hình/giây');
+    default:
+      return unit;
+  }
+}
+
+export function resultUnits(lang: Lang, rows: MetricRow[]) {
+  return [
+    ...new Set(
+      rows
+        .filter(hasMetricValue)
+        .map((row) => unitName(lang, row.unit))
+        .filter(Boolean),
+    ),
+  ].join(', ');
+}
+
 export function sexName(lang: Lang, sex: Sex) {
   const tx = tr(lang);
   return {

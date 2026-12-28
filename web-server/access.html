@@ -274,9 +274,53 @@
           margin: 10px 0;
         }
       }
+      .clinic-gate {
+        background: #f4f8f8;
+        color: #12373b;
+        overflow-wrap: anywhere;
+      }
+      .clinic-gate article {
+        max-width: 560px;
+        min-width: 0;
+      }
+      .clinic-gate article header {
+        flex-wrap: wrap;
+        gap: 6px 14px;
+      }
+      .clinic-gate article header strong {
+        min-width: 0;
+        flex: 1 1 165px;
+      }
+      .clinic-gate article header a {
+        white-space: normal;
+      }
+      .clinic-gate main aside {
+        display: none;
+      }
+      .clinic-gate main div {
+        padding: clamp(20px, 5vw, 48px);
+      }
+      .step {
+        color: #006b65;
+        font-size: 0.89rem;
+        font-weight: 650;
+        margin-bottom: 10px;
+      }
+      .step ~ form input[aria-invalid='true'] {
+        border-color: #a42833;
+      }
+      .step ~ form input {
+        box-sizing: border-box;
+      }
+      .step ~ form p[role='alert'] {
+        color: #972336;
+      }
+      .step ~ form button {
+        background: #006b65;
+      }
     </style>
   </head>
-  <body>
+  <body class="{{variant}}">
     <article>
       <header>
         <strong>{{symbol}}Vestibular Screening Aid</strong
@@ -311,6 +355,7 @@
           <p>{{description}}</p>
         </aside>
         <div>
+          {{step}}
           <h1>{{title}}</h1>
           <p id="hint">{{instruction}}</p>
           <form method="post" action="/access" autocomplete="off">
@@ -325,6 +370,7 @@
               spellcheck="false"
               maxlength="80"
               aria-describedby="{{described}}"
+              aria-invalid="{{invalid}}"
               required
             />
             {{error}}

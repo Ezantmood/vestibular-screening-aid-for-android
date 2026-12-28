@@ -48,6 +48,7 @@ export async function seedDraft(t, plan) {
     await run({ type: 'checkpoint', value: { id, plan, patientId: null, entries, skipped: [] } });
   }, plan);
   await t.page.reload({ waitUntil: 'domcontentloaded' });
+  await t.click('drafts');
   await t.click('resume-draft');
 }
 

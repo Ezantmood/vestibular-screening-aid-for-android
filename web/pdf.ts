@@ -11,6 +11,7 @@ export type WebResult = ExamSession & {
   source: 'simulation' | 'browser-camera';
   display?: DisplaySample[];
   capture?: { invalidReason?: string };
+  cameraScope?: string;
 };
 export type PrintJob = {
   rows: WebResult[];
@@ -159,6 +160,8 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
     word(label, W - edge - 137, 39, 9.7, green, bold, 126);
     rule(76);
     word(tx('EYE MOVEMENT REPORT', 'BÁO CÁO VẬN NHÃN'), edge, 94, 9.4, green, bold);
+    if (!simulation && session.cameraScope)
+      word(session.cameraScope, edge + 182, 94, 9.4, green, bold, width - 182);
     word(testInfo(lang, session.testId).title, edge, 112, 24, ink, bold);
     word(
       (simulation ? tx('Sample profile', 'Hồ sơ mẫu') : tx('Record', 'Hồ sơ')) + '  /  ' + name,
@@ -167,7 +170,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       10.6,
       ink,
       bold,
-      302,
+      simulation ? 302 : width - 152,
     );
     word(
       session.createdAt.slice(0, 16).replace('T', ' ') + ' UTC',
@@ -281,23 +284,33 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
         ) + 12;
     if (!invalid && session.rows.length) {
       box(edge, cursor, width, 26, '#F1F6F6');
-      const cols = [edge + 8, edge + 259, edge + 424];
-      [tx('Metric', 'Chỉ số'), tx('Value', 'Kết quả'), tx('Band', 'Ngưỡng')].forEach((v, k) =>
-        word(v, cols[k], cursor + 7, 9.5, ink, bold),
-      );
+      // Technical camera results are ungraded. Reserve a band column only for simulation.
+      const valueX = simulation ? edge + 259 : W - edge - 165;
+      word(tx('Metric', 'Chỉ số'), edge + 8, cursor + 7, 9.5, ink, bold);
+      word(tx('Value', 'Kết quả'), valueX, cursor + 7, 9.5, ink, bold);
+      if (simulation) word(tx('Band', 'Ngưỡng'), edge + 424, cursor + 7, 9.5, ink, bold);
       cursor += 26;
       for (const row of session.rows) {
-        word(resultMetricLabel(lang, row), cols[0], cursor + 7, 9.8, ink, regular, 244);
-        word(metricText(lang, row), cols[1], cursor + 7, 9.8, ink, bold, 157);
         word(
-          row.flag === 'unscored' ? '—' : flagLabel(lang, row.flag),
-          cols[2],
+          resultMetricLabel(lang, row),
+          edge + 8,
           cursor + 7,
-          9.1,
-          flags[row.flag],
-          bold,
-          88,
+          9.8,
+          ink,
+          regular,
+          valueX - edge - 15,
         );
+        word(metricText(lang, row), valueX, cursor + 7, 9.8, ink, bold, 157);
+        if (simulation)
+          word(
+            row.flag === 'unscored' ? '—' : flagLabel(lang, row.flag),
+            edge + 424,
+            cursor + 7,
+            9.1,
+            flags[row.flag],
+            bold,
+            88,
+          );
         cursor += 27;
         rule(cursor);
       }

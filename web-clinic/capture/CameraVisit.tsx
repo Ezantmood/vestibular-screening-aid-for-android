@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Camera, RotateCcw, Video, X, LockKeyhole, CheckCircle2 } from 'lucide-react';
-import type { Lang, ClinicTestId } from '../../src/clinic/types';
+import type { Lang, ClinicTestId, Patient } from '../../src/clinic/types';
 import { testInfo } from '../../src/clinic/copy';
 import { marker, type EyeMode } from '../../src/camera/landmarkFrame';
 import type { DisplaySample } from '../../src/clinic/assessment';
@@ -8,6 +8,7 @@ import type { CalibrationMapper } from '../../src/eyetracking/calibration/calibr
 import { sameCalibrationContext } from '../../src/eyetracking/calibration/calibration';
 import { tr } from '../../web/ui';
 import { Stage } from '../../web/Stage';
+import { PatientIdentifiers } from '../Patients';
 import { useClinic } from '../context';
 import { fpsText } from '../strings';
 import type { Result } from '../records';
@@ -23,14 +24,14 @@ import {
 import { TemporaryVideo, canReplay, type ReplayData, replayData } from './Replay';
 import { analyseRecording } from './analyse';
 import { contextFor, mapperFor, type Check } from './calibration';
-import { signalHint, checkCopy } from './copy';
+import { signalHint, signalMessages, checkCopy } from './copy';
 import { Fixations } from './Fixations';
 import { Timing } from './Timing';
 
 type Page = 'align' | 'fixations' | 'confirm' | 'test' | 'processing';
 type Props = {
   test: ClinicTestId;
-  patientId: string | null;
+  patient: Patient | null;
   batteryId?: string;
   facing: 'user' | 'environment';
   back: (reason?: LiveFailure) => void;
@@ -41,9 +42,17 @@ function tracking(lang: Lang, status: Status | null) {
   if (status.hint === 'READY' && !status.stable) return tr(lang)('Hold still', 'Giữ yên');
   return signalHint(lang, status.hint);
 }
-function Rate({ lang, status }: { lang: Lang; status: Status | null }) {
+function Rate({
+  lang,
+  status,
+  wrongLens,
+}: {
+  lang: Lang;
+  status: Status | null;
+  wrongLens: boolean;
+}) {
   const tx = tr(lang);
-  const ready = status?.readiness === 'verified';
+  const ready = status?.readiness === 'verified' && !wrongLens;
   const label = status?.readiness;
   const checking = !status || label === 'checking';
   return (
@@ -51,35 +60,43 @@ function Rate({ lang, status }: { lang: Lang; status: Status | null }) {
       {ready ? <CheckCircle2 aria-hidden="true" /> : <LockKeyhole aria-hidden="true" />}
       <div>
         <strong>
-          {ready
-            ? tx('Frame checks passed', 'Đạt kiểm tra khung hình')
-            : tx('Alignment only', 'Chỉ căn mắt')}
+          {wrongLens
+            ? tx('Camera mismatch', 'Sai nguồn camera')
+            : ready
+              ? tx('Frame checks passed', 'Đạt kiểm tra khung hình')
+              : tx('Alignment only', 'Chỉ căn mắt')}
         </strong>
         <p data-testid="rate-label" role="status">
-          {checking
-            ? tx('Checking the 120 FPS target…', 'Đang kiểm tra mốc 120 FPS…')
-            : label === 'below-target'
-              ? tx(
-                  'Below target. Measurement requires at least 120 received FPS.',
-                  'Chưa đủ 120 FPS thực nhận để đo.',
-                )
-              : label === 'analysis'
+          {wrongLens
+            ? tx(
+                'Close the camera and select the correct source.',
+                'Hãy đóng camera và chọn lại nguồn hình.',
+              )
+            : checking
+              ? tx('Checking the 120 FPS target…', 'Đang kiểm tra mốc 120 FPS…')
+              : label === 'below-target'
                 ? tx(
-                    'Not every frame has a fresh analysis. Measurement is locked.',
-                    'Chưa phân tích đủ từng khung hình mới. Đã khóa đo.',
+                    'Below target. Measurement requires at least 120 received FPS.',
+                    'Chưa đủ 120 FPS thực nhận để đo.',
                   )
-                : !ready
+                : label === 'analysis'
                   ? tx(
-                      '120 received FPS not verified. Measurement is locked.',
-                      'Chưa xác minh được 120 FPS thực nhận. Đã khóa đo.',
+                      'Not every frame has a fresh analysis. Measurement is locked.',
+                      'Chưa phân tích đủ từng khung hình mới. Đã khóa đo.',
                     )
-                  : tx('Technical testing only.', 'Chỉ dùng để thử kỹ thuật.')}
+                  : !ready
+                    ? tx(
+                        '120 received FPS not verified. Measurement is locked.',
+                        'Chưa xác minh được 120 FPS thực nhận. Đã khóa đo.',
+                      )
+                    : tx('Technical testing only.', 'Chỉ dùng để thử kỹ thuật.')}
         </p>
       </div>
     </div>
   );
 }
-export function CameraVisit({ test, patientId, batteryId, back, done, facing }: Props) {
+export function CameraVisit({ test, patient, batteryId, back, done, facing }: Props) {
+  const patientId = patient?.id ?? null;
   const { lang, who, view } = useClinic(),
     tx = tr(lang);
   const video = useRef<HTMLVideoElement>(null);
@@ -176,10 +193,11 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
   }, [page]);
   const source = status?.source;
   const change = (next: Selection) => {
-    source?.select(next);
+    if (!source) return;
+    source.select(next);
     confirm(false);
     acceptOne(false);
-    setStatus(null);
+    setStatus({ ...source.status(), source });
     setCheck(null);
     setSelection(next);
     setRetryStart(false);
@@ -187,14 +205,13 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
   };
   const size = source?.size;
   const mirror = !selection.inputMirrored;
-  const activeFacing = preview
-    ? source?.stream?.getVideoTracks()[0]?.getSettings().facingMode
-    : undefined;
+  const activeFacing = source?.stream?.getVideoTracks()[0]?.getSettings().facingMode;
   const { mode } = selection;
   const comparing = !!status?.diagnostic && status.diagnostic.phase !== 'complete';
   const wrongLens = !!activeFacing && activeFacing !== facing;
   const verifiable = status?.readiness === 'verified' && !wrongLens;
   const canStart =
+    !wrongLens &&
     !comparing &&
     status?.stable &&
     status.measured.elapsedMs >= 3100 &&
@@ -349,13 +366,44 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
       ? tx('Front camera', 'Camera trước')
       : activeFacing === 'environment'
         ? tx('Rear camera', 'Camera sau')
-        : tx('Device camera', 'Camera của máy');
+        : tx('Camera direction unknown', 'Chưa rõ hướng camera');
   const side =
     mode === 'left'
       ? tx('Left eye', 'Mắt trái')
       : mode === 'right'
         ? tx('Right eye', 'Mắt phải')
         : tx('Both eyes', 'Hai mắt');
+  // Use the same space during alignment and recording to preserve screen mapping.
+  const subject = patient?.name ?? tx('Anonymous', 'Ẩn danh');
+  const stageHeader = (page === 'fixations' || page === 'test') && (
+    <>
+      <header>
+        <strong>{testInfo(lang, test).title}</strong>
+        <div className="cue-slot">
+          {/* Reserve the largest translated cue before sizing the target board. */}
+          {Object.values(signalMessages(lang)).map((message) => (
+            <div className="cue-size" aria-hidden="true" key={message}>
+              {message}
+            </div>
+          ))}
+          <div
+            data-testid="live-status"
+            className={'live-status ' + (status?.stable ? 'steady' : '')}
+            aria-live="off"
+          >
+            {hint}
+          </div>
+        </div>
+      </header>
+      <div className="stage-context" data-testid="stage-context">
+        <strong>
+          {patient ? (patient.externalId || patient.birthDate) + ' · ' + subject : subject}
+        </strong>
+        <span>{lens}</span>
+        <span>{side}</span>
+      </div>
+    </>
+  );
   const toggleProbe = () => {
     if (!source || page !== 'align') return;
     if (comparing) source.stopDiagnostics();
@@ -370,10 +418,9 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
     <div className={'camera-visit' + (preview ? ' focusing' : '')} ref={board}>
       {preview && (
         <header className="capture-head">
-          <div>
-            <Camera aria-hidden="true" size={20} />
-            <strong>{lens}</strong>
-            <span>{tx('Technical preview', 'Bản thử kỹ thuật')}</span>
+          <div data-testid="capture-patient">
+            <strong>{subject}</strong>
+            {patient && <PatientIdentifiers patient={patient} compact />}
           </div>
           <button
             className="plain"
@@ -388,6 +435,15 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
       )}
       <div className={preview ? 'align-layout' : 'recording-layout'}>
         <div className={preview ? 'sensor-panel' : 'sensor-frame-only'} aria-hidden={!preview}>
+          {preview && (
+            <div className="capture-source" data-testid="camera-source">
+              <span>
+                <Camera aria-hidden="true" size={18} />
+                {lens}
+              </span>
+              <span>{side}</span>
+            </div>
+          )}
           <div className={'camera-frame' + (!size ? ' loading-video' : '')}>
             <video
               ref={video}
@@ -434,14 +490,6 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
                   </small>
                 </div>
               </div>
-              {wrongLens && (
-                <p className="notice" role="alert">
-                  {tx(
-                    'The selected camera is unavailable. Close the camera and choose a different source.',
-                    'Camera đang mở khác với lựa chọn. Hãy đóng camera và chọn lại nguồn.',
-                  )}
-                </p>
-              )}
             </>
           )}
         </div>
@@ -464,7 +512,7 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
               </p>
             ) : (
               <>
-                <Rate lang={lang} status={status} />
+                <Rate lang={lang} status={status} wrongLens={wrongLens} />
                 {retryStart && (
                   <p role="alert" data-testid="retry-start">
                     {tx(
@@ -514,9 +562,10 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
                       </p>
                     ) : (
                       <label className="capture-side">
-                        {tx('Eyes to track', 'Mắt cần theo dõi')}
+                        {tx('Tester’s side', 'Theo phía người thử')}
                         <select
                           data-testid="eye-mode"
+                          disabled={!source}
                           value={mode}
                           onChange={(e) =>
                             change({ ...selection, mode: e.currentTarget.value as EyeMode })
@@ -583,6 +632,7 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
                         <input
                           type="checkbox"
                           data-testid="mirrored-source"
+                          disabled={!source}
                           checked={selection.inputMirrored}
                           onChange={(e) =>
                             change({ ...selection, inputMirrored: e.currentTarget.checked })
@@ -696,17 +746,20 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
             )}
             {!comparing && (
               <small>
-                {tx('Close the camera to change the source.', 'Đóng camera để đổi nguồn hình.')}
+                {tx(
+                  'Technical preview. Close the camera to change the source or if uncomfortable.',
+                  'Bản thử kỹ thuật. Đóng camera khi thấy khó chịu hoặc cần đổi nguồn hình.',
+                )}
               </small>
             )}
           </main>
         )}
         {page === 'fixations' && source && (
           <Fixations
+            stageHeader={stageHeader}
             stream={source}
             mode={mode}
             full={full}
-            test={test}
             lang={lang}
             abort={leave}
             cancel={() => leave()}
@@ -724,6 +777,7 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
             cancel={() => leave()}
             finish={() => void finish()}
             live={{
+              stageHeader,
               start,
               frame: (sample) => {
                 take.current?.display.push(sample);
@@ -731,15 +785,6 @@ export function CameraVisit({ test, patientId, batteryId, back, done, facing }: 
               abort: () => leave('interrupted'),
             }}
           />
-        )}
-        {(page === 'test' || page === 'fixations') && (
-          <div
-            data-testid="live-status"
-            className={'live-status ' + (status?.stable ? 'steady' : '')}
-            aria-live="off"
-          >
-            {hint}
-          </div>
         )}
         {page === 'processing' && (
           <main tabIndex={-1} className="wrap workspace">

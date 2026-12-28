@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Pause, Play, RotateCcw, X } from 'lucide-react';
 import { testInfo } from '../src/clinic/copy';
 import { type DisplaySample, stimulusAt } from '../src/clinic/assessment';
@@ -14,6 +14,7 @@ type Props = {
   cancel: () => void;
   finish: () => void;
   live?: {
+    stageHeader: ReactNode;
     start: (clock: number, width: number) => boolean;
     frame: (sample: DisplaySample) => void;
     abort: () => void;
@@ -152,10 +153,14 @@ export function Stage({ lang, test, scenario, cancel, finish, live }: Props) {
   const visible = sampleSignalAvailable(scenario, Math.max(0, elapsed));
   return (
     <main tabIndex={-1} className="stage" aria-label={testInfo(lang, test).title}>
-      <header>
-        <strong>{testInfo(lang, test).title}</strong>
-        <span>{live ? txt('Camera', 'Camera') : txt('Simulation', 'Mô phỏng')}</span>
-      </header>
+      {live ? (
+        live.stageHeader
+      ) : (
+        <header>
+          <strong>{testInfo(lang, test).title}</strong>
+          <span>{txt('Simulation', 'Mô phỏng')}</span>
+        </header>
+      )}
       <div className="stage-board" ref={board} data-testid="board">
         {test !== 'npc' && (
           <div

@@ -323,8 +323,8 @@ export function Details({
           <h1>{info.title}</h1>
           <p>{info.look}</p>
           {children}
-          <button data-testid="start" onClick={start}>
-            {tx('Open camera', 'Mở camera')}
+          <button data-testid="start" onClick={start} aria-describedby="camera-consent">
+            {tx('Confirm consent and open camera', 'Xác nhận và mở camera')}
             <ArrowRight />
           </button>
           <details>

@@ -6,20 +6,17 @@ import { Modal, tr } from '../web/ui';
 import { newTicket } from './services';
 import { useClinic } from './context';
 
-export function Feedback({ close }: { close: () => void }) {
+const blank: FeedbackDraft = { kind: 'feedback', message: '', screen: '', steps: '' };
+export function Feedback({ open, close }: { open: boolean; close: () => void }) {
   const { lang, who, notify } = useClinic(),
     tx = tr(lang);
-  const [draft, setDraft] = useState<FeedbackDraft>({
-    kind: 'feedback',
-    message: '',
-    screen: '',
-    steps: '',
-  });
+  const [draft, setDraft] = useState<FeedbackDraft>(blank);
   const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const ticket = useRef<{ fingerprint: string; id: string; createdAtMs: number } | undefined>(
     undefined,
   );
+  if (!open) return null;
   const content = feedbackContent(draft);
   async function send() {
     if (!content || sending) return;
@@ -32,6 +29,8 @@ export function Feedback({ close }: { close: () => void }) {
       const { id, createdAtMs } = ticket.current;
       await sendFeedback(who.uid, { id, createdAtMs, content }, 'web-0.4.0');
       notify(tx('Feedback received.', 'Đã nhận phản hồi.'));
+      setDraft(blank);
+      ticket.current = undefined;
       close();
     } catch {
       setFailed(true);
@@ -44,7 +43,9 @@ export function Feedback({ close }: { close: () => void }) {
       lang={lang}
       title={tx('Feedback', 'Phản hồi')}
       close={() => {
-        if (!sending) close();
+        if (sending) return;
+        if (!failed) setDraft(blank);
+        close();
       }}
     >
       <p className="notice">
@@ -111,8 +112,8 @@ export function Feedback({ close }: { close: () => void }) {
         {failed && (
           <p className="problem" role="alert">
             {tx(
-              'Could not send. Check your connection and retry.',
-              'Chưa gửi được. Kiểm tra mạng và thử lại.',
+              'Could not send. Your text is still here. Check your connection and retry.',
+              'Chưa gửi được. Nội dung vẫn còn ở đây. Kiểm tra kết nối và thử lại.',
             )}
           </p>
         )}

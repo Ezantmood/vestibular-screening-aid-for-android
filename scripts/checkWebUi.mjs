@@ -176,8 +176,25 @@ try {
     ['An Bình', '1992-04-09', ''],
   ]) {
     await click('create');
+    if (id === 'MA-026') {
+      await click('save-person');
+      assert.equal(await get('person-name').getAttribute('aria-invalid'), 'true');
+      assert(await get('person-name').evaluate((el) => el === document.activeElement));
+    }
     await fill('person-name', name);
+    if (id === 'MA-026') {
+      await click('save-person');
+      assert.equal(await get('birth').getAttribute('aria-invalid'), 'true');
+    }
     await fill('birth', birth);
+    if (id === 'MA-014') {
+      await page.locator('.match-hint').waitFor();
+      await fill('external-id', ' ma-026 ');
+      await click('save-person');
+      assert.equal(await get('external-id').getAttribute('aria-invalid'), 'true');
+      assert(await get('external-id').evaluate((el) => el === document.activeElement));
+      await checkLayout(page, 'duplicate-id');
+    }
     await fill('external-id', id);
     await click('save-person');
     await get('person-tests').waitFor();
@@ -189,11 +206,70 @@ try {
   await page.locator('.empty button').click();
   assert.equal(await get('person').count(), 4);
   await checkLayout(page, 'records');
-  await get('person').filter({ hasText: 'MA-026' }).click();
+  const target = get('person').filter({ hasText: 'MA-026' });
+  await fill('search', 'Minh Anh');
+  assert.equal(await get('person').count(), 2);
+  await page.setViewportSize({ width: 320, height: 350 });
+  await target.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await target.focus();
+  await page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  );
+  const origin = await page.evaluate(() => window.scrollY);
+  assert(origin > 0);
+  await target.press('Enter');
+  await page.locator('.back').click();
+  await page.waitForFunction(() => document.activeElement?.hasAttribute('data-return-row'));
+  assert.equal(await get('search').inputValue(), 'Minh Anh');
+  assert(await target.evaluate((el) => el === document.activeElement));
+  assert(Math.abs(origin - (await page.evaluate(() => window.scrollY))) < 2);
+  await target.click();
+  await checkLayout(page, 'record');
+  await click('edit-person');
+  await fill('person-notes', 'Ghi chú thử MA-026');
+  await click('save-person');
+  await page.locator('.profile-details').filter({ hasText: 'Ghi chú thử MA-026' }).waitFor();
+  await click('delete-person');
+  assert.match(await page.locator('dialog').innerText(), /MA-026/);
+  await page.keyboard.press('Escape');
+  await click('delete-person');
+  await click('confirm-delete');
+  await get('create').waitFor();
+  await click('create');
+  await fill('person-name', 'Người thử');
+  await fill('birth', '1997-02-03');
+  await fill('external-id', 'MA-026');
+  await click('save-person');
+  assert.equal(await get('external-id').getAttribute('aria-invalid'), 'true');
+  await page.locator('.back').click();
+  await click('trash');
+  await checkLayout(page, 'restore');
+  await get('restore').filter({ hasText: 'MA-026' }).click();
+  await page.locator('.restore-success').filter({ hasText: 'MA-026' }).waitFor();
+  await click('trash');
+  await target.click();
+  assert.match(await page.locator('.profile-details').innerText(), /MA-026/);
   await click('person-tests');
   assert.match(await get('choose').innerText(), /MA-026/);
   assert.match(await page.locator('.locked').innerText(), /120 FPS/);
   await menuChecks(page, 'clinic');
+  await click('test-horizontal-saccades');
+  assert.match(await get('visit-patient').innerText(), /MA-026/);
+  assert.equal(await page.evaluate(() => window.captureCalls), 0);
+  await checkLayout(page, 'before-camera', ['en']);
+  await page.locator('.back').click();
+  await page.locator('.back').click();
+  assert.match(await page.locator('.record-profile .task-heading').innerText(), /MA-026/);
+  await click('tab-settings');
+  await checkLayout(page, 'settings');
+  await click('settings-profile');
+  await checkLayout(page, 'account');
+  await click('settings-privacy');
+  assert.equal(await page.locator('.setting-section[open]').count(), 1);
+  await checkLayout(page, 'privacy');
+  await click('tab-records');
+  await target.click();
+  await click('person-tests');
   for (const id of ['MA-014', 'ZZZZ', '1992-04-09']) {
     await click('choose');
     await get('person').filter({ hasText: id }).click();

@@ -1,9 +1,15 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, type ReactNode } from 'react';
 import {
   BookOpen,
   Upload,
   MessageSquare,
   ShieldCheck,
+  UserRound,
+  SlidersHorizontal,
+  ChevronDown,
+  History,
+  UsersRound,
+  type LucideIcon,
   Fingerprint,
   Cloud,
   Download,
@@ -50,6 +56,34 @@ async function readLogo(file: File) {
   } finally {
     URL.revokeObjectURL(src);
   }
+}
+
+function SettingSection({
+  id,
+  icon: Icon,
+  title,
+  hint,
+  children,
+}: {
+  id: string;
+  icon: LucideIcon;
+  title: string;
+  hint: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className="setting-section" name="workspace-settings">
+      <summary data-testid={'settings-' + id}>
+        <Icon aria-hidden="true" />
+        <span>
+          <strong>{title}</strong>
+          <small>{hint}</small>
+        </span>
+        <ChevronDown aria-hidden="true" />
+      </summary>
+      <div className="stack setting-controls">{children}</div>
+    </details>
+  );
 }
 
 export function Settings({ guide }: { guide: () => void }) {
@@ -102,99 +136,127 @@ export function Settings({ guide }: { guide: () => void }) {
           {tx('Feedback', 'Phản hồi')}
         </button>
       </div>
-      <div className="settings-grid">
-        <section className="sheet stack">
-          <div className="line">
-            <h2>{tx('Clinician profile', 'Hồ sơ chuyên viên')}</h2>
+      <div className="settings-page stack">
+        <section
+          className="settings-offline"
+          aria-label={tx('Offline access', 'Sử dụng ngoại tuyến')}
+        >
+          <OfflineFiles lang={lang} />
+          <p>
+            {tx(
+              'Signs out after 15 minutes of inactivity. Clearing site data can permanently delete records.',
+              'Tự đăng xuất sau 15 phút không hoạt động. Xóa dữ liệu trang có thể làm mất hồ sơ vĩnh viễn.',
+            )}
+          </p>
+          {settings.wipeOnLogout && (
+            <strong role="status">
+              {tx(
+                'Erasing local records on manual sign-out is enabled.',
+                'Đã bật xóa hồ sơ trên máy khi xác nhận đăng xuất thủ công.',
+              )}
+            </strong>
+          )}
+        </section>
+        <div className="task-panel">
+          <SettingSection
+            id="profile"
+            icon={UserRound}
+            title={tx('Clinician profile', 'Hồ sơ chuyên viên')}
+            hint={profile.email}
+          >
             <small>
               {profile.role === 'admin'
                 ? tx('Administrator', 'Quản trị')
                 : tx('Clinician', 'Chuyên viên')}
             </small>
-          </div>
-          <p>{profile.email}</p>
-          <form
-            className="stack"
-            method="post"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void commit({ type: 'profile', fields: form, logo }, true);
-            }}
-          >
-            <label>
-              {tx('Name', 'Họ tên')}
-              <input
-                value={form.name}
-                autoComplete="off"
-                maxLength={80}
-                data-testid="staff-name"
-                onChange={(e) => setForm({ ...form, name: e.target.value })}
-              />
-            </label>
-            <label>
-              {tx('Specialty', 'Chuyên khoa')}
-              <input
-                value={form.specialty}
-                maxLength={90}
-                data-testid="specialty"
-                onChange={(e) => setForm({ ...form, specialty: e.target.value })}
-              />
-            </label>
-            <label>
-              {tx('Clinic or workplace', 'Cơ sở làm việc')}
-              <input
-                value={form.workplace}
-                maxLength={90}
-                data-testid="workplace"
-                onChange={(e) => setForm({ ...form, workplace: e.target.value })}
-              />
-            </label>
-            {logo && (
-              <div className="line">
-                <img className="clinic-logo" src={logo} alt={tx('Clinic logo', 'Logo cơ sở')} />
-                <button className="plain" type="button" onClick={() => setLogo(undefined)}>
-                  <Trash2 />
-                  {tx('Remove', 'Gỡ')}
-                </button>
-              </div>
+            <form
+              className="stack"
+              method="post"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void commit({ type: 'profile', fields: form, logo }, true);
+              }}
+            >
+              <label>
+                {tx('Name', 'Họ tên')}
+                <input
+                  value={form.name}
+                  autoComplete="off"
+                  maxLength={80}
+                  data-testid="staff-name"
+                  onChange={(e) => setForm({ ...form, name: e.target.value })}
+                />
+              </label>
+              <label>
+                {tx('Specialty', 'Chuyên khoa')}
+                <input
+                  value={form.specialty}
+                  maxLength={90}
+                  data-testid="specialty"
+                  onChange={(e) => setForm({ ...form, specialty: e.target.value })}
+                />
+              </label>
+              <label>
+                {tx('Clinic or workplace', 'Cơ sở làm việc')}
+                <input
+                  value={form.workplace}
+                  maxLength={90}
+                  data-testid="workplace"
+                  onChange={(e) => setForm({ ...form, workplace: e.target.value })}
+                />
+              </label>
+              {logo && (
+                <div className="line">
+                  <img className="clinic-logo" src={logo} alt={tx('Clinic logo', 'Logo cơ sở')} />
+                  <button className="plain" type="button" onClick={() => setLogo(undefined)}>
+                    <Trash2 />
+                    {tx('Remove', 'Gỡ')}
+                  </button>
+                </div>
+              )}
+              <label>
+                {tx('Clinic logo', 'Logo cơ sở')}
+                <input
+                  data-testid="logo"
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  disabled={disabled}
+                  onChange={async (e) => {
+                    const file = e.currentTarget.files?.[0];
+                    if (!file) return;
+                    e.currentTarget.value = '';
+                    setWorking(true);
+                    try {
+                      setLogo(await readLogo(file));
+                    } catch {
+                      notify(
+                        tx(
+                          'Choose a PNG or JPEG logo up to 1.5 MB.',
+                          'Chọn PNG hoặc JPEG tối đa 1,5 MB.',
+                        ),
+                        true,
+                      );
+                    } finally {
+                      setWorking(false);
+                    }
+                  }}
+                />
+                <small>PNG / JPEG, 1.5 MB</small>
+              </label>
+              <button disabled={disabled} type="submit" data-testid="save-staff">
+                {tx('Save profile', 'Lưu hồ sơ')}
+              </button>
+            </form>
+          </SettingSection>
+          <SettingSection
+            id="preferences"
+            icon={SlidersHorizontal}
+            title={tx('Preferences', 'Tùy chọn')}
+            hint={tx(
+              'Language, reference group and sound',
+              'Ngôn ngữ, nhóm tham chiếu và âm thanh',
             )}
-            <label>
-              {tx('Clinic logo', 'Logo cơ sở')}
-              <input
-                data-testid="logo"
-                type="file"
-                accept="image/png,image/jpeg"
-                disabled={disabled}
-                onChange={async (e) => {
-                  const file = e.currentTarget.files?.[0];
-                  if (!file) return;
-                  e.currentTarget.value = '';
-                  setWorking(true);
-                  try {
-                    setLogo(await readLogo(file));
-                  } catch {
-                    notify(
-                      tx(
-                        'Choose a PNG or JPEG logo up to 1.5 MB.',
-                        'Chọn PNG hoặc JPEG tối đa 1,5 MB.',
-                      ),
-                      true,
-                    );
-                  } finally {
-                    setWorking(false);
-                  }
-                }}
-              />
-              <small>PNG / JPEG, 1.5 MB</small>
-            </label>
-            <button disabled={disabled} type="submit" data-testid="save-staff">
-              {tx('Save profile', 'Lưu hồ sơ')}
-            </button>
-          </form>
-        </section>
-        <div className="stack">
-          <section className="sheet stack">
-            <h2>{tx('Preferences', 'Tùy chọn')}</h2>
+          >
             <label>
               {tx('Language', 'Ngôn ngữ')}
               <select
@@ -247,19 +309,16 @@ export function Settings({ guide }: { guide: () => void }) {
               <BookOpen />
               {tx('Review the guide', 'Xem hướng dẫn')}
             </button>
-          </section>
-          <section className="sheet stack">
-            <h2>
-              <ShieldCheck />
-              {tx('On this device', 'Trên thiết bị này')}
-            </h2>
-            <p>
-              {tx(
-                'The workspace signs out after 15 minutes of inactivity. Clearing site data may permanently remove records on this browser.',
-                'Tự đăng xuất sau 15 phút không hoạt động. Xóa dữ liệu trang có thể làm mất vĩnh viễn các hồ sơ tại trình duyệt này.',
-              )}
-            </p>
-            <OfflineFiles lang={lang} />
+          </SettingSection>
+          <SettingSection
+            id="privacy"
+            icon={ShieldCheck}
+            title={tx('Local data and device lock', 'Dữ liệu và khóa thiết bị')}
+            hint={tx(
+              'Sign-out options and supported passkeys',
+              'Tùy chọn đăng xuất và khóa truy cập',
+            )}
+          >
             <label className="check">
               <input
                 type="checkbox"
@@ -325,100 +384,117 @@ export function Settings({ guide }: { guide: () => void }) {
                 )}
               </small>
             )}
-          </section>
-        </div>
-        <section className="sheet stack">
-          <h2>
-            <Cloud />
-            {tx('Sample backup', 'Sao lưu mẫu')}
-          </h2>
-          <p>
-            {tx(
-              'Only the fixed example can be transferred. This does not back up charts, recordings or settings.',
-              'Chỉ truyền được mẫu cố định. Tính năng này không sao lưu hồ sơ, bản ghi hay cài đặt.',
+          </SettingSection>
+          <SettingSection
+            id="sample"
+            icon={Cloud}
+            title={tx('Sample backup', 'Sao lưu mẫu')}
+            hint={tx(
+              'Fixed example only. No record backup.',
+              'Chỉ sao lưu ví dụ cố định, không sao lưu hồ sơ.',
             )}
-          </p>
-          <label className="check">
-            <input
-              type="checkbox"
-              data-testid="sample"
-              disabled={disabled}
-              checked={settings.cloudBackup}
-              onChange={(e) => {
-                setSample('');
-                void commit({ type: 'settings', patch: { cloudBackup: e.target.checked } });
-              }}
-            />
-            {tx('Enable sample backup', 'Bật sao lưu mẫu')}
-          </label>
-          {settings.cloudBackup && (
-            <>
-              <div className="action-line">
-                <button
-                  className="secondary"
-                  disabled={disabled}
-                  data-testid="upload"
-                  onClick={() => void transfer('save')}
-                >
-                  <Upload />
-                  {tx('Save example', 'Lưu mẫu')}
-                </button>
-                <button
-                  className="secondary"
-                  disabled={disabled}
-                  data-testid="fetch"
-                  onClick={() => void transfer('restore')}
-                >
-                  <Download />
-                  {tx('Restore example', 'Đọc mẫu')}
-                </button>
-              </div>
-              <p role="status">{sample}</p>
-            </>
-          )}
-        </section>
-        {profile.role === 'admin' && (
-          <section className="sheet stack" data-testid="roles">
-            <h2>{tx('Local access', 'Quyền trên trình duyệt')}</h2>
+          >
             <p>
               {tx(
-                'Admins can review all records stored in this browser. Clinicians see their own. The first verified account here is the first admin.',
-                'Quản trị viên xem được mọi hồ sơ trong trình duyệt này. Chuyên viên chỉ xem hồ sơ của mình. Tài khoản xác minh đầu tiên là quản trị viên đầu tiên.',
+                'Only the fixed example can be transferred. This does not back up charts, recordings or settings.',
+                'Chỉ truyền được mẫu cố định. Tính năng này không sao lưu hồ sơ, bản ghi hay cài đặt.',
               )}
             </p>
-            {view.staff.map((s) => (
-              <label key={s.uid}>
-                {s.email}
-                <select
-                  value={s.role}
-                  disabled={disabled}
-                  onChange={(e) =>
-                    void commit({ type: 'role', uid: s.uid, role: e.target.value as Role })
-                  }
-                >
-                  <option value="clinician">{tx('Clinician', 'Chuyên viên')}</option>
-                  <option value="admin">{tx('Administrator', 'Quản trị')}</option>
-                </select>
-              </label>
-            ))}
-          </section>
-        )}
-        <section className="sheet stack log-panel">
-          <h2>{tx('Activity on this browser', 'Hoạt động tại trình duyệt')}</h2>
-          <ol data-testid="activity">
-            {view.activity.map((entry, i) => {
-              const member = view.staff.find((p) => p.uid === entry.uid);
-              return (
-                <li key={i}>
-                  <strong>{actionLabel(lang, entry.action)}</strong> <span>{member?.email}</span>
-                  <small>{date(entry.at)}</small>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
+            <label className="check">
+              <input
+                type="checkbox"
+                data-testid="sample"
+                disabled={disabled}
+                checked={settings.cloudBackup}
+                onChange={(e) => {
+                  setSample('');
+                  void commit({ type: 'settings', patch: { cloudBackup: e.target.checked } });
+                }}
+              />
+              {tx('Enable sample backup', 'Bật sao lưu mẫu')}
+            </label>
+            {settings.cloudBackup && (
+              <>
+                <div className="action-line">
+                  <button
+                    className="secondary"
+                    disabled={disabled}
+                    data-testid="upload"
+                    onClick={() => void transfer('save')}
+                  >
+                    <Upload />
+                    {tx('Save example', 'Lưu mẫu')}
+                  </button>
+                  <button
+                    className="secondary"
+                    disabled={disabled}
+                    data-testid="fetch"
+                    onClick={() => void transfer('restore')}
+                  >
+                    <Download />
+                    {tx('Restore example', 'Đọc mẫu')}
+                  </button>
+                </div>
+                <p role="status">{sample}</p>
+              </>
+            )}
+          </SettingSection>
+          {profile.role === 'admin' && (
+            <SettingSection
+              id="access"
+              icon={UsersRound}
+              title={tx('Local access', 'Quyền trên trình duyệt')}
+              hint={tx('Administrators and clinicians', 'Phân quyền quản trị và chuyên viên')}
+            >
+              <div data-testid="roles" className="stack">
+                <p>
+                  {tx(
+                    'Admins can review all records stored in this browser. Clinicians see their own. The first verified account here is the first admin.',
+                    'Quản trị viên xem được mọi hồ sơ trong trình duyệt này. Chuyên viên chỉ xem hồ sơ của mình. Tài khoản xác minh đầu tiên là quản trị viên đầu tiên.',
+                  )}
+                </p>
+                {view.staff.map((s) => (
+                  <label key={s.uid}>
+                    {s.email}
+                    <select
+                      value={s.role}
+                      disabled={disabled}
+                      onChange={(e) =>
+                        void commit({ type: 'role', uid: s.uid, role: e.target.value as Role })
+                      }
+                    >
+                      <option value="clinician">{tx('Clinician', 'Chuyên viên')}</option>
+                      <option value="admin">{tx('Administrator', 'Quản trị')}</option>
+                    </select>
+                  </label>
+                ))}
+              </div>
+            </SettingSection>
+          )}
+          <SettingSection
+            id="activity"
+            icon={History}
+            title={tx('Activity on this browser', 'Hoạt động tại trình duyệt')}
+            hint={tx('Local account and record actions', 'Lịch sử thao tác với tài khoản và hồ sơ')}
+          >
+            <div className="log-panel">
+              <ol data-testid="activity">
+                {view.activity.map((entry, i) => {
+                  const member = view.staff.find((p) => p.uid === entry.uid);
+                  return (
+                    <li key={i}>
+                      <strong>{actionLabel(lang, entry.action)}</strong>{' '}
+                      <span>{member?.email}</span>
+                      <small>{date(entry.at)}</small>
+                    </li>
+                  );
+                })}
+              </ol>
+            </div>
+          </SettingSection>
+        </div>
       </div>
-      {feedback && <Feedback close={() => setFeedback(false)} />}
+      <Feedback open={feedback} close={() => setFeedback(false)} />
     </>
   );
 }

@@ -1,19 +1,28 @@
 import { measured } from './capture/measurement';
 import { useState, useEffect, useRef } from 'react';
-import { Download, ExternalLink, Share2, FileText } from 'lucide-react';
+import { Check, Download, ExternalLink, Share2, FileText, ListFilter } from 'lucide-react';
 import { testInfo, readingFor } from '../src/clinic/copy';
 import { worstFlag } from '../src/clinic/rules';
 import {
   resultDate,
   metricText,
+  metricLabel,
   resultMetricLabel,
   hasMetricValue,
 } from '../src/clinic/reportValues';
-import { Findings, GoBack, tr } from '../web/ui';
+import { Findings, GoBack, Modal, tr } from '../web/ui';
 import type { Result } from './records';
 import { useClinic } from './context';
 import { retryCopy } from './capture/copy';
-import { analysisRateText, displayGapText, fpsText } from './strings';
+import { PatientIdentifiers } from './Patients';
+import {
+  analysisRateText,
+  displayGapText,
+  fpsText,
+  eyeName,
+  unitName,
+  resultUnits,
+} from './strings';
 import { playConfirmation } from './services';
 
 export function LabExport({
@@ -154,6 +163,7 @@ export function TechnicalResult({ entry }: { entry: Result }) {
       <section className="stack" data-testid="legacy-result">
         <h2>{testInfo(lang, entry.testId).title}</h2>
         <small>{resultDate(entry.createdAt, lang)}</small>
+        {entry.capture?.invalidReason && <p role="alert">{retryCopy(lang, entry)}</p>}
         <p className="notice" role="status">
           {tx(
             'Previous recording without verified 120 FPS. Excluded from measurements, comparisons and new reports.',
@@ -172,6 +182,8 @@ export function TechnicalResult({ entry }: { entry: Result }) {
       </section>
     );
   const worst = worstFlag(entry.rows.map((r) => r.flag));
+  const units = resultUnits(lang, entry.rows);
+  const missing = entry.rows.some((row) => !hasMetricValue(row));
   const fmt = (n: number | null) => (n === null ? '—' : n.toFixed(2));
   return (
     <div className="stack" data-testid="lab-result">
@@ -179,41 +191,49 @@ export function TechnicalResult({ entry }: { entry: Result }) {
         <h2>{testInfo(lang, entry.testId).title}</h2>
         <small>{resultDate(entry.createdAt, lang)}</small>
       </div>
-      <p className="notice">
+      <div className="result-facts" data-testid="result-facts">
+        <strong>{eyeName(lang, entry.mode)}</strong>
+        <span>
+          {entry.mapping === 'checked'
+            ? tx('Checked screen mapping', 'Đã kiểm tra ánh xạ màn hình')
+            : tx('Relative positions only', 'Chỉ vị trí tương đối')}
+        </span>
+        {units.length > 0 && (
+          <span>
+            {tx('Units', 'Đơn vị')} · {units}
+          </span>
+        )}
+      </div>
+      <p className="result-limit" data-testid="rate-result">
         {tx(
-          'Experimental camera recording. Timing is estimated.',
-          'Bản ghi camera thử nghiệm. Thời gian chỉ ước tính.',
-        )}{' '}
-        {entry.mode === 'both'
-          ? tx('Both eyes.', 'Hai mắt.')
-          : entry.mode === 'left'
-            ? tx('Left eye only.', 'Chỉ mắt trái.')
-            : tx('Right eye only.', 'Chỉ mắt phải.')}{' '}
-        {entry.mapping === 'checked'
-          ? tx('Checked screen mapping.', 'Đã kiểm tra ánh xạ màn hình.')
-          : tx('Relative positions only.', 'Chỉ có vị trí tương đối.')}
+          '120 FPS frame checks passed. Timing is estimated. Technical values only, no clinical grading.',
+          'Đạt kiểm tra khung hình 120 FPS. Thời gian ước tính. Chỉ dùng số liệu kỹ thuật, không phân loại lâm sàng.',
+        )}
       </p>
-      {entry.capture && (
-        <p className="notice" data-testid="rate-result">
-          {tx('120 FPS frame checks passed.', 'Đạt kiểm tra khung hình 120 FPS.')}{' '}
+      {entry.testId === 'npc' && entry.npcCm === null ? (
+        <p className="notice" role="status">
           {tx(
-            'Technical values only. No clinical grading.',
-            'Chỉ báo số liệu kỹ thuật. Không phân loại lâm sàng.',
+            'Waiting for a ruler reading. The camera cannot measure this distance.',
+            'Cần nhập số đo từ thước. Camera không đo khoảng cách này.',
           )}
         </p>
-      )}
-      {entry.capture?.invalidReason && <p role="alert">{retryCopy(lang, entry)}</p>}
-      {entry.capture &&
-        entry.quality !== 'INVALID' &&
-        entry.testId !== 'npc' &&
-        !entry.rows.some(hasMetricValue) && (
-          <p role="status">
+      ) : !entry.rows.some(hasMetricValue) ? (
+        <p className="notice" role="status">
+          {tx(
+            'No response met the calculation criteria. Check the directions and repeat the test.',
+            'Không có đáp ứng đủ điều kiện tính toán. Kiểm tra hướng dẫn và thực hiện lại.',
+          )}
+        </p>
+      ) : (
+        missing && (
+          <p className="notice" role="status">
             {tx(
-              'No response met the calculation criteria. Check the directions and repeat the test.',
-              'Không có đáp ứng đủ điều kiện tính toán. Kiểm tra hướng dẫn và thực hiện lại.',
+              'Some responses did not meet the calculation criteria. Missing values are left unmeasured.',
+              'Một số đáp ứng chưa đủ điều kiện tính. Chỉ số thiếu sẽ để ở trạng thái chưa đo.',
             )}
           </p>
-        )}
+        )
+      )}
       <Findings lang={lang} session={entry} />
       {worst !== 'unscored' && <p>{readingFor(lang, worst)}</p>}
       {entry.testId === 'npc' && entry.npcCm !== null && (
@@ -293,13 +313,13 @@ export function TechnicalResult({ entry }: { entry: Result }) {
             ],
             [
               tx('Minimum frames per second', 'Ít khung nhất trong một giây'),
-              String(entry.proof?.minimumInSecond),
+              String(entry.proof?.minimumInSecond ?? '—'),
             ],
             [
               tx('Sensor cadence', 'Nhịp cảm biến'),
               fpsText(entry.proof?.sensorHz ?? null) + ' FPS',
             ],
-            [tx('Calibration points', 'Điểm hiệu chỉnh'), String(entry.calibration?.points ?? 0)],
+            [tx('Calibration points', 'Điểm hiệu chỉnh'), String(entry.calibration?.points ?? '—')],
             [
               tx('Target of 120 received FPS', 'Mục tiêu 120 FPS thực nhận'),
               tx('Frame checks passed', 'Đạt kiểm tra khung hình'),
@@ -315,12 +335,30 @@ export function TechnicalResult({ entry }: { entry: Result }) {
     </div>
   );
 }
-export function SavedReport({ item, back }: { item: Result; back: () => void }) {
+export function SavedReport({
+  item,
+  back,
+  fromRecord,
+}: {
+  item: Result;
+  back: () => void;
+  fromRecord: boolean;
+}) {
   const { lang, view, commit, busy } = useClinic(),
     tx = tr(lang);
+  const backLabel = fromRecord
+    ? tx('Back to record', 'Về hồ sơ')
+    : tx('Back to history', 'Về lịch sử');
   const [note, setNote] = useState(item.clinicianNote);
   const [all, setAll] = useState(false);
-  const person = view.patients.find((p) => p.id === item.patientId);
+  const person = view.patients.find((p) => p.id === item.patientId && !p.deletedAt);
+  if (item.patientId !== null && !person)
+    return (
+      <section className="narrow stack">
+        <GoBack lang={lang} onClick={back} label={backLabel} />
+        <p role="alert">{tx('Record unavailable.', 'Không thể mở hồ sơ này.')}</p>
+      </section>
+    );
   const battery = item.batteryId
     ? view.sessions
         .filter(
@@ -333,10 +371,15 @@ export function SavedReport({ item, back }: { item: Result; back: () => void }) 
     : [];
   return (
     <section className="narrow stack">
-      <GoBack lang={lang} onClick={back} label={tx('Back to history', 'Về lịch sử')} />
-      <h1>{person?.name ?? tx('Anonymous', 'Ẩn danh')}</h1>
+      <GoBack lang={lang} onClick={back} label={backLabel} />
+      <div className="report-person">
+        <h1>{person?.name ?? tx('Anonymous', 'Ẩn danh')}</h1>
+        {person && <PatientIdentifiers patient={person} />}
+      </div>
       <article className="sheet stack">
         <TechnicalResult entry={item} />
+      </article>
+      <article className="sheet stack">
         <label>
           {tx('Clinician note', 'Ghi chú chuyên viên')}
           <textarea
@@ -381,8 +424,13 @@ export function SavedReport({ item, back }: { item: Result; back: () => void }) 
 export function Trends({ id, back }: { id: string; back: () => void }) {
   const { view, lang } = useClinic(),
     tx = tr(lang);
+  const person = view.patients.find((p) => p.id === id && !p.deletedAt);
   const list = view.sessions.filter((r) => r.patientId === id && measured(r)).reverse();
-  const options = new Map<string, string>();
+  const [selecting, setSelecting] = useState(false);
+  const options = new Map<
+    string,
+    { test: string; metric: string; details: string; count: number }
+  >();
   const pairs = list.flatMap((r) =>
     r.rows
       .filter(
@@ -400,18 +448,25 @@ export function Trends({ id, back }: { id: string; back: () => void }) {
           r.mode,
           r.normGroup,
         ]);
-        const label = [
-          testInfo(lang, r.testId).title,
-          resultMetricLabel(lang, row),
-          r.mode === 'both'
-            ? tx('Both eyes', 'Hai mắt')
-            : r.mode === 'left'
-              ? tx('Left eye', 'Mắt trái')
-              : tx('Right eye', 'Mắt phải'),
-          r.mapping === 'checked' ? tx('Screen', 'Màn hình') : tx('Relative', 'Tương đối'),
+        const details = [
+          unitName(lang, row.unit),
+          eyeName(lang, r.mode),
+          r.mapping === 'checked'
+            ? tx('Checked mapping', 'Ánh xạ đã kiểm tra')
+            : tx('Relative position', 'Vị trí tương đối'),
           r.normGroup === 'older-adult' ? tx('Older adult', 'Cao tuổi') : tx('Adult', 'Người lớn'),
-        ].join(' / ');
-        options.set(key, label);
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        options.set(key, {
+          test: testInfo(lang, r.testId).title,
+          metric:
+            row.source === 'relative' && r.mapping === 'relative'
+              ? metricLabel(lang, row)
+              : resultMetricLabel(lang, row),
+          details,
+          count: (options.get(key)?.count ?? 0) + 1,
+        });
         return {
           key,
           time: Date.parse(r.createdAt),
@@ -421,11 +476,9 @@ export function Trends({ id, back }: { id: string; back: () => void }) {
         };
       }),
   );
-  const [choice, pick] = useState(() => {
-    const count = new Map<string, number>();
-    for (const pair of pairs) count.set(pair.key, (count.get(pair.key) ?? 0) + 1);
-    return [...options.keys()].sort((a, b) => (count.get(b) ?? 0) - (count.get(a) ?? 0))[0] ?? '';
-  });
+  const choices = [...options.entries()].sort(([, a], [, b]) => b.count - a.count);
+  const [choice, pick] = useState(() => choices[0]?.[0] ?? '');
+  const current = options.get(choice);
   const series = pairs.filter((v) => v.key === choice);
   const lo = Math.min(...series.map((p) => p.value)),
     hi = Math.max(...series.map((p) => p.value));
@@ -438,51 +491,103 @@ export function Trends({ id, back }: { id: string; back: () => void }) {
     <div className="narrow stack">
       <GoBack lang={lang} onClick={back} label={tx('Record', 'Hồ sơ')} />
       <h1>{tx('Compare results', 'So sánh kết quả')}</h1>
-      <h2>{view.patients.find((p) => p.id === id)?.name}</h2>
+      {person && (
+        <div className="editing-name">
+          {person.name}
+          <PatientIdentifiers patient={person} />
+        </div>
+      )}
       <article className="sheet stack">
-        {options.size > 0 && (
-          <label>
-            {tx('Comparable series', 'Chuỗi cùng điều kiện')}
-            <select value={choice} onChange={(e) => pick(e.target.value)}>
-              {Array.from(options).map(([k, label]) => (
-                <option value={k} key={k}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+        {current && (
+          <div className="trend-heading">
+            <div className="trend-label">
+              <small>{current.test}</small>
+              <h2>{current.metric}</h2>
+              <p>{current.details}</p>
+            </div>
+            {options.size > 1 && (
+              <button
+                className="secondary"
+                aria-haspopup="dialog"
+                data-testid="trend-series"
+                onClick={() => setSelecting(true)}
+              >
+                <ListFilter aria-hidden="true" />
+                {tx('Change series', 'Đổi chỉ số')}
+              </button>
+            )}
+          </div>
         )}
-        <p>
-          {tx(
-            'Only results with matching tests, units, methods, eyes and reference groups appear together.',
-            'Chỉ so cùng bài, đơn vị, phương pháp, bên mắt và nhóm tham chiếu.',
-          )}
-        </p>
+        {selecting && (
+          <Modal
+            lang={lang}
+            title={tx('Choose results to compare', 'Chọn kết quả so sánh')}
+            close={() => setSelecting(false)}
+          >
+            <p>
+              {tx(
+                'Only matching tests, units, methods, eyes and reference groups are compared.',
+                'Chỉ so cùng bài, đơn vị, phương pháp, bên mắt và nhóm tham chiếu.',
+              )}
+            </p>
+            <div className="entry-list series-list">
+              {choices.map(([key, option]) => (
+                <button
+                  type="button"
+                  key={key}
+                  className="entry"
+                  data-testid="series-option"
+                  aria-pressed={choice === key}
+                  onClick={() => {
+                    pick(key);
+                    setSelecting(false);
+                  }}
+                >
+                  <span>
+                    <small>
+                      {option.test} · {option.count}{' '}
+                      {tx(option.count === 1 ? 'session' : 'sessions', 'lượt')}
+                    </small>
+                    <strong>{option.metric}</strong>
+                    <small>{option.details}</small>
+                  </span>
+                  {choice === key && <Check aria-hidden="true" />}
+                </button>
+              ))}
+            </div>
+          </Modal>
+        )}
         {series.length < 2 ? (
           <div className="empty">
             <FileText />
             <p>{tx('Two comparable results are needed.', 'Cần hai kết quả cùng điều kiện.')}</p>
           </div>
         ) : (
-          <svg
-            viewBox="0 0 600 192"
-            data-testid="traces"
-            role="img"
-            aria-label={options.get(choice)}
-          >
-            {[28, 63, 98, 133, 168].map((y) => (
-              <path key={y} d={'M20 ' + y + 'h560'} stroke="#d6e4e3" />
-            ))}
-            <polyline
-              points={coords.map((p) => p.join(',')).join(' ')}
-              stroke="#00736b"
-              strokeWidth={3}
-              fill="none"
-            />
-            {coords.map(([x, y], i) => (
-              <circle cx={x} cy={y} key={i} r={6} fill="white" stroke="#00736b" strokeWidth={3} />
-            ))}
-          </svg>
+          <div className="trend-plot">
+            <div className="trend-scale" aria-hidden="true">
+              <span>{hi}</span>
+              {hi !== lo && <span>{lo}</span>}
+            </div>
+            <svg
+              viewBox="0 0 600 192"
+              data-testid="traces"
+              role="img"
+              aria-label={current && [current.test, current.metric, current.details].join(', ')}
+            >
+              {[28, 63, 98, 133, 168].map((y) => (
+                <path key={y} d={'M20 ' + y + 'h560'} stroke="#d6e4e3" />
+              ))}
+              <polyline
+                points={coords.map((p) => p.join(',')).join(' ')}
+                stroke="#00736b"
+                strokeWidth={3}
+                fill="none"
+              />
+              {coords.map(([x, y], i) => (
+                <circle cx={x} cy={y} key={i} r={6} fill="white" stroke="#00736b" strokeWidth={3} />
+              ))}
+            </svg>
+          </div>
         )}
         <dl className="record-summary">
           {series.map((p) => (

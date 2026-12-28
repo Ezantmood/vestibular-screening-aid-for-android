@@ -14,10 +14,11 @@ import {
   ExternalLink,
   ArrowRight,
 } from 'lucide-react';
-import { Mark, Modal, TestMenu, tr, useTestMenu } from '../web/ui';
+import { GoBack, Mark, Modal, TestMenu, tr, useTestMenu } from '../web/ui';
 import { useClinic } from './context';
 import {
   HistoryList,
+  type ListPosition,
   PatientIdentifiers,
   PatientList,
   RecordEditor,
@@ -29,7 +30,7 @@ import { Settings } from './Settings';
 import { TestFlow } from './TestFlow';
 import type { ClinicTestId } from '../src/clinic/types';
 import type { Result, TrialDraft } from './records';
-import { resultDate } from '../src/clinic/reportValues';
+import { Drafts } from './Drafts';
 
 type Route =
   | { page: 'records' | 'history' | 'settings' }
@@ -45,6 +46,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
   const menu = useTestMenu();
   const { restoreFocus } = menu;
   const [route, setRoute] = useState<Route>({ page: 'records' });
+  const [directory, rememberDirectory] = useState<ListPosition>();
   const [popup, pop] = useState<'guide' | 'switch' | 'exit' | null>(
     view.settings.tutorialSeen ? null : 'guide',
   );
@@ -80,10 +82,21 @@ export function Workspace({ online, success }: { online: boolean; success: strin
   const tutorial = () => pop('guide');
   useEffect(() => {
     if (route.page === 'tests' && restoreFocus()) return;
+    if (route.page === 'records' && directory) {
+      const row = document.querySelector<HTMLElement>('[data-return-row]');
+      if (row) {
+        window.scrollTo(0, directory.top);
+        row.focus({ preventScroll: true });
+        const box = row.getBoundingClientRect();
+        if (box.bottom <= 0 || box.top >= window.innerHeight)
+          row.scrollIntoView({ block: 'nearest' });
+        return;
+      }
+    }
     window.scrollTo(0, 0);
     document.querySelector<HTMLElement>('main')?.focus({ preventScroll: true });
-  }, [route, restoreFocus]);
-  if (route.page === 'run' && (!route.id || patient))
+  }, [route, restoreFocus, directory]);
+  if (route.page === 'run' && (route.id === null || patient))
     return (
       <TestFlow
         plan={route.tests}
@@ -93,7 +106,6 @@ export function Workspace({ online, success }: { online: boolean; success: strin
         done={() => (route.id ? nav.patient(route.id) : nav.history())}
       />
     );
-  const taskPage = route.page === 'records' || route.page === 'tests';
   const tabs = [
     { id: 'records', title: tx('Records', 'Hồ sơ'), icon: UsersRound, go: records },
     {
@@ -161,11 +173,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
           </div>
         </div>
       </header>
-      <main
-        tabIndex={-1}
-        className={taskPage ? 'wrap workspace task-workspace' : 'wrap workspace'}
-        id="main"
-      >
+      <main tabIndex={-1} className="wrap workspace task-workspace" id="main">
         <div className="lab-meta">
           <span>
             {tx('Research preview', 'Bản thử nghiệm')} /{' '}
@@ -183,40 +191,25 @@ export function Workspace({ online, success }: { online: boolean; success: strin
             )}
             {view.profile.name || view.profile.email}
           </span>
-        </div>
-        {(route.page === 'records' || route.page === 'tests' || route.page === 'history') &&
-          view.drafts.length > 0 && (
-            <section className="sheet resume-list">
-              <h2>{tx('Unfinished sessions', 'Phiên chưa hoàn tất')}</h2>
-              <small>
-                {tx(
-                  'Drafts stay on this device for up to 24 hours. Videos are excluded.',
-                  'Bản nháp lưu trên máy tối đa 24 giờ. Video không được lưu.',
-                )}
-              </small>
-              {view.drafts.map((d) => (
-                <button
-                  key={d.id}
-                  className="entry"
-                  data-testid="resume-draft"
-                  onClick={() =>
-                    setRoute({ page: 'run', id: d.patientId, tests: d.plan, initial: d })
-                  }
-                >
-                  <span>
-                    {tx('Resume', 'Tiếp tục')} {d.entries.length}/{d.plan.length}
-                  </span>
-                  <small>
-                    {view.patients.find((p) => p.id === d.patientId)?.name ??
-                      tx('Anonymous', 'Ẩn danh')}{' '}
-                    / {resultDate(new Date(d.updatedAt).toISOString(), lang)}
-                  </small>
-                  <ArrowRight />
-                </button>
-              ))}
-            </section>
+          {(route.page === 'records' || route.page === 'history' || route.page === 'tests') && (
+            <Drafts
+              resume={(d) => {
+                menu.reset();
+                setRoute({ page: 'run', id: d.patientId, tests: d.plan, initial: d });
+              }}
+            />
           )}
-        {route.page === 'records' && <Records nav={nav} />}
+        </div>
+        {route.page === 'records' && (
+          <Records
+            nav={nav}
+            position={directory}
+            select={(id, query) => {
+              rememberDirectory({ selected: id, query, top: window.scrollY });
+              nav.patient(id);
+            }}
+          />
+        )}
         {route.page === 'edit' && (!route.id || patient) && (
           <RecordEditor
             key={route.id}
@@ -246,29 +239,40 @@ export function Workspace({ online, success }: { online: boolean; success: strin
         )}
         {route.page === 'report' && item && (
           <SavedReport
+            key={item.id}
             item={item}
+            fromRecord={!!route.returnTo}
             back={() => (route.returnTo ? nav.patient(route.returnTo) : nav.history())}
           />
         )}
-        {route.page === 'tests' && (!route.id || patient) && (
-          <TestMenu
-            menu={menu}
-            lang={lang}
-            simulation={false}
-            done={[]}
-            start={(tests) => setRoute({ page: 'run', tests, id: route.id })}
-            profile={
-              <button className="profile" data-testid="choose" onClick={() => pop('switch')}>
-                <UserRound />
-                <span>
-                  <small>{tx('Selected record', 'Hồ sơ đã chọn')}</small>
-                  {patient?.name ?? tx('Anonymous', 'Ẩn danh')}
-                  {patient && <PatientIdentifiers patient={patient} compact />}
-                </span>
-                <ChevronDown />
-              </button>
-            }
-          />
+        {route.page === 'tests' && (route.id === null || patient) && (
+          <>
+            {patient && (
+              <GoBack
+                lang={lang}
+                onClick={() => nav.patient(patient.id)}
+                label={tx('Back to record', 'Về hồ sơ')}
+              />
+            )}
+            <TestMenu
+              menu={menu}
+              lang={lang}
+              simulation={false}
+              done={[]}
+              start={(tests) => setRoute({ page: 'run', tests, id: route.id })}
+              profile={
+                <button className="profile" data-testid="choose" onClick={() => pop('switch')}>
+                  <UserRound />
+                  <span>
+                    <small>{tx('Selected record', 'Hồ sơ đã chọn')}</small>
+                    {patient?.name ?? tx('Anonymous', 'Ẩn danh')}
+                    {patient && <PatientIdentifiers patient={patient} compact />}
+                  </span>
+                  <ChevronDown />
+                </button>
+              }
+            />
+          </>
         )}
         {route.page === 'settings' && <Settings guide={tutorial} />}
         {activeId && !(route.page === 'report' ? item : patient) && (
@@ -338,7 +342,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
           </button>
         </Modal>
       )}
-      {popup === 'switch' && (
+      {popup === 'switch' && route.page === 'tests' && (route.id === null || patient) && (
         <Modal title={tx('Choose a record', 'Chọn hồ sơ')} lang={lang} close={close}>
           <button
             className="secondary"
