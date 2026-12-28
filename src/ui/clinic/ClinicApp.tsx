@@ -106,7 +106,8 @@ import { CameraButton, cameraColors } from '../components/CameraUI';
 import EyeSignalDetails from '../components/EyeSignalDetails';
 import CalibrationScreen from '../screens/CalibrationScreen';
 import StimulusScreen from '../screens/StimulusScreen';
-import { Chip, Field, flagColor, TargetSketch, TraceChart, TrendChart } from './bits';
+import { Chip, Field, flagColor, TraceChart, TrendChart } from './bits';
+import { TargetSketch } from './GuidePlayer';
 import RecordingReview from './RecordingReview';
 import ExtendedRun, { type ExtendedDraft } from './ExtendedRun';
 
@@ -1180,13 +1181,24 @@ export default function ClinicApp() {
         lang={lang}
         lock={measurementNotice}
         expanded={expandedGuide}
+        reveal={navigation.reveal}
         toggle={() => setExpandedGuide(!expandedGuide)}
         illustrate={(testId) => go({ id: 'guide-detail', testId }, 'guide-' + testId)}
       />
     );
   } else if (screen.id === 'guide-detail') {
     title = t(lang, 'instructions');
-    body = <GuideDetail test={screen.testId} lang={lang} lock={measurementNotice} />;
+    body = (
+      <GuideDetail
+        test={screen.testId}
+        lang={lang}
+        lock={measurementNotice}
+        browse={(testId) => {
+          navigation.scroll.current?.scrollTo({ y: 0, animated: false });
+          setScreen({ id: 'guide-detail', testId });
+        }}
+      />
+    );
   } else if (screen.id === 'home') {
     body = (
       <View style={styles.stack}>
@@ -2351,8 +2363,16 @@ export default function ClinicApp() {
     <View
       style={[
         styles.root,
-        ['home', 'patient', 'form', 'history', 'deleted', 'replay'].includes(screen.id) &&
-          styles.home,
+        [
+          'home',
+          'patient',
+          'form',
+          'history',
+          'deleted',
+          'replay',
+          'tutorial',
+          'guide-detail',
+        ].includes(screen.id) && styles.home,
         screen.id === 'patients' && styles.whitePage,
       ]}
     >

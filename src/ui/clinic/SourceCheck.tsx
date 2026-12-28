@@ -1,16 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  AccessibilityInfo,
   AppState,
   BackHandler,
   PermissionsAndroid,
   Platform,
   ScrollView,
   StyleSheet,
-  Text,
   View,
   useWindowDimensions,
 } from 'react-native';
-import { BackHeader, HomeAction, LockedNotice, faces } from './Visual';
+import { BackHeader } from './Visual';
+import { useSectionScroll } from './navigation';
+import {
+  SourceBusy,
+  SourceButton,
+  SourceChoices,
+  SourceLock,
+  SourceNotice,
+} from './SourceControls';
+import { SourcePreview } from './SourcePreview';
+import { SourceResult, type ExportState } from './SourceResult';
+import { clinicColors as c } from './clinicTheme';
 import type { Lang } from '../../clinic/types';
 import { getCamera2Capabilities } from '../../camera/camera2Probe';
 import { collectFixedModes, type FixedMode } from '../../camera/fixedModes';
@@ -26,9 +37,8 @@ import {
   interruptSourceCheck,
 } from '../../camera/livePreview';
 import { deleteSourceFile, cleanAbandonedSourceFiles } from '../../camera/temporaryRecording';
-import { fileRateText } from '../../camera/fileRate';
 import { exportTechnicalReport } from '../../camera/batch3Diagnostics';
-import { PROBE_SECONDS, type SourceTiming } from '../../camera/sourceTiming';
+import type { SourceTiming } from '../../camera/sourceTiming';
 import {
   matchesPreview,
   ProbeCleanupFailure,
@@ -39,25 +49,23 @@ import {
 import { usePreviewCapture } from '../hooks/usePreviewCapture';
 import { useEyeAnalysisAwake } from '../hooks/useEyeAnalysisAwake';
 import { isPreviewViewAvailable } from '../components/LiveCameraPreviewView';
-import CameraCapturePanel from '../components/CameraCapturePanel';
-import {
-  CameraButton,
-  CameraDetails,
-  CameraProgress,
-  cameraColors as c,
-} from '../components/CameraUI';
-
 type Stage = 'idle' | 'permission' | 'capture' | 'inspect' | 'export';
 export default function SourceCheck({ lang, back }: { lang: Lang; back: () => void }) {
   const vi = lang === 'vi';
   const tx = (en: string, vn: string) => (vi ? vn : en);
   const camera = usePreviewCapture(true);
-  const { width, height, fontScale } = useWindowDimensions();
-  const scroll = useRef<ScrollView>(null);
+  const { width, fontScale } = useWindowDimensions();
+  const { scroll, remember, reveal } = useSectionScroll();
   const [mode, choose] = useState<FixedMode | null>(null);
   const [stage, setStage] = useState<Stage>('idle');
   const [report, setReport] = useState<SourceTiming | null>(null);
   const [notice, setNotice] = useState('');
+  const [exportState, setExportState] = useState<ExportState>(null);
+  const lastLens = useRef<Lens | null>(null);
+  const frontButton = useRef<View>(null);
+  const rearButton = useRef<View>(null);
+  const stopped = useRef(false);
+  const [discarded, setDiscarded] = useState(false);
   const [cleanupFailed, setCleanupFailed] = useState(false);
   const busy = useRef(false);
   const exporting = useRef(false);
@@ -146,6 +154,11 @@ export default function SourceCheck({ lang, back }: { lang: Lang; back: () => vo
   async function prepare(lens: Lens) {
     if (busy.current || mode || camera.stage !== 'closed' || cleanupFailed) return;
     busy.current = true;
+    scroll.current?.scrollTo({ y: 0, animated: false });
+    remember(0);
+    lastLens.current = lens;
+    setDiscarded(false);
+    setExportState(null);
     const id = ++generation.current;
     setReport(null);
     setNotice('');
@@ -167,10 +180,15 @@ export default function SourceCheck({ lang, back }: { lang: Lang; back: () => vo
       if (cancelled(id)) return;
       if (status !== PermissionsAndroid.RESULTS.GRANTED) {
         setNotice(
-          tx(
-            'Camera permission is required to check the lens.',
-            'Cần cấp quyền camera để kiểm tra.',
-          ),
+          status === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN
+            ? tx(
+                'Camera permission is off. Allow camera access in the app settings on this phone, then choose a camera again.',
+                'Quyền camera đang tắt. Bật quyền này trong Cài đặt ứng dụng trên máy rồi chọn lại camera.',
+              )
+            : tx(
+                'Camera permission is required. Choose a camera again to retry.',
+                'Cần cấp quyền camera. Chọn lại camera để thử lại.',
+              ),
         );
         return;
       }
@@ -211,7 +229,7 @@ export default function SourceCheck({ lang, back }: { lang: Lang; back: () => vo
     const id = ++generation.current;
     setReport(null);
     setNotice('');
-    scroll.current?.scrollTo({ y: 0, animated: false });
+    stopped.current = false;
     setStage('capture');
     try {
       const data = await runSourceProbe(mode, {
@@ -255,6 +273,7 @@ export default function SourceCheck({ lang, back }: { lang: Lang; back: () => vo
       busy.current = false;
       if (alive.current) {
         choose(null);
+        setDiscarded(stopped.current);
         setStage('idle');
       }
     }
@@ -264,327 +283,173 @@ export default function SourceCheck({ lang, back }: { lang: Lang; back: () => vo
     if (!report || busy.current || mode || cleanupFailed) return;
     busy.current = true;
     exporting.current = true;
+    setExportState(null);
     setStage('export');
     const id = ++generation.current;
     try {
       const saved = await exportTechnicalReport(JSON.stringify(report));
-      if (saved && alive.current && generation.current === id)
-        setNotice(tx('Timing file saved.', 'Đã lưu tệp số liệu.'));
+      if (alive.current && generation.current === id) setExportState(saved ? 'saved' : 'cancelled');
     } catch {
-      if (alive.current && generation.current === id)
-        setNotice(tx('Could not save the timing file.', 'Không lưu được tệp số liệu.'));
+      if (alive.current && generation.current === id) setExportState('failed');
     } finally {
       exporting.current = false;
       busy.current = false;
       if (alive.current) setStage('idle');
     }
   }
-  const rear = mode?.lensFacing === 'BACK';
   const idle = stage === 'idle' && camera.stage === 'closed';
   const canChoose = idle && !mode && !cleanupFailed;
+  const compact = width / fontScale < 280;
   const leave = () => {
     cancel();
     back();
   };
-  // Never pin a tall consent block over a small preview. In large type or
-  // landscape, the full explanation and its action scroll together. Stop
-  // and close remain outside the scroll area in every orientation.
-  const short = height < 560 || fontScale > 1.35 || width / fontScale < 272;
-  const ready = rear && stage === 'idle' && camera.stage === 'preview' && !cleanupFailed;
-  const sampleAction = ready ? (
-    <View style={s.sample}>
-      <Text style={s.consent} testID="source-consent">
-        {tx(
-          'Silent video stays on this phone. Deleted when done or cancelled.',
-          'Video không tiếng chỉ lưu tạm trên máy. Xóa khi xong hoặc hủy.',
-        )}
-      </Text>
-      <CameraButton
-        title={tx('Record 10 s for check', 'Ghi mẫu 10 giây')}
-        onPress={() => void inspect()}
-        testID="capture-start"
-      />
-    </View>
-  ) : null;
+  const closeOrDiscard = () => {
+    stopped.current = stage === 'capture' || stage === 'inspect';
+    cancel();
+  };
+  useEffect(() => {
+    if (!canChoose || !lastLens.current || report || notice || discarded) return;
+    const target = lastLens.current === 'FRONT' ? frontButton : rearButton;
+    const id = requestAnimationFrame(() => {
+      if (target.current) {
+        target.current.focus();
+        AccessibilityInfo.sendAccessibilityEvent?.(target.current, 'focus');
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [canChoose, report, notice, discarded]);
+
+  if (mode && stage !== 'inspect' && !cleanupFailed) {
+    return (
+      <View testID="source-check" style={s.root}>
+        <SourcePreview
+          lang={lang}
+          mode={mode}
+          camera={camera}
+          capturing={stage === 'capture'}
+          ready={mode.lensFacing === 'BACK' && stage === 'idle' && camera.stage === 'preview'}
+          record={() => void inspect()}
+          close={closeOrDiscard}
+        />
+      </View>
+    );
+  }
+  const checking = stage === 'inspect' && !!mode;
+  const interrupted = (stage === 'capture' || stage === 'inspect') && !mode;
   return (
     <View testID="source-check" style={s.root}>
-      {!mode && stage !== 'capture' && stage !== 'inspect' && (
+      {(!checking || cleanupFailed) && (
         <BackHeader
-          onBack={leave}
-          label={tx('Back', 'Quay lại')}
-          title={tx('Camera check', 'Kiểm tra camera')}
           testID="source-back"
+          silent
+          title={compact ? 'Camera' : tx('Camera check', 'Kiểm tra camera')}
+          label={tx('Back', 'Quay lại')}
+          onBack={leave}
         />
       )}
       <ScrollView
         ref={scroll}
         testID="source-scroll"
-        key={mode?.lensFacing ?? 'choice'}
+        scrollEventThrottle={16}
+        onScroll={(event) => remember(event.nativeEvent.contentOffset.y)}
         style={s.root}
         contentContainerStyle={s.stack}
         keyboardShouldPersistTaps="handled"
       >
-        <LockedNotice testID="native-lock">
-          {tx(
-            'Measurement locked. 240 original FPS are unverified.',
-            'Đo đang khóa. Chưa xác minh 240 FPS gốc.',
-          )}
-        </LockedNotice>
+        <SourceLock lang={lang} />
         {cleanupFailed ? (
-          <Text accessibilityRole="alert" style={s.error}>
-            {tx(
+          <SourceNotice
+            testID="source-cleanup-error"
+            message={tx(
               'Could not verify removal of the temporary video. Stop here and reopen the app to retry cleanup.',
               'Chưa xác nhận xóa được video tạm. Dừng tại đây và mở lại ứng dụng để thử dọn tệp.',
             )}
-          </Text>
-        ) : mode && stage !== 'inspect' ? (
+          />
+        ) : checking ? (
+          <SourceBusy
+            title={tx('Checking frames on this phone…', 'Đang kiểm tra khung hình…')}
+            detail={tx(
+              'The camera is closed. The temporary sample will be deleted after this check.',
+              'Camera đã đóng. Mẫu tạm sẽ được xóa sau khi kiểm tra.',
+            )}
+          />
+        ) : interrupted ? (
+          <SourceBusy title={tx('Discarding the sample…', 'Đang hủy mẫu…')} />
+        ) : (
           <>
-            {rear ? (
-              <View style={s.intro}>
-                <Text style={s.lens} accessibilityRole="header">
-                  {tx('Rear camera', 'Camera sau')}
-                </Text>
-                {stage !== 'capture' && (
-                  <Text style={s.body}>
-                    {tx(
-                      'Keep the phone upright beside the Mac. Frame both eyes and a moving reference with independent timing.',
-                      'Cố định máy dọc cạnh Mac. Đặt cả hai mắt và vật chuyển động có mốc thời gian độc lập trong khung.',
-                    )}
-                  </Text>
-                )}
-              </View>
-            ) : (
-              <View style={s.intro}>
-                <Text style={s.lens} accessibilityRole="header">
-                  {tx(
-                    'Front camera. Align your eyes only. No video is recorded.',
-                    'Camera trước. Chỉ căn mắt, không quay video.',
-                  )}
-                </Text>
-                <Text style={s.body} testID="source-mirror">
-                  {tx(
-                    'Mirrored preview. Eye sides are unverified.',
-                    'Ảnh phản chiếu như gương. Chưa xác minh bên mắt.',
-                  )}
-                </Text>
-              </View>
-            )}
-            <CameraCapturePanel
-              lang={lang}
-              camera={camera}
-              modes={[mode]}
-              selectedIndex={0}
-              onSelect={() => {}}
-              sourceCheck={{
-                previewWidth: Math.max(
-                  120,
-                  Math.min(
-                    340,
-                    ((height - (rear ? 445 : 410) - Math.max(0, fontScale - 1) * 130) * 9) / 16,
-                  ),
-                ),
-              }}
-              previewAspect={
-                mode.sensorOrientation === 90 || mode.sensorOrientation === 270 ? 9 / 16 : 16 / 9
-              }
-              phase="analyzing"
-              duration={PROBE_SECONDS}
-              busy={stage === 'capture'}
-              requireFace={!rear}
-              onCapture={() => {}}
-            />
-            {short && sampleAction}
-          </>
-        ) : stage === 'inspect' ? (
-          <>
-            <CameraProgress
-              title={tx('Checking frames on this phone…', 'Đang kiểm tra từng khung trên máy…')}
-            />
-          </>
-        ) : !canChoose && stage !== 'export' ? (
-          <CameraProgress title={tx('Preparing camera…', 'Đang chuẩn bị camera…')} />
-        ) : null}
-        {report && !cleanupFailed && (
-          <View style={s.card} testID="source-results">
-            <Text style={s.subtitle}>{tx('Local file only', 'Chỉ số liệu tệp trên máy')}</Text>
-            <Text style={s.value}>{fileRateText(report.decodedIntervalsPerDeviceSecond)} FPS</Text>
-            <Text style={s.body}>
-              {tx(
-                'Decoded frame intervals per second of recording. The Web has not received frames.',
-                'Số khoảng giữa khung giải mã trên mỗi giây ghi thực tế. Web chưa nhận khung nào.',
-              )}
-            </Text>
-            <Text style={s.body}>
-              {tx('Suspected repeats', 'Cặp nghi lặp')}{' '}
-              {report.completePairEvidence ? report.nearDuplicateCandidates : '—'}
-            </Text>
-            <Text style={s.body}>
-              {tx('Both eye regions found', 'Mẫu thấy đủ hai vùng mắt')}{' '}
-              {report.sampledEyes.total > 0
-                ? report.sampledEyes.usable + '/' + report.sampledEyes.total
-                : '—'}
-            </Text>
-            <Text style={s.lock}>
-              {tx(
-                'Original exposure timing and eye identity remain unverified. No transfer or measurement.',
-                'Chưa xác minh thời điểm phơi sáng và bên mắt. Không truyền hình hoặc mở đo.',
-              )}
-            </Text>
-            {(!report.mediaConsistent ||
-              !report.cameraCountsAgree ||
-              !report.withinDeviceClock) && (
-              <Text style={s.error}>
-                {tx(
-                  'Camera and file timing could not be reconciled.',
-                  'Không đối chiếu được mốc thời gian của camera và tệp.',
-                )}
-              </Text>
-            )}
-            {(!report.noRepeatFlags || !report.sampledEyes.complete) && (
-              <Text style={s.error}>
-                {tx(
-                  'Cannot establish distinct frames and two visible eye regions throughout.',
-                  'Chưa xác nhận đủ khung mới và hai vùng mắt trong toàn bộ mẫu.',
-                )}
-              </Text>
-            )}
-            {report.rateBelowOrUnknown240 && (
-              <Text style={s.error}>
-                {report.rateBelowOrUnknown120
-                  ? tx(
-                      'Local rates are below 120 FPS or incomplete.',
-                      'Tốc độ trên máy dưới 120 FPS hoặc thiếu số liệu.',
-                    )
-                  : tx('The local sample does not meet 240 FPS.', 'Mẫu trên máy chưa đạt 240 FPS.')}
-              </Text>
-            )}
-            <CameraDetails title={tx('Timing details', 'Thông tin kỹ thuật')}>
-              {(
-                [
-                  ['Camera2', report.camera2Reported],
-                  [tx('Callbacks', 'Lần nhận phản hồi'), report.callbackArrival],
-                  [tx('Encoded', 'Mã hóa'), report.encoded],
-                  [tx('Decoded', 'Giải mã'), report.decoded],
-                ] as const
-              ).map(([label, value]) => (
-                <Text key={label} style={s.body}>
-                  {label} {fileRateText(value?.rate ?? null)} FPS {tx('Max gap', 'Ngắt dài nhất')}{' '}
-                  {value ? Math.ceil(value.longestGapMs * 100) / 100 : '—'} ms
-                </Text>
-              ))}
-              <Text style={s.body}>
-                {tx(
-                  'No images, audio, names, device identifiers or file paths in the JSON. Save locally only.',
-                  'Tệp JSON không chứa ảnh, âm thanh, tên, định danh máy hoặc đường dẫn. Chỉ lưu trên máy.',
-                )}
-              </Text>
-              <CameraButton
-                title={tx('Save timing file', 'Lưu số liệu kỹ thuật')}
-                onPress={() => void save()}
-                testID="source-save"
-                disabled={!idle}
+            {report && (
+              <SourceResult
+                lang={lang}
+                report={report}
+                reveal={reveal}
+                onSave={() => void save()}
+                saving={stage === 'export'}
+                outcome={exportState}
               />
-            </CameraDetails>
-          </View>
-        )}
-        {notice && (
-          <Text
-            accessibilityLiveRegion="polite"
-            testID="source-notice"
-            style={report ? s.body : s.error}
-          >
-            {notice}
-          </Text>
-        )}
-        {canChoose && (
-          <>
-            <Text style={s.body}>
-              {tx(
-                'Technical preview for the device owner. Do not test patients. No charts are used.',
-                'Bản thử kỹ thuật dành cho chủ máy. Không thử trên bệnh nhân, không dùng hồ sơ.',
-              )}
-            </Text>
-            <HomeAction
-              type="front"
-              title={tx('Open front camera', 'Mở camera trước')}
-              detail={tx('Align your eyes only. No recording.', 'Chỉ căn mắt, không ghi hình.')}
-              onPress={() => void prepare('FRONT')}
-              testID="source-front"
-            />
-            <HomeAction
-              type="rear"
-              title={tx('Open rear camera', 'Mở camera sau')}
-              detail={tx(
-                'Check 720p240 mode. A second tap records a silent 10 s sample.',
-                'Kiểm tra chế độ 720p240. Bấm lần nữa mới ghi mẫu 10 giây không tiếng.',
-              )}
-              testID="source-rear"
-              onPress={() => void prepare('BACK')}
-            />
+            )}
+            {!!notice && <SourceNotice message={notice} />}
+            {discarded && !notice && (
+              <SourceNotice
+                kind="info"
+                message={tx('Stopped. No result was saved.', 'Đã dừng. Không lưu kết quả.')}
+              />
+            )}
+            {canChoose ? (
+              <SourceChoices
+                lang={lang}
+                choose={(lens) => void prepare(lens)}
+                compact={compact}
+                again={!!report}
+                focus={(lens) => (lens === 'FRONT' ? frontButton : rearButton)}
+              />
+            ) : (
+              !report && (
+                <SourceBusy
+                  title={
+                    stage === 'permission'
+                      ? tx('Preparing camera…', 'Đang chuẩn bị camera…')
+                      : tx('Closing camera…', 'Đang đóng camera…')
+                  }
+                />
+              )
+            )}
           </>
         )}
       </ScrollView>
-      {(mode || stage === 'capture' || stage === 'inspect') && (
+      {checking && !cleanupFailed && (
         <View style={s.footer}>
-          {!short && sampleAction}
-          {stage === 'capture' || stage === 'inspect' ? (
-            <CameraButton
-              title={tx('Stop and discard', 'Dừng và hủy mẫu')}
-              tone="danger"
-              testID={stage === 'capture' ? 'capture-stop' : 'source-discard'}
-              onPress={stage === 'inspect' ? leave : cancel}
-            />
-          ) : (
-            <CameraButton
-              title={tx('Close camera', 'Đóng camera')}
-              tone="secondary"
-              testID="source-close"
-              onPress={cancel}
-            />
-          )}
+          <SourceButton
+            testID="source-discard"
+            label={tx('Stop and discard', 'Dừng và hủy mẫu')}
+            tone="stop"
+            onPress={closeOrDiscard}
+          />
         </View>
       )}
     </View>
   );
 }
+
 const s = StyleSheet.create({
-  root: { flex: 1 },
-  intro: { gap: 5 },
-  lens: { fontSize: 17, fontFamily: faces.bold, color: c.ink },
-  sample: { gap: 4 },
-  consent: { fontSize: 14, lineHeight: 20, fontFamily: faces.semi, color: c.ink },
+  root: { flex: 1, backgroundColor: c.background },
   stack: {
-    gap: 10,
-    padding: 16,
-    paddingBottom: 22,
+    gap: 13,
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 28,
     width: '100%',
     maxWidth: 620,
     alignSelf: 'center',
   },
   footer: {
+    paddingVertical: 8,
     paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 20,
-    gap: 2,
+    backgroundColor: 'white',
     borderTopWidth: 1,
-    borderTopColor: c.border,
-    backgroundColor: '#FFF',
+    borderColor: c.border,
     width: '100%',
     maxWidth: 620,
     alignSelf: 'center',
   },
-  card: { gap: 10, padding: 16, backgroundColor: '#FFF', borderRadius: 18 },
-  subtitle: { fontSize: 18, fontFamily: faces.bold, color: c.ink },
-  value: { fontSize: 29, fontFamily: faces.bold, color: c.primary, fontVariant: ['tabular-nums'] },
-  body: { fontFamily: faces.regular, fontSize: 15, lineHeight: 22, color: c.muted },
-  lock: {
-    fontSize: 15,
-    fontFamily: faces.semi,
-    lineHeight: 22,
-    color: c.ink,
-    backgroundColor: c.soft,
-    padding: 12,
-    borderRadius: 12,
-  },
-  error: { fontFamily: faces.semi, fontSize: 15, lineHeight: 22, color: c.danger },
 });

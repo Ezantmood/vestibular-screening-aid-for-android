@@ -25,7 +25,12 @@ try {
       return route.abort();
     });
     const get = (id) => page.getByTestId(id),
-      click = (id) => get(id).click();
+      click = async (id) => {
+        if (/^(source|capture)-/.test(id)) {
+          assert.equal(await get(id).getAttribute('data-quiet'), 'yes', id);
+        }
+        await get(id).click();
+      };
     const read = () => page.evaluate(() => window.lab);
     const variant = (name) =>
       page.evaluate((v) => {
@@ -50,6 +55,7 @@ try {
     const assertSafe = async () => {
       assert.deepEqual(errors, []);
       assert.deepEqual(requests, []);
+      assert.equal((await read()).played, 0);
       assert.ok(await page.evaluate(() => window.old === JSON.stringify(window.data.sessions)));
       assert.doesNotMatch(
         await page.locator('body').innerText(),
@@ -60,6 +66,7 @@ try {
       );
     };
     const enter = async () => {
+      assert.equal(await get('home-camera').getAttribute('data-quiet'), 'yes');
       await page
         .getByRole('button', { name: vi ? 'Kiểm tra camera' : 'Camera check', exact: true })
         .click();
@@ -112,6 +119,12 @@ try {
       await click('source-rear');
       await page.getByText(vi ? /Cần cấp quyền/ : /permission is required/).waitFor();
       await page.evaluate(() => {
+        window.lab.blocked = true;
+      });
+      await click('source-front');
+      await page.getByText(vi ? /Cài đặt ứng dụng/ : /app settings/).waitFor();
+      assert.equal((await read()).opened.length, 0);
+      await page.evaluate(() => {
         window.lab.grant = true;
       });
       await variant('variable');
@@ -120,7 +133,12 @@ try {
       assert.equal((await read()).opened.length, 0);
       await variant('normal');
       await click('source-front');
-      await page.getByText(vi ? /Camera trước\. Chỉ/ : /Front camera\. Align/).waitFor();
+      assert.equal(await get('source-lens').innerText(), vi ? 'Camera trước' : 'Front camera');
+      assert.equal(await get('source-state').innerText(), vi ? 'Không ghi' : 'No recording');
+      assert.match(
+        await get('source-mirror').innerText(),
+        vi ? /Chỉ căn mắt.*chưa xác minh bên mắt/i : /Alignment only.*eye sides unverified/i,
+      );
       await page.waitForFunction(() => window.lab.opened.length === 1);
       assert.equal(await get('capture-start').count(), 0);
       assert.equal((await read()).recorded, 0);
@@ -163,6 +181,11 @@ try {
       await fullyVisible('source-close');
       await fullyVisible('capture-start');
       await assertSafe();
+      assert.equal(await get('source-state').innerText(), vi ? 'Chưa ghi' : 'Not recording');
+      assert.match(
+        await get('source-consent').innerText(),
+        vi ? /không tiếng.*Xóa khi xong hoặc hủy/ : /Silent video.*Deleted when done or cancelled/,
+      );
       await page.screenshot({ path: root + '/' + lang + '-rear.png' });
       assert.equal((await read()).recorded, 0);
       if (vi)
@@ -173,10 +196,12 @@ try {
       await fullyVisible('source-close');
       await click('capture-start');
       await fullyVisible('capture-stop');
+      assert.equal(await get('source-state').innerText(), vi ? 'Đếm ngược' : 'Countdown');
       assert.match(await get('capture-preview-box').innerText(), /^\s*[123]\s*$/);
       await page.screenshot({ path: root + '/' + lang + '-stop.png' });
       await click('capture-stop');
       await get('source-rear').waitFor();
+      assert.match(await get('source-notice').innerText(), vi ? /Đã dừng/ : /Stopped/);
       assert.equal((await read()).recorded, 0);
       if (lang === 'en') {
         for (const kind of [
@@ -193,6 +218,7 @@ try {
           if (kind === 'manual') {
             await page.waitForFunction(() => window.lab.files.length === 1);
             await get('source-recorder-status').waitFor();
+            assert.equal(await get('source-state').innerText(), 'Recording');
             await fullyVisible('capture-stop');
             await click('capture-stop');
           }
@@ -216,14 +242,30 @@ try {
             await get('source-discard').waitFor();
             await click('source-discard');
             await page.waitForFunction(() => window.lab.files.length === 0);
+            await get('source-busy')
+              .getByText(/Discarding/)
+              .waitFor();
+            assert.equal(await get('source-rear').count(), 0);
             await page.evaluate(() => window.finishInspect());
-            await enter();
+            await get('source-notice')
+              .getByText(/Stopped/)
+              .waitFor();
+            assert.equal(await get('native-home-lock').count(), 0);
           }
           await get('source-rear').waitFor();
           assert.equal(await get('source-results').count(), 0);
           assert.equal((await read()).files.length, 0);
           await assertSafe();
         }
+        await variant('incomplete');
+        await click('source-rear');
+        await click('capture-start');
+        await get('source-results').waitFor();
+        assert.equal(await get('source-file-rate').innerText(), '—');
+        assert.match(await get('source-results').innerText(), /missing timestamps/i);
+        assert.equal((await read()).files.length, 0);
+        assert.equal((await read()).exports.length, 0);
+        await assertSafe();
       }
       await variant('normal');
       await click('source-rear');
@@ -231,10 +273,46 @@ try {
       await get('source-results').waitFor();
       assert.equal((await read()).files.length, 0);
       assert.equal((await read()).exports.length, 0);
-      await page.getByText(vi ? 'Thông tin kỹ thuật' : 'Timing details', { exact: true }).click();
+      assert.equal(await get('source-details').getAttribute('aria-expanded'), 'false');
+      assert.equal(await get('source-save').count(), 0);
+      assert.match(
+        await get('source-results').innerText(),
+        vi ? /Đã xóa video tạm/ : /Temporary video deleted/,
+      );
+      assert.match(await get('source-results').innerText(), /—/);
+      await click('source-details');
+      await get('source-timings').waitFor();
+      if (!vi) {
+        await page.waitForFunction(
+          () =>
+            document.querySelector('[data-testid="source-save"]').getBoundingClientRect().bottom <=
+            innerHeight + 1,
+        );
+        await fullyVisible('source-save');
+        await fullyVisible('source-details');
+      }
+      await click('source-details');
+      assert.equal(await get('source-save').count(), 0);
+      await click('source-details');
+      if (lang === 'en') {
+        await variant('export-error');
+        await click('source-save');
+        await page.getByText(/Could not save the timing file/).waitFor();
+        await assertSafe();
+        await variant('export-cancel');
+        await click('source-save');
+        await page.getByText(/Save cancelled/).waitFor();
+        assert.equal((await read()).exports.length, 0);
+        await variant('normal');
+      }
       await click('source-save');
       await page.waitForFunction(() => window.lab.exports.length === 1);
       await page.getByText(vi ? /Đã lưu tệp số liệu/ : /Timing file saved/).waitFor();
+      await page.waitForFunction(
+        () =>
+          document.querySelector('[data-testid="source-notice"]').getBoundingClientRect().bottom <=
+          innerHeight + 1,
+      );
       const {
         exports: [report],
       } = await read();

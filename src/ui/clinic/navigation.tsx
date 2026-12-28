@@ -16,45 +16,18 @@ export function useReturnRow(id?: string) {
   return id && destination?.row === id ? destination.target : undefined;
 }
 
-// Keep only screen IDs, scroll offsets and row keys. Resolve any record from
-// the current account's active vault on every render, including a return.
-export function useScreenTrail<T>(screen: T, change: (value: T) => void) {
+export type RevealSection = (target: RefObject<View | null>) => void;
+
+// Move just enough to show an expanded section. Keep its heading visible
+// when a large font makes the full section taller than a page.
+export function useSectionScroll() {
   const scroll = useRef<ScrollView>(null);
-  const destination = useRef<View>(null);
   const offset = useRef(0);
-  const [trail, setTrail] = useState<(ReturnPoint & { screen: T })[]>([]);
-  const [restore, setRestore] = useState<ReturnPoint | null>(null);
-  const push = (next: T, row?: string) => {
-    const point = { screen, row, y: offset.current };
-    setTrail((prev) => [...prev, point]);
-    setRestore(null);
-    offset.current = 0;
-    change(next);
-  };
-  const back = useCallback(() => {
-    const destination = trail.at(-1);
-    if (!destination) return;
-    setTrail(trail.slice(0, -1));
-    setRestore(destination);
-    offset.current = destination.y;
-    change(destination.screen);
-  }, [change, trail]);
-  const reset = useCallback(
-    (next: T) => {
-      setTrail([]);
-      setRestore(null);
-      offset.current = 0;
-      change(next);
-    },
-    [change],
-  );
-  const remember = (y: number) => {
+  const remember = useCallback((y: number) => {
     offset.current = Math.max(0, y);
-  };
+  }, []);
   const currentY = () => offset.current;
-  // Scroll only as far as needed to show the newly opened row and its history.
-  // Keep the name on screen if there is more than a page of history.
-  const reveal = (target: RefObject<View | null>) => {
+  const reveal: RevealSection = (target) => {
     const page = scroll.current;
     const row = target.current;
     if (!page || !row) return;
@@ -68,6 +41,40 @@ export function useScreenTrail<T>(screen: T, change: (value: T) => void) {
       });
     });
   };
+  return { scroll, currentY, remember, reveal };
+}
+
+// Keep only screen IDs, scroll offsets and row keys. Resolve any record from
+// the current account's active vault on every render, including a return.
+export function useScreenTrail<T>(screen: T, change: (value: T) => void) {
+  const { scroll, currentY, remember, reveal } = useSectionScroll();
+  const destination = useRef<View>(null);
+  const [trail, setTrail] = useState<(ReturnPoint & { screen: T })[]>([]);
+  const [restore, setRestore] = useState<ReturnPoint | null>(null);
+  const push = (next: T, row?: string) => {
+    const point = { screen, row, y: currentY() };
+    setTrail((prev) => [...prev, point]);
+    setRestore(null);
+    remember(0);
+    change(next);
+  };
+  const back = useCallback(() => {
+    const destination = trail.at(-1);
+    if (!destination) return;
+    setTrail(trail.slice(0, -1));
+    setRestore(destination);
+    remember(destination.y);
+    change(destination.screen);
+  }, [change, trail, remember]);
+  const reset = useCallback(
+    (next: T) => {
+      setTrail([]);
+      setRestore(null);
+      remember(0);
+      change(next);
+    },
+    [change, remember],
+  );
   return {
     push,
     back,

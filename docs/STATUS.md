@@ -22,15 +22,17 @@ profiles clears it. A changed NPC example hides the old distance and PDF until
 applied. The approved two-colour balance mark is the default on both Web
 sites and their PDF charts. Custom clinic logos are preserved.
 
-Android UI phase 4 remains under review. The first B + C revision opens
-straight to two actions after sign-in. Find records lists all permitted active
-records, filters by name or ID, and opens one history inline. New records
-start with name and birth date. The selected name and ID or birth date stay
-visible on detail and review screens. Guide, camera and optional navigation
-audio refinements await later reviews. The approved colour mark remains the
-default on Android and in reports. Run `npm run test:android-ui` for simulated
-navigation, account isolation, 48 dp targets, both languages and 200% text.
-The Redmi upgrade, keyboard, TalkBack and camera timing need device checks.
+Android UI phase 4 is under review. B + C revision 1 is approved. Find records
+lists permitted active records, filters by name or ID and opens history inline.
+New records start with name and birth date. Detail and review retain identity.
+Revision 2 awaits owner review. Six collapsed guides and a separate NPC have
+playback and manual steps. Camera controls are silent. Front alignment and a
+separately started 10 s rear sample stay outside records and PDF. Unconfirmed
+deletion blocks retry and export. Settings and optional navigation sounds are
+pending. The approved colour mark stays on Android and reports.
+Run `npm run test:android-ui` and `npm run test:android-source` for simulated
+navigation, 48 dp targets, both languages, 200% text and camera interruptions.
+Redmi upgrade, keyboard, TalkBack, audio and camera timing need device checks.
 
 Run `npm run web` for the loopback-only simulation. This separate browser
 entry has no dependency on Camera2, credentials or record storage. Use

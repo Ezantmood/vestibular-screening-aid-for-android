@@ -154,17 +154,20 @@ async function check(browser, engine, options) {
   }
   async function eyes() {
     await page.waitForFunction(() => typeof window.frame === 'function' && window.lab.mirror);
-    for (const [index, positions] of [
+    for (const [index, positions, condition] of [
       [0, [0.29, 0.71]],
       [1, [0.71, 0.29]],
-      [2, [0.29, null]],
-      [3, [null, 0.71]],
-      [4, [0.71, null]],
-      [5, [null, 0.29]],
-      [6, [null, null]],
+      [2, [0.29, 0.71], 'stable'],
+      [3, [0.29, 0.71], 'dark'],
+      [4, [0.29, 0.71], 'clipped'],
+      [5, [0.29, null]],
+      [6, [null, 0.71]],
+      [7, [0.71, null]],
+      [8, [null, 0.29]],
+      [9, [null, null]],
     ]) {
       await page.evaluate(
-        ([i, [left, right]]) => {
+        ([i, [left, right], condition]) => {
           window.frame({
             frameSequence: i + 1,
             sampleStatus: 'face',
@@ -172,7 +175,8 @@ async function check(browser, engine, options) {
             bitmapWidth: 180,
             bitmapHeight: 320,
             faceFound: true,
-            faceLeft: 0.14,
+            dark: condition === 'dark',
+            faceLeft: condition === 'clipped' ? 0.01 : 0.14,
             faceRight: 0.86,
             faceTop: 0.23,
             faceBottom: 0.77,
@@ -186,7 +190,7 @@ async function check(browser, engine, options) {
             rightPupilY: right === null ? null : 0.45,
           });
         },
-        [index, positions],
+        [index, positions, condition],
       );
       const expected = positions.filter((x) => x !== null).sort();
       if (vi && !big && index === 0) {
@@ -214,8 +218,33 @@ async function check(browser, engine, options) {
       );
       assert.doesNotMatch(await text(), /mắt trái|mắt phải|left eye|right eye/i);
       await get('source-mirror').waitFor();
+      await get('source-signal').waitFor();
+      const green = await get('source-signal').evaluate(
+        (el) => getComputedStyle(el).backgroundColor === 'rgb(223, 243, 239)',
+      );
+      assert.equal(green, condition === 'stable', 'Only stable, well-lit framing can turn green');
       assert.equal(await get('capture-start').count(), 0);
     }
+    await page.evaluate(() =>
+      window.frame({
+        frameSequence: 11,
+        sampleAgeMs: 10,
+        sampleStatus: 'no-face',
+        dark: true,
+        faceFound: false,
+        bitmapWidth: 180,
+        bitmapHeight: 320,
+      }),
+    );
+    await get('source-hint')
+      .getByText(vi ? /Ánh sáng yếu/ : /Low light/)
+      .waitFor();
+    assert.equal(await get('source-eye-marker').count(), 0);
+    // A stale sample must not keep old guidance or markers on screen.
+    await get('source-eye-count').waitFor({ state: 'detached' });
+    await get('source-signal')
+      .getByText(vi ? /Đang chờ ảnh mới/ : /Waiting for a fresh image/)
+      .waitFor();
   }
   async function guides() {
     await click('home-guide');
@@ -225,6 +254,14 @@ async function check(browser, engine, options) {
     await get('guide-toggle').focus();
     await page.keyboard.press('Enter');
     await get('guide-okn').waitFor();
+    await page.waitForFunction(
+      (last) => {
+        const rect = document.querySelector('[data-testid="' + last + '"]').getBoundingClientRect();
+        return rect.bottom <= innerHeight + 1;
+      },
+      big ? 'guide-smooth-pursuit' : 'guide-okn',
+    );
+    await shape('expanded guide', ['guide-toggle', 'guide-smooth-pursuit']);
     await widths('guide');
     await auditScreen('guide');
     for (const test of [...exercises, 'npc']) {
@@ -236,6 +273,40 @@ async function check(browser, engine, options) {
       await get('guide-detail').waitFor();
       assert.equal(await get('source-check').count(), 0);
       assert.equal(await get('capture-start').count(), 0);
+      if (test === 'smooth-pursuit') {
+        assert.equal(await get('guide-prev').getAttribute('aria-disabled'), 'true');
+        if (!big) await click('guide-step-mode');
+        await get('guide-step').waitFor();
+        if (!big)
+          assert.equal(await get('guide-motion').innerText(), vi ? 'Bước tiếp' : 'Next step');
+        await click('guide-motion');
+        assert.match(await get('guide-step').innerText(), /2\/5/);
+        await click('guide-previous-step');
+        assert.match(await get('guide-step').innerText(), /1\/5/);
+        await widths('manual guide');
+        await auditScreen('manual guide');
+        await click('guide-next');
+        assert.match(await text(), /2 \/ 6/);
+        if (!big) {
+          await get('guide-step-mode').waitFor();
+          assert.equal(await get('guide-step').count(), 0);
+        }
+        await click('guide-prev');
+        assert.equal(await get('guide-prev').getAttribute('aria-disabled'), 'true');
+      }
+      if (test === 'npc') {
+        assert.equal(await get('guide-next').count(), 0);
+        assert.equal(await get('guide-prev').count(), 0);
+        if (!big) await click('guide-step-mode');
+        const x = async () => (await get('guide-target').boundingBox()).x;
+        const far = await x();
+        await click('guide-motion');
+        assert.ok((await x()) > far);
+        await click('guide-motion');
+        assert.equal(await x(), far);
+        await click('guide-motion');
+        assert.match(await get('guide-step').innerText(), /1\/3/);
+      }
       if (test === 'anti-saccade') {
         const dx = async (id) =>
           get(id).evaluate((node) => {
@@ -253,9 +324,20 @@ async function check(browser, engine, options) {
           await click('guide-motion');
           assert.ok((await dx('guide-target')) > 0);
           assert.ok((await dx('guide-look')) < 0);
+        } else {
+          await page.evaluate(() =>
+            window.dispatchEvent(new CustomEvent('stage', { detail: 'background' })),
+          );
+          await get('guide-motion')
+            .getByText(vi ? 'Phát minh họa' : 'Play illustration')
+            .waitFor();
+          await page.evaluate(() =>
+            window.dispatchEvent(new CustomEvent('stage', { detail: 'active' })),
+          );
         }
       }
       if (test === 'okn') {
+        assert.equal(await get('guide-next').getAttribute('aria-disabled'), 'true');
         await get('guide-left').waitFor();
         await click('guide-motion');
         if (big) {
@@ -633,26 +715,64 @@ async function check(browser, engine, options) {
     await click('settings-training');
     await page.waitForFunction(() => window.data.settingsByUid.test.demoMode);
     assert.equal(await get('settings-training').getAttribute('aria-checked'), 'true');
+    assert.equal(await get('source-settings').getAttribute('data-quiet'), 'yes');
+    const played = await page.evaluate(() => window.lab.played);
     await click('source-settings');
     assert.equal(await get('record-header').count(), 0);
     await widths('choose', ['native-lock']);
     await auditScreen('camera');
     await click('source-front');
     await eyes();
+    await widths('alignment', ['source-lens', 'source-close']);
+    await auditScreen('alignment');
     await click('source-close');
+    await active('source-front');
     await click('source-rear');
     await get('capture-start').waitFor();
     assert.equal(await page.evaluate(() => window.lab.recorded), 0);
     await widths('consent', ['source-close']);
+    await auditScreen('consent');
     await get('source-consent').waitFor();
     await page.setViewportSize({ width: 320, height: 640 });
     await get('capture-start').tap();
     await get('capture-stop').waitFor();
-    await shape('during capture', ['native-lock', 'capture-stop']);
+    await shape('during capture', [
+      'source-lens',
+      'native-lock',
+      'capture-preview-box',
+      'capture-stop',
+    ]);
     await page.setViewportSize({ width: 640, height: 320 });
-    await shape('landscape stop', ['capture-stop']);
+    await shape('landscape stop', ['native-lock', 'capture-stop']);
     await click('capture-stop');
     await get('source-front').waitFor();
+    if (big) {
+      await page.evaluate(() => {
+        window.lab.variant = 'manual';
+      });
+      await page.setViewportSize({ width: 300, height: 496 });
+      await click('source-rear');
+      await click('capture-start');
+      await get('capture-stop').waitFor();
+      const essential = [
+        'source-lens',
+        'source-state',
+        'native-lock',
+        'capture-preview-box',
+        'capture-stop',
+      ];
+      await shape('short countdown', essential);
+      await get('source-recorder-status').waitFor();
+      await shape('short recording', [...essential, 'source-recorder-status']);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await shape('large type recording', [...essential, 'source-recorder-status']);
+      await click('capture-stop');
+      await get('source-front').waitFor();
+      assert.equal(await get('source-results').count(), 0);
+      assert.equal(await page.evaluate(() => window.lab.files.length), 0);
+      await page.setViewportSize({ width: 640, height: 320 });
+    }
+    assert.equal(await page.evaluate(() => window.lab.played), played);
     await hardware();
     await active('source-settings');
     await back();

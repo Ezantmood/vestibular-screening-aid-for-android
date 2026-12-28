@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import type { FixedMode } from '../../camera/fixedModes';
 import { pupilStatusLabel, t } from '../../clinic/copy';
@@ -25,6 +25,12 @@ const hints: Record<FramingState, string> = {
   OFF_CENTER: 'Đưa khuôn mặt về giữa hai đường căn.',
   EYES_NOT_VISIBLE: 'Căn mặt trước; mở cả hai mắt và nhìn thẳng.',
   READY: 'Khuôn mặt đã sẵn sàng. Có thể bắt đầu quay.',
+};
+
+export type AlignmentFeedback = {
+  tracking: string | null;
+  hint: string | null;
+  aligned: boolean;
 };
 
 export default function CameraCapturePanel({
@@ -72,7 +78,10 @@ export default function CameraCapturePanel({
   paused?: boolean;
   diagnostics?: boolean;
   /** A front preview may only align. A rear probe may collect a temporary sample. */
-  sourceCheck?: { previewWidth: number };
+  sourceCheck?: {
+    previewWidth: number;
+    render: (preview: ReactNode, feedback: AlignmentFeedback) => ReactNode;
+  };
 }) {
   const mode = modes[selectedIndex];
   const readiness = useRef(new FramingReadiness(3));
@@ -160,6 +169,191 @@ export default function CameraCapturePanel({
             ? clinicHints.READY
             : t(lang, 'trackingAlignAgain'));
 
+  // Finding two pupils in one frame is not enough for a green alignment cue.
+  const aligned =
+    framing.ready &&
+    (!lang || camera.eyeReady === 'both') &&
+    (!sourceCheck || (!!sample && !sample.dark && camera.stage === 'preview'));
+  const preview = (
+    <View
+      style={[
+        styles.preview,
+        previewAspect != null ? { aspectRatio: previewAspect } : null,
+        sourceCheck
+          ? { alignSelf: 'center', width: sourceCheck.previewWidth, maxWidth: '100%', marginTop: 0 }
+          : null,
+      ]}
+      testID="capture-preview-box"
+      onLayout={(e) => setSize(e.nativeEvent.layout)}
+    >
+      {visible && mode ? (
+        <LiveCameraPreviewView
+          bufferWidth={mode.width}
+          bufferHeight={mode.height}
+          mirrorPreview={front}
+          onPreviewStatus={(event) => {
+            if (
+              ['surfaceReady', 'surfaceDestroyed', 'surfaceChanged'].includes(
+                event.nativeEvent.status,
+              )
+            ) {
+              resetPreview();
+            }
+          }}
+          onFramingSample={(event) => {
+            receiveSample(event.nativeEvent);
+          }}
+        />
+      ) : (
+        <View style={styles.placeholder}>
+          <Text style={styles.placeholderTitle}>
+            {lang
+              ? t(lang, processing ? 'processingVideo' : 'openCamera')
+              : processing
+                ? 'Video đã quay xong'
+                : 'Sẵn sàng căn khung'}
+          </Text>
+          {!lang && (
+            <Text style={styles.placeholderNote}>
+              {processing
+                ? 'Đang xử lý video đã lưu trên điện thoại.'
+                : 'Mở camera để xem trước và chỉnh vị trí khuôn mặt.'}
+            </Text>
+          )}
+        </View>
+      )}
+      {visible && (
+        <>
+          <View pointerEvents="none" style={styles.vertical} />
+          <View pointerEvents="none" style={styles.horizontal} />
+          {hasPreviewBounds &&
+            sample?.faceFound &&
+            sample.faceLeft !== null &&
+            sample.faceTop !== null &&
+            sample.faceRight !== null &&
+            sample.faceBottom !== null && (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.face,
+                  {
+                    left: sample.faceLeft * size.width,
+                    top: sample.faceTop * size.height,
+                    width: Math.max(0, sample.faceRight - sample.faceLeft) * size.width,
+                    height: Math.max(0, sample.faceBottom - sample.faceTop) * size.height,
+                    borderColor: aligned ? '#82E5BE' : '#FFD78A',
+                  },
+                ]}
+              />
+            )}
+          {/* Framing samples are already in display space. A mirrored preview
+                must not swap points or claim anatomical left/right. */}
+          {hasPreviewBounds &&
+            lang &&
+            sample?.faceFound &&
+            (!sourceCheck || front) &&
+            [
+              [sample.leftPupilX, sample.leftPupilY],
+              [sample.rightPupilX, sample.rightPupilY],
+            ].map(([x, y], eye) => {
+              const point = pupilPoint(x, y);
+              return point ? (
+                <View
+                  key={eye}
+                  testID={sourceCheck ? 'source-eye-marker' : undefined}
+                  pointerEvents="none"
+                  style={[
+                    styles.pupil,
+                    { left: size.width * point[0] - 4, top: size.height * point[1] - 4 },
+                  ]}
+                />
+              ) : null;
+            })}
+          {!sourceCheck && (
+            <View style={styles.badge}>
+              <Text style={styles.badgeText}>
+                {camera.stage === 'recording'
+                  ? (lang ? t(lang, 'testInProgress') : 'Đang quay') +
+                    ' ' +
+                    Math.min(camera.elapsed, duration).toFixed(1) +
+                    ' / ' +
+                    duration +
+                    's'
+                  : camera.stage === 'opening'
+                    ? lang === 'en'
+                      ? 'Opening camera'
+                      : 'Đang mở camera'
+                    : camera.stage === 'finishing'
+                      ? lang === 'en'
+                        ? 'Finishing'
+                        : 'Đang hoàn tất'
+                      : camera.stage === 'countdown'
+                        ? lang === 'en'
+                          ? 'Get ready'
+                          : 'Chuẩn bị'
+                        : lang && front
+                          ? faceReady
+                            ? vi
+                              ? 'Mặt đúng vị trí'
+                              : 'Face aligned'
+                            : vi
+                              ? 'Căn khuôn mặt'
+                              : 'Align your face'
+                          : ready
+                            ? 'SẴN SÀNG'
+                            : framing.settling
+                              ? 'GIỮ NGUYÊN VỊ TRÍ'
+                              : 'CĂN KHUÔN MẶT'}
+              </Text>
+              {tracking && (
+                <Text
+                  accessibilityLiveRegion="polite"
+                  style={[
+                    styles.badgeText,
+                    { color: camera.eyeReady === 'both' ? '#A7F3D0' : '#FDE68A' },
+                  ]}
+                >
+                  {tracking}
+                </Text>
+              )}
+            </View>
+          )}
+          {camera.stage === 'countdown' && (
+            <View style={styles.countdown} pointerEvents="none">
+              <Text
+                style={[
+                  styles.countdownText,
+                  sourceCheck && {
+                    fontSize: Math.min(
+                      72,
+                      sourceCheck.previewWidth * 0.4,
+                      (size.height || 220) * 0.33,
+                    ),
+                  },
+                ]}
+                accessibilityLiveRegion="polite"
+                accessibilityLabel={
+                  sourceCheck
+                    ? (vi ? 'Chuẩn bị ghi mẫu, ' : 'Recording starts in ') + camera.countdown
+                    : undefined
+                }
+              >
+                {camera.countdown}
+              </Text>
+            </View>
+          )}
+        </>
+      )}
+    </View>
+  );
+  if (sourceCheck) {
+    return sourceCheck.render(preview, {
+      tracking: sample ? tracking : null,
+      hint: liveHint ?? null,
+      aligned,
+    });
+  }
+
   return (
     <View testID="camera-capture-panel">
       {(!lang || modes.length > 1) && (
@@ -170,191 +364,14 @@ export default function CameraCapturePanel({
           disabled={busy || camera.stage !== 'closed'}
         />
       )}
-      <View
-        style={[
-          styles.preview,
-          previewAspect != null ? { aspectRatio: previewAspect } : null,
-          sourceCheck
-            ? { alignSelf: 'center', width: sourceCheck.previewWidth, maxWidth: '100%' }
-            : null,
-        ]}
-        testID="capture-preview-box"
-        onLayout={(e) => setSize(e.nativeEvent.layout)}
-      >
-        {visible && mode ? (
-          <LiveCameraPreviewView
-            bufferWidth={mode.width}
-            bufferHeight={mode.height}
-            mirrorPreview={front}
-            onPreviewStatus={(event) => {
-              if (
-                ['surfaceReady', 'surfaceDestroyed', 'surfaceChanged'].includes(
-                  event.nativeEvent.status,
-                )
-              ) {
-                resetPreview();
-              }
-            }}
-            onFramingSample={(event) => {
-              receiveSample(event.nativeEvent);
-            }}
-          />
-        ) : (
-          <View style={styles.placeholder}>
-            <Text style={styles.placeholderTitle}>
-              {lang
-                ? t(lang, processing ? 'processingVideo' : 'openCamera')
-                : processing
-                  ? 'Video đã quay xong'
-                  : 'Sẵn sàng căn khung'}
-            </Text>
-            {!lang && (
-              <Text style={styles.placeholderNote}>
-                {processing
-                  ? 'Đang xử lý video đã lưu trên điện thoại.'
-                  : 'Mở camera để xem trước và chỉnh vị trí khuôn mặt.'}
-              </Text>
-            )}
-          </View>
-        )}
-        {visible && (
-          <>
-            <View pointerEvents="none" style={styles.vertical} />
-            <View pointerEvents="none" style={styles.horizontal} />
-            {hasPreviewBounds &&
-              sample?.faceFound &&
-              sample.faceLeft !== null &&
-              sample.faceTop !== null &&
-              sample.faceRight !== null &&
-              sample.faceBottom !== null && (
-                <View
-                  pointerEvents="none"
-                  style={[
-                    styles.face,
-                    {
-                      left: sample.faceLeft * size.width,
-                      top: sample.faceTop * size.height,
-                      width: Math.max(0, sample.faceRight - sample.faceLeft) * size.width,
-                      height: Math.max(0, sample.faceBottom - sample.faceTop) * size.height,
-                      borderColor:
-                        framing.ready && (!lang || camera.eyeReady === 'both')
-                          ? '#82E5BE'
-                          : '#FFD78A',
-                    },
-                  ]}
-                />
-              )}
-            {/* Framing samples are already in display space. A mirrored preview
-                must not swap points or claim anatomical left/right. */}
-            {hasPreviewBounds &&
-              lang &&
-              sample?.faceFound &&
-              (!sourceCheck || front) &&
-              [
-                [sample.leftPupilX, sample.leftPupilY],
-                [sample.rightPupilX, sample.rightPupilY],
-              ].map(([x, y], eye) => {
-                const point = pupilPoint(x, y);
-                return point ? (
-                  <View
-                    key={eye}
-                    testID={sourceCheck ? 'source-eye-marker' : undefined}
-                    pointerEvents="none"
-                    style={[
-                      styles.pupil,
-                      { left: size.width * point[0] - 4, top: size.height * point[1] - 4 },
-                    ]}
-                  />
-                ) : null;
-              })}
-            {!sourceCheck && (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>
-                  {camera.stage === 'recording'
-                    ? (lang ? t(lang, 'testInProgress') : 'Đang quay') +
-                      ' ' +
-                      Math.min(camera.elapsed, duration).toFixed(1) +
-                      ' / ' +
-                      duration +
-                      's'
-                    : camera.stage === 'opening'
-                      ? lang === 'en'
-                        ? 'Opening camera'
-                        : 'Đang mở camera'
-                      : camera.stage === 'finishing'
-                        ? lang === 'en'
-                          ? 'Finishing'
-                          : 'Đang hoàn tất'
-                        : camera.stage === 'countdown'
-                          ? lang === 'en'
-                            ? 'Get ready'
-                            : 'Chuẩn bị'
-                          : lang && front
-                            ? faceReady
-                              ? vi
-                                ? 'Mặt đúng vị trí'
-                                : 'Face aligned'
-                              : vi
-                                ? 'Căn khuôn mặt'
-                                : 'Align your face'
-                            : ready
-                              ? 'SẴN SÀNG'
-                              : framing.settling
-                                ? 'GIỮ NGUYÊN VỊ TRÍ'
-                                : 'CĂN KHUÔN MẶT'}
-                </Text>
-                {tracking && (
-                  <Text
-                    accessibilityLiveRegion="polite"
-                    style={[
-                      styles.badgeText,
-                      { color: camera.eyeReady === 'both' ? '#A7F3D0' : '#FDE68A' },
-                    ]}
-                  >
-                    {tracking}
-                  </Text>
-                )}
-              </View>
-            )}
-            {camera.stage === 'countdown' && (
-              <View style={styles.countdown} pointerEvents="none">
-                <Text
-                  style={[
-                    styles.countdownText,
-                    sourceCheck && {
-                      fontSize: Math.min(
-                        72,
-                        sourceCheck.previewWidth * 0.4,
-                        (size.height || 220) * 0.33,
-                      ),
-                    },
-                  ]}
-                  accessibilityLiveRegion="polite"
-                  accessibilityLabel={
-                    sourceCheck
-                      ? (vi ? 'Chuẩn bị ghi mẫu, ' : 'Recording starts in ') + camera.countdown
-                      : undefined
-                  }
-                >
-                  {camera.countdown}
-                </Text>
-              </View>
-            )}
-          </>
-        )}
-      </View>
+      {preview}
       {instruction && <Text style={styles.instruction}>{instruction}</Text>}
-      {camera.stage === 'preview' && (!sourceCheck || front) && (
+      {camera.stage === 'preview' && (
         <View accessibilityLiveRegion="polite">
-          {sourceCheck && front && sample && tracking && (
-            <Text testID="source-eye-count" style={styles.eyeCount}>
-              {tracking}
-            </Text>
-          )}
           <Text style={styles.hint}>{lang && front ? liveHint : hint}</Text>
         </View>
       )}
-      {!sourceCheck && diagnostics && sample && (
+      {diagnostics && sample && (
         <CameraDetails title={vi ? 'Chi tiết tín hiệu mắt' : 'Eye signal details'}>
           <Text style={styles.hint}>
             {sample.sampleStatus ?? 'preview'}, {sample.bitmapWidth} x {sample.bitmapHeight},{' '}
@@ -368,13 +385,9 @@ export default function CameraCapturePanel({
           </Text>
         </CameraDetails>
       )}
-      {!sourceCheck &&
-        diagnostics &&
-        lang &&
-        camera.stage === 'preview' &&
-        camera.lastEyeDiagnostics && (
-          <EyeSignalDetails audit={camera.lastEyeDiagnostics} lang={lang} />
-        )}
+      {diagnostics && lang && camera.stage === 'preview' && camera.lastEyeDiagnostics && (
+        <EyeSignalDetails audit={camera.lastEyeDiagnostics} lang={lang} />
+      )}
       {camera.error && (
         <View>
           <Text style={styles.error} accessibilityLiveRegion="assertive">
@@ -406,7 +419,7 @@ export default function CameraCapturePanel({
             lang ? undefined : 'Video đã lưu. Bước này có thể mất vài phút; hãy giữ app mở.'
           }
         />
-      ) : camera.stage === 'closed' && sourceCheck ? null : camera.stage === 'closed' ? (
+      ) : camera.stage === 'closed' ? (
         <CameraButton
           title={lang ? t(lang, 'openCamera') : 'Mở camera và căn khung'}
           testID="capture-open"
@@ -427,20 +440,12 @@ export default function CameraCapturePanel({
         />
       ) : recording ? (
         <>
-          {sourceCheck && camera.stage === 'recording' && (
-            <Text style={styles.hint} testID="source-recorder-status">
-              {vi ? 'Đang ghi mẫu' : 'Recording'} {Math.min(camera.elapsed, duration).toFixed(1)} /{' '}
-              {duration} s
-            </Text>
-          )}
           <View style={styles.progressTrack}>
             <View
               style={[
                 styles.progressBar,
                 {
-                  width: sourceCheck
-                    ? `${100 * Math.min(1, camera.elapsed / duration)}%`
-                    : size.width * Math.min(1, camera.elapsed / duration),
+                  width: size.width * Math.min(1, camera.elapsed / duration),
                 },
               ]}
             />
@@ -448,45 +453,39 @@ export default function CameraCapturePanel({
           {onPause && lang && camera.stage !== 'finishing' && (
             <CameraButton title={t(lang, 'pauseTest')} tone="secondary" onPress={onPause} />
           )}
-          {!sourceCheck && (
-            <CameraButton
-              title={
-                stopTitle ??
-                (camera.stage === 'countdown'
-                  ? 'Hủy đếm ngược'
-                  : camera.stage === 'finishing'
-                    ? 'Đang lưu video…'
-                    : 'Dừng và lưu video')
-              }
-              tone="danger"
-              onPress={() => void camera.stop()}
-              disabled={camera.stage === 'finishing'}
-              testID="capture-stop"
-            />
-          )}
+          <CameraButton
+            title={
+              stopTitle ??
+              (camera.stage === 'countdown'
+                ? 'Hủy đếm ngược'
+                : camera.stage === 'finishing'
+                  ? 'Đang lưu video…'
+                  : 'Dừng và lưu video')
+            }
+            tone="danger"
+            onPress={() => void camera.stop()}
+            disabled={camera.stage === 'finishing'}
+            testID="capture-stop"
+          />
         </>
       ) : (
         <>
-          {!sourceCheck && (
-            <CameraButton
-              title={
-                (paused && lang ? t(lang, 'resumeTest') : startTitle) ??
-                'Bắt đầu quay ' + duration + ' giây'
-              }
-              onPress={beginCapture}
-              disabled={busy || !ready}
-              testID="capture-start"
-            />
-          )}
-          {!sourceCheck && (
-            <CameraButton
-              title={lang ? t(lang, 'closeCamera') : 'Đóng camera / đổi chế độ'}
-              tone="secondary"
-              onPress={() => void camera.close()}
-              disabled={busy}
-            />
-          )}
-          {!sourceCheck && !lang && requireFace && front && !ready && (
+          <CameraButton
+            title={
+              (paused && lang ? t(lang, 'resumeTest') : startTitle) ??
+              'Bắt đầu quay ' + duration + ' giây'
+            }
+            onPress={beginCapture}
+            disabled={busy || !ready}
+            testID="capture-start"
+          />
+          <CameraButton
+            title={lang ? t(lang, 'closeCamera') : 'Đóng camera / đổi chế độ'}
+            tone="secondary"
+            onPress={() => void camera.close()}
+            disabled={busy}
+          />
+          {!lang && requireFace && front && !ready && (
             <CameraDetails title="Tùy chọn kiểm tra">
               {sample?.faceFound &&
                 sample.faceLeft !== null &&
@@ -582,13 +581,6 @@ const styles = StyleSheet.create({
     backgroundColor: '#102B3633',
   },
   countdownText: { color: '#FFF', fontSize: 84, fontWeight: '800' },
-  eyeCount: {
-    fontSize: 15,
-    fontFamily: 'VietnamSemiBold',
-    color: cameraColors.ink,
-    textAlign: 'center',
-    marginTop: 10,
-  },
   hint: {
     color: cameraColors.muted,
     fontSize: 14,

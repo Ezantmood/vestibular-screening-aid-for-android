@@ -60,6 +60,7 @@ export function BackHeader({
   onBack,
   testID = 'page-back',
   disabled = false,
+  silent = false,
 }: {
   title: string;
   record?: { name: string; identifier: string };
@@ -67,6 +68,7 @@ export function BackHeader({
   onBack: () => void;
   testID?: string;
   disabled?: boolean;
+  silent?: boolean;
 }) {
   return (
     <View style={s.header}>
@@ -74,6 +76,7 @@ export function BackHeader({
         accessibilityRole="button"
         accessibilityLabel={label}
         testID={testID}
+        android_disableSound={silent}
         onPress={onBack}
         disabled={disabled}
         style={s.back}
@@ -170,7 +173,7 @@ export function HomeAction({
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityHint={detail}
-      android_disableSound={featured}
+      android_disableSound={featured || type === 'camera'}
       aria-expanded={expanded}
       accessibilityState={{ selected, expanded }}
       onPress={onPress}
@@ -290,8 +293,8 @@ export function TestTile({
         </Svg>
       </View>
       <View style={s.flex}>
-        <Text style={s.tileTitle}>{title}</Text>
-        <Text style={s.small}>{caption}</Text>
+        <Text style={[s.tileTitle, readOnly && s.guideTitle]}>{title}</Text>
+        <Text style={[s.small, readOnly && s.guideCaption]}>{caption}</Text>
       </View>
       {readOnly ? (
         <ChevronRight size={20} color={c.muted} />
@@ -467,6 +470,8 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   test: { minHeight: 66, paddingVertical: 12, paddingHorizontal: 13 },
+  guideTitle: { color: clinicColors.ink },
+  guideCaption: { color: clinicColors.muted },
   task: { borderColor: clinicColors.border, borderRadius: 22, minHeight: 60 },
   largeTask: { minHeight: 96, paddingHorizontal: 18, gap: 15 },
   primaryTask: { backgroundColor: clinicColors.primary, borderColor: clinicColors.primary },

@@ -9,6 +9,11 @@ const stubs = new Map([
     import * as rn from 'react-native-web';
     export * from 'react-native-web';
     export const Platform={...rn.Platform,OS:'android'};
+    // React Native Web ignores the Android touch sound flag. Make it observable
+    // on each control so the browser fixture can check the silent camera flow.
+    export function Pressable({android_disableSound, dataSet, ...props}){
+      return <rn.Pressable {...props} dataSet={{...dataSet,quiet:android_disableSound?'yes':'no'}}/>;
+    }
     export function useWindowDimensions(){
       const dims=rn.useWindowDimensions();
       return {...dims,fontScale:window.fontScale??1};
@@ -38,8 +43,8 @@ const stubs = new Map([
       window.addEventListener('goback',fn);
       return {remove:()=>window.removeEventListener('goback',fn)};
     }};
-    export const PermissionsAndroid={PERMISSIONS:{CAMERA:'camera'},RESULTS:{GRANTED:'granted'},request:async()=>{
-      window.lab.permissions++;return window.lab.grant?'granted':'denied';
+    export const PermissionsAndroid={PERMISSIONS:{CAMERA:'camera'},RESULTS:{GRANTED:'granted',NEVER_ASK_AGAIN:'blocked'},request:async()=>{
+      window.lab.permissions++;return window.lab.grant?'granted':window.lab.blocked?'blocked':'denied';
     }};
   `,
   ],
@@ -58,7 +63,10 @@ const stubs = new Map([
     };
   `,
   ],
-  ['expo-audio', `export const useAudioPlayer=()=>({});`],
+  [
+    'expo-audio',
+    `export const useAudioPlayer=()=>({seekTo:async()=>{},play:()=>{window.lab.played++}});`,
+  ],
   ['expo-constants', `export default {deviceName:'fixture'};`],
   [
     'expo-print',
@@ -122,7 +130,7 @@ const stubs = new Map([
   ].map((name) => [name, "export default function Blocked(){throw Error('unverified route')}"]),
 ]);
 export const fixture = `
-window.lab={permissions:0,grant:true,opened:[],recorded:0,closed:0,inspected:0,files:[],exports:[],variant:'normal'};
+window.lab={permissions:0,played:0,grant:true,opened:[],recorded:0,closed:0,inspected:0,files:[],exports:[],variant:'normal'};
 const lab=window.lab;
 const front={cameraId:'private-front',lensFacing:'FRONT',width:1920,height:1080,fpsMin:120,fpsMax:120};
 const rear={cameraId:'private-rear',lensFacing:'BACK',width:1280,height:720,fpsMin:240,fpsMax:240};
@@ -171,6 +179,8 @@ window.modules={
     },
     exportTechnicalReport:async payload=>{
       if(lab.files.length)throw Error('No export with pending file');
+      if(lab.variant==='export-error')throw Error('cannot write /private/never-render');
+      if(lab.variant==='export-cancel')return false;
       window.dispatchEvent(new CustomEvent('stage',{detail:'background'}));
       lab.exports.push(JSON.parse(payload));
       window.dispatchEvent(new CustomEvent('stage',{detail:'active'}));return true;
@@ -181,7 +191,7 @@ window.modules={
     if(['delay','background-decode'].includes(lab.variant))await new Promise(r=>{window.finishInspect=r});
     return {
       filePath,fileSizeBytes:23456,width:1280,height:720,requestedFaceRotation:angle,
-      encodedPtsUs:pts,decodedPtsUs:pts,encodedSampleCount:pts.length,decodedFrameCount:pts.length,
+      encodedPtsUs:pts,decodedPtsUs:lab.variant==='incomplete'?[]:pts,encodedSampleCount:pts.length,decodedFrameCount:pts.length,
       encodedFirstPtsUs:0,encodedLastPtsUs:pts.at(-1),decodedFirstPtsUs:0,decodedLastPtsUs:pts.at(-1),
       encodedDurationUs:1e7,decodedDurationUs:1e7,frameMad:ids.slice(1).map(i=>i===75?0:4),nearDuplicateThresholdMad:1.5,nearDuplicateCount:1,
       faceSamples:[],faceDetectorStatus:'UNAVAILABLE',savedFramePaths:[],savedCropPaths:[],warnings:[],error:null,
