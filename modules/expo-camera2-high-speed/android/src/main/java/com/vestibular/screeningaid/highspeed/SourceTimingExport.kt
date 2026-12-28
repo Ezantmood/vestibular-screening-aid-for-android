@@ -20,7 +20,7 @@ internal object SourceTimingExport {
 
   fun permits(map: Map<String, Any?>): Boolean {
     if (map.keys != keys || map["format"] != "vestibular-source-timing-1" ||
-      map["mode"] != "rear-1280x720-240" || map["build"] != "0.4.1-23" ||
+      map["mode"] != "rear-1280x720-240" || map["build"] != "0.4.2-24" ||
       (map["callbackClock"] != "realtime" && map["callbackClock"] != "unknown") ||
       map["webReceivedFps"] != null || !denied.all { map[it] == false } ||
       !flags.all { map[it] is Boolean } || !numbers.all { valid(map[it]) } ||

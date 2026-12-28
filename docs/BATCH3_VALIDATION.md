@@ -3,7 +3,7 @@
 Scope: Calibration → Smooth Pursuit → Horizontal Saccade. The owner operates the
 Redmi; no Wireless Debugging, ADB, remote inspection, CLI install or CLI launch.
 
-**Measurement is locked on 0.4.1.** Follow [the owner’s source check](STATUS.md#android-clinician-build)
+**Measurement is locked on 0.4.2.** Follow [the owner’s source check](STATUS.md#android-clinician-build)
 on this build. The calibration and trial procedures below apply only after source
 qualification. Do not use older builds to bypass the lock.
 

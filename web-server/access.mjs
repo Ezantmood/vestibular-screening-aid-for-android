@@ -13,6 +13,7 @@ export function signInPage(vi, status, preview = false) {
   );
   const message = status === 429 ? limited : status === 401 ? invalid : '';
   const fields = {
+    android: '',
     step: tx('Simulation', 'Mô phỏng'),
     invalid: message ? 'true' : 'false',
     symbol: symbol.replace('<svg ', '<svg aria-hidden="true" '),
@@ -36,11 +37,12 @@ export function signInPage(vi, status, preview = false) {
   };
   if (preview)
     Object.assign(fields, {
-      step: tx('Step 1 of 2 · Private preview', 'Bước 1/2 · Bản thử riêng'),
-      title: tx('Access the workspace', 'Mở phiên thử'),
+      step: tx('Step 1 of 2 · Web', 'Bước 1/2 · Web'),
+      android: `<aside class="android"><a href="https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.2-beta.1" target="_blank" rel="noopener noreferrer">${tx('Download Android APK', 'Tải APK Android')}<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18 18 6M7 6h11v11"/></svg></a><span>${tx('Android 13+ · ARM64 · Verified email only', 'Android 13+ · ARM64 · Chỉ cần xác minh email')}</span></aside>`,
+      title: tx('Access the workspace', 'Kiểm tra vận nhãn'),
       instruction: tx(
         'Enter the technical access code to open a 30-minute session. Next, sign in with a verified test account.',
-        'Mã truy cập mở phiên 30 phút. Bước tiếp theo là đăng nhập bằng tài khoản thử đã xác minh.',
+        'Nhập mã để mở phiên 30 phút, sau đó đăng nhập bằng tài khoản đã xác minh email.',
       ),
       button: tx('Continue to sign in', 'Tiếp tục đăng nhập'),
       footer: tx(

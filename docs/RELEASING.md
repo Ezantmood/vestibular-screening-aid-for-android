@@ -9,6 +9,18 @@ not completion. No repeated permission request is needed for routine publication
 Every delivery contains exactly one APK: `vestibular-clinic.apk`. Do not build
 or publish an additional offline/Batch 3 or Development APK for routine work.
 
+## Clinician signing and updates
+
+Android 13+ ARM64 only, same application ID. The owner keeps the encrypted
+PKCS12 store (`clinic.p12`), its private password file (`pass`) and the
+approved signer history (`lineage`) in
+`~/.config/vestibular-screening-aid/signing/` with owner-only permissions.
+Keep recovery copies separate and outside the repository. Never generate a new
+signing identity to work around a missing file. The build checks both public
+certificate fingerprints and the data migration capability, and rejects a
+return to the former signing key. Verify the existing installation in place.
+Stop on a signature mismatch or unreadable vault. Never uninstall to retry.
+
 ## Prepare a version
 
 1. Update `app.json` version/versionCode and the diagnostic build/model contracts
@@ -19,7 +31,7 @@ or publish an additional offline/Batch 3 or Development APK for routine work.
 
 ```bash
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home npm run build:clinic
-npm run release:prepare -- v0.2.14-beta.1
+npm run release:prepare -- v0.4.2-beta.1
 ```
 
 Preparation requires a matching clean source commit and the current verified APK.

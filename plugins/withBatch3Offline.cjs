@@ -19,21 +19,26 @@ android {
 }
 `;
     }
-    const clinician = 'clinician {';
-    if (!mod.modResults.contents.includes(clinician)) {
-      mod.modResults.contents += `
+    // Expo may reuse the Android directory generated before signing was migrated.
+    const previous = /android\s*\{\s*buildTypes\s*\{\s*clinician\s*\{[^{}]*\}\s*\}\s*\}/g;
+    const sdk =
+      'if (project.hasProperty("clinicDistribution")) android.defaultConfig.minSdkVersion 33';
+    const source = mod.modResults.contents.replace(previous, '').replace(sdk, '').trimEnd();
+    if (/\bclinician\s*\{/.test(source)) throw Error('Unexpected clinician build configuration');
+    mod.modResults.contents = `${source}
+
 android {
     buildTypes {
         clinician {
             initWith release
             matchingFallbacks = ['release']
             debuggable false
-            signingConfig signingConfigs.debug
+            signingConfig null
         }
     }
 }
+${sdk}
 `;
-    }
     return mod;
   });
   return withDangerousMod(config, [

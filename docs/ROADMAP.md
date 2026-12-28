@@ -57,7 +57,7 @@ candidate. Never reduce sampling, timing, eye or calibration requirements.
 
 ## Browser delivery
 
-The protected simulation covers the six-test set and separate NPC. The
+The development-only simulation covers the six-test set and separate NPC. The
 Android update and the separate camera preview are candidates for technical
 testing. Keep parity open until owner-operated upgrade, camera and accessibility
 checks are recorded on the target devices. The browser target is 120 received

@@ -24,7 +24,7 @@ import {
 } from './failures';
 import type { SavedCalibrationRead } from './diagnosticRun';
 
-export const BATCH3_BUILD = 'batch3-20261227-source-timing-v15';
+export const BATCH3_BUILD = 'batch3-20261228-source-timing-v16';
 export const NATIVE_CHECK_IDS = [
   'native-component-isolation-percentile-dark',
   'native-center-percentile-dark',

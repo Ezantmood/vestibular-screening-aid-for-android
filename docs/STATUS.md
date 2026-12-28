@@ -22,7 +22,7 @@ profiles clears it. A changed NPC example hides the old distance and PDF until
 applied. The approved two-colour balance mark is the default on both Web
 sites and their PDF charts. Custom clinic logos are preserved.
 
-Android UI phase 4 is under review. B + C revisions 1–4 are approved. Find records
+Android UI phase 4 and B + C revisions 1–5 are approved. Find records
 lists permitted active records, filters by name or ID and opens history inline.
 New records start with name and birth date. Detail and review retain identity.
 Six collapsed guides and a separate NPC have playback and manual steps.
@@ -39,7 +39,7 @@ by notes. Unverified visits retain their original notes without metrics or PDF.
 The editor checks duplicate records, keeps drafts on failure and refuses stale
 writes. Deletion offers an immediate undo and the existing 30-day recovery.
 
-Revision 5 awaits owner review. Sign-in, registration, email checks, password
+Revision 5 was reviewed using a browser harness with fictional data. Sign-in, registration, email checks, password
 reset, quick unlock and locked records have distinct retry paths. A failed
 local session write keeps records closed. Expiry cancels pending quick unlock.
 Run `npm run test:android-access`, `npm run test:android-ui`, `npm run test:android-records`,
@@ -65,37 +65,23 @@ and missing-signal breaks. The native sign-in, test list, results and chart
 layouts have been checked with simulated records in a browser harness. The
 Android device, TalkBack and VoiceOver checks remain open.
 
-## Reviewer access
+## Hosted Web access
 
-The separately deployed review uses a Cloudflare Worker. It checks the code
-and an expiring 30-minute session on the server for all 11 files, including PDF
-assets. The Worker rejects camera use and does not accept patient or test data.
-It has no application logging. Only a host-only cookie holds the signed session.
-Reloading clears samples. Downloads on the reviewer’s device are independent.
+Share the [Vietnamese camera Web](https://vestibular-clinic-preview.little-crater.workers.dev/?lang=vi).
+The separate simulation is for development only. Do not deploy it with the camera site.
 
-Use `npm run test:access` for the local gate and `npm run build:review` to
-pack the simulation. To exercise a deployed version, pass the HTTPS origin
-as `REVIEW_URL` to `node scripts/checkReview.mjs` with only the code on stdin.
-Use `--webkit --mobile` for the mobile layout. Never publish a code or a key.
+The Web release includes approved UI phases 1–3. Records retain search
+and focus. Drafts show the chart and expiry. Alignment shows the chart, source and
+side outside the target area. History, comparison and PDF retain measurement limits
+and gaps. Test with `test:web-ui`, `test:camera-layout`, `test:clinic` and
+`test:records` using synthetic data on Chromium and WebKit.
 
-## Clinician browser preview
+Save work, close old tabs and reopen online. Confirm the build in Settings
+against the version listed in the release notes. The access page links to the
+Android release without passing an access code or session to GitHub.
 
-UI phases 1 and 2 were approved for the local camera Web. Records retain
-search and focus. Drafts show the chart and expiry.
-Alignment shows the chart, source and side outside the target area. History,
-comparison and PDF retain measurement limits and gaps. Settings group secondary
-actions. Use `npm run test:web-ui`, `test:camera-layout`, `test:clinic` and
-`test:records` with synthetic data in Chromium and WebKit. Android UI phase 4,
-new-user testing and hosted release are pending.
-
-The hosted camera preview runs client `3d5a3afc2f7c3e73` (Worker
-`c0c409512fc4275b`, source `5e422b4`). All 21 protected files matched the local
-build after deployment. Access, session expiry attributes, permissions and
-logout were checked. Save work, close old tabs and reopen online. Confirm the
-web build in Settings. The separate simulation is unchanged.
-
-The separate hosted preview has its own 30-minute code and a verified account
-step. All 21 assets pass through the server gate. The code, signed cookie and
+A code opens a 30-minute session followed by verified account sign-in.
+All 22 assets pass through the server gate. The code, signed cookie and
 session key stay out of the URL and offline files. Only a verified login
 installs the hosted offline cache. Settings shows its availability. A mismatched
 asset blocks installation. Explicit logout clears the preview files and locks
@@ -277,7 +263,9 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 
 ## Android clinician build
 
-**0.4.1, code 23.** Use only fictional records. From Home or Settings open
+**0.4.2, code 24.** Android 13+ ARM64 only. The clinician build changes
+signing keys with a proof of rotation from 0.4.1. A physical, data-preserving
+upgrade still needs owner confirmation. Use only fictional records. From Home or Settings open
 **Camera check**. The front camera may align eyes. To test a Redmi Note 13 Pro
 5G, fix the rear camera upright beside the Mac with a moving, independently
 timed reference in view. Only a single, fixed 1280 × 720 rear [240, 240] mode
@@ -354,7 +342,7 @@ full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
 On the Redmi, the owner must first verify a data-preserving upgrade of the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.1-beta.1).
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.2-beta.1).
 Do not uninstall to resolve a signature or vault error. Stop on any evidence
 of record loss. Confirm the technical camera behavior, local cleanup after
 backgrounding, large text and TalkBack. The independent source, Web reception,

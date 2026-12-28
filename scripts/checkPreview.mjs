@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { Buffer } from 'node:buffer';
 import { strict as assert } from 'node:assert';
 import { randomBytes, createHash } from 'node:crypto';
@@ -196,7 +197,17 @@ try {
   t.fixture.verified = true;
   await page.goto(server.url + '/?lang=vi');
   await gate.waitFor();
-  assert.match(await page.locator('h1').innerText(), /Mở phiên thử/);
+  assert.match(await page.locator('h1').innerText(), /Kiểm tra vận nhãn/);
+  const android = page.getByRole('link', { name: 'Tải APK Android' });
+  const version = JSON.parse(readFileSync('app.json', 'utf8')).expo.version;
+  assert.equal(
+    await android.getAttribute('href'),
+    'https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v' +
+      version +
+      '-beta.1',
+  );
+  assert.match(await android.getAttribute('rel'), /noreferrer/);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   assert.match(await page.locator('.step').innerText(), /Bước 1\/2/);
   assert.equal(await get('email').count(), 0);
   await gate.fill('incorrect');

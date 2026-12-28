@@ -16,7 +16,10 @@ export async function deployWorker({
 }) {
   if (!/^[a-f0-9]{32}$/.test(account) || !token)
     throw Error('Cloudflare account and Worker permissions required');
-  if (!/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}$/.test(code) || !/^[a-f0-9]{64}$/.test(key))
+  // Retain the existing server-only secrets for a versioned camera Web update.
+  // This also preserves active 30-minute sessions without exposing the session key.
+  const retain = app === 'vestibular-clinic-preview' && replace && !code && !key;
+  if (!retain && (!/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}$/.test(code) || !/^[a-f0-9]{64}$/.test(key)))
     throw Error('Invalid access credentials');
   if (!['vestibular-review', 'vestibular-review-stage', 'vestibular-clinic-preview'].includes(app))
     throw Error('Unexpected site');
@@ -57,14 +60,27 @@ export async function deployWorker({
   if (!replace && prior !== null) throw Error('Worker already exists. Refusing to overwrite.');
   if (replace && (!prior?.tags?.includes(marker) || !prior.tags.includes('build-' + replace)))
     throw Error('Previous build mismatch. Check the deployment before replacing.');
+  const hasAccessSecrets = (settings) =>
+    ['ACCESS_CODE', 'SESSION_KEY'].every((name) =>
+      settings?.bindings?.some(
+        (binding) => binding.name === name && binding.type === 'secret_text',
+      ),
+    );
+  if (retain && !hasAccessSecrets(prior))
+    throw Error('Cannot retain missing camera access secrets.');
   const metadata = {
     main_module: 'worker.mjs',
     compatibility_date: '2026-12-01',
     tags: [marker, 'build-' + version],
     observability: { enabled: false },
+    ...(retain ? { keep_bindings: ['secret_text'] } : {}),
     bindings: [
-      { type: 'secret_text', name: 'ACCESS_CODE', text: code },
-      { type: 'secret_text', name: 'SESSION_KEY', text: key },
+      ...(retain
+        ? []
+        : [
+            { type: 'secret_text', name: 'ACCESS_CODE', text: code },
+            { type: 'secret_text', name: 'SESSION_KEY', text: key },
+          ]),
       {
         type: 'ratelimit',
         name: 'ACCESS_LIMIT',
@@ -107,6 +123,7 @@ export async function deployWorker({
   await api(path, 'PUT', form);
   const settings = await api(path + '/settings');
   if (
+    (retain && !hasAccessSecrets(settings)) ||
     !settings?.tags?.includes('build-' + version) ||
     !settings.tags.includes(marker) ||
     settings.observability?.enabled

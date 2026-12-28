@@ -1,23 +1,13 @@
 import { Buffer } from 'node:buffer';
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { readFileSync } from 'node:fs';
+import { buildTools, verifyClinicSignature } from './clinicSigning.mjs';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
 // Binary inspection only: no install, emulator, ADB, or network operation.
 const apk = resolve(process.argv[2] ?? 'artifacts/clinician/vestibular-clinic.apk');
-const sdk =
-  process.env.ANDROID_HOME ??
-  process.env.ANDROID_SDK_ROOT ??
-  resolve(homedir(), 'Library/Android/sdk');
-const root = resolve(sdk, 'build-tools');
-const version = readdirSync(root)
-  .filter((entry) => existsSync(resolve(root, entry, 'aapt')))
-  .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-  .at(-1);
-assert.ok(version, 'Android build-tools missing');
-const tools = resolve(root, version);
+const tools = buildTools();
 const badging = execFileSync(resolve(tools, 'aapt'), ['dump', 'badging', apk], {
   encoding: 'utf8',
 });
@@ -27,6 +17,7 @@ assert.ok(
     `name='com.vestibular.screeningaid' versionCode='${app.android.versionCode}' versionName='${app.version}'`,
   ),
 );
+assert.match(badging, /^sdkVersion:'33'$/m, 'Android 13 minimum required for key rotation');
 const manifest = execFileSync(
   resolve(tools, 'aapt'),
   ['dump', 'xmltree', apk, 'AndroidManifest.xml'],
@@ -71,12 +62,16 @@ assert.ok(
   'Current JS coordinate contract missing',
 );
 assert.ok(
-  measurementBundle.includes(Buffer.from('batch3-20261227-source-timing-v15')),
+  measurementBundle.includes(Buffer.from('batch3-20261228-source-timing-v16')),
   'Current diagnostic build missing',
 );
 assert.ok(
   measurementBundle.includes(Buffer.from('target-cv-ridge-v1')),
   'Current calibration model contract missing',
+);
+assert.ok(
+  measurementBundle.includes(Buffer.from(app.version + '-' + app.android.versionCode)),
+  'Source timing diagnostics do not match this APK',
 );
 const dexEntries = entries.split('\n').filter((entry) => /^classes\d*\.dex$/.test(entry));
 const nativeDex = dexEntries.map((entry) =>
@@ -131,5 +126,5 @@ assert.ok(
   measurementBundle.includes(Buffer.from('clinicSampleBackups')),
   'Sample cloud backup missing',
 );
-execFileSync(resolve(tools, 'apksigner'), ['verify', apk], { stdio: 'inherit' });
+verifyClinicSignature(apk);
 console.log(JSON.stringify({ clinicianApkChecks: 'PASS' }));

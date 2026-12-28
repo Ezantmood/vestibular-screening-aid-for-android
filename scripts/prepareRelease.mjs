@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { verifyClinicSignature } from './clinicSigning.mjs';
 
 // Local packaging only. Explicit asset allowlist; no network or publication.
 const app = JSON.parse(readFileSync(resolve('app.json'), 'utf8')).expo;
@@ -44,6 +45,7 @@ const assets = entries.map((entry) => {
   assert.equal(info.version, app.version);
   assert.equal(info.versionCode, app.android.versionCode);
   assert.equal(info.apkChecks, 'PASS');
+  verifyClinicSignature(resolve(entry.source));
   const bytes = readFileSync(resolve(entry.source));
   const sha256 = createHash('sha256').update(bytes).digest('hex');
   assert.equal(sha256, info.sha256, 'APK changed after verification');

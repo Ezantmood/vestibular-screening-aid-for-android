@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, copyFileSync, writeFileSync, readFileSync, renameSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
+import { signClinic } from './clinicSigning.mjs';
 
 // Reuse the generated Expo Android project. Build only; never install, launch,
 // enumerate devices, start Metro, or connect to a phone.
@@ -49,6 +50,7 @@ execFileSync(
     ':expo-pupil-detector:testDebugUnitTest',
     ':expo-frame-pipeline:testDebugUnitTest',
     '-PreactNativeArchitectures=arm64-v8a',
+    ...(variant === 'clinician' ? ['-PclinicDistribution=true'] : []),
     // Bound memory pressure on the 8 GiB build machine.
     '--max-workers=2',
   ],
@@ -61,10 +63,12 @@ execFileSync(
 const dir = resolve('artifacts', variant);
 mkdirSync(dir, { recursive: true });
 const destination = resolve(dir, settings.name);
-copyFileSync(
-  resolve(`android/app/build/outputs/apk/${settings.native}/app-${settings.native}.apk`),
-  destination,
-);
+const output = resolve(`android/app/build/outputs/apk/${settings.native}`);
+if (variant === 'clinician') {
+  signClinic(resolve(output, 'app-clinician-unsigned.apk'), destination);
+} else {
+  copyFileSync(resolve(output, `app-${settings.native}.apk`), destination);
+}
 const digest = createHash('sha256').update(readFileSync(destination)).digest('hex');
 writeFileSync(resolve(dir, 'SHA256SUMS'), `${digest}  ${settings.name}\n`);
 execFileSync('node', [`scripts/${settings.verify}`, destination], {

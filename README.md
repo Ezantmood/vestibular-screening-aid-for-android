@@ -1,22 +1,20 @@
 # Vestibular Screening Aid
 
-Dự án gồm ứng dụng Android, bản web mô phỏng cho người đánh giá và bản web thử
-camera. Bản mô phỏng có sáu bài vận nhãn và NPC riêng. Hai bản dùng camera chỉ
-cho căn mắt và kiểm tra kỹ thuật khi chưa xác minh được từng khung hình.
-Độ chính xác lâm sàng và khả năng thay thế thiết bị chuyên dụng chưa được xác minh.
+[Mở Vestibular Screening Aid trên Web](https://vestibular-clinic-preview.little-crater.workers.dev/?lang=vi)
+
+Nhập mã do nhóm gửi riêng để mở phiên 30 phút, rồi đăng nhập hoặc đăng ký
+và xác minh email. Chỉ cho phép dùng camera khi người thử đồng ý.
+Hồ sơ lưu trên trình duyệt đang dùng, không tự đồng bộ với Android.
+Xóa dữ liệu trang có thể làm mất hồ sơ.
 
 **Chỉ thử với hồ sơ giả.** Không dùng kết quả để chẩn đoán, phân luồng hoặc
 quyết định điều trị. Xem [kế hoạch đánh giá trước khi dùng tại bệnh viện](docs/ROADMAP.md#hospital-evaluation).
 
-## Chọn đúng bản
+## Kiểm tra camera
 
-- **Đánh giá qua web** tại [Vestibular Screening Aid](https://vestibular-review.little-crater.workers.dev/).
-  Nhập mã do nhóm chuyển riêng. Dùng dữ liệu mô phỏng, không cần camera hoặc tài khoản.
-  Báo cáo tiếng Anh và tiếng Việt có nhãn mô phỏng trên từng trang.
-- **Thử camera trên web** dùng đường dẫn và mã riêng, sau đó đăng nhập bằng tài
-  khoản thử đã xác minh. Chỉ dùng hồ sơ giả và người thử đồng ý. Bản web yêu cầu
-  ít nhất 120 khung gốc mỗi giây. Để so sánh 10 giây chỉ nhận hình và 10 giây
-  phân tích mắt, mở **Thông tin kỹ thuật** rồi chọn **Kiểm tra 20 giây**.
+- **Web** yêu cầu ít nhất 120 khung hình gốc được xác minh mỗi giây.
+  Để so sánh 10 giây chỉ nhận hình và 10 giây phân tích mắt, mở
+  **Thông tin kỹ thuật** rồi chọn **Kiểm tra 20 giây**.
 - **Android** giữ mục tiêu riêng 240 FPS. Chọn **Kiểm tra camera** ở trang chủ.
   Camera trước chỉ căn mắt. Camera sau ở chế độ 720p240 cần xác nhận ghi mẫu
   10 giây. Video tạm không tiếng chỉ lưu trên máy và được xóa khi xong hoặc hủy.
@@ -28,7 +26,7 @@ vẫn đọc được. Xem [điều kiện dừng](docs/ROADMAP.md#camera-accept
 
 ## Tải và cập nhật
 
-**[Bản kiểm thử 0.4.1 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.1-beta.1)**
+**[Bản kiểm thử 0.4.2 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.4.2-beta.1)**
 
 [Toàn bộ Releases](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases)
 
@@ -40,6 +38,8 @@ APK, mã kiểm tra SHA-256, thay đổi từng phiên bản và kết quả ki�
 | `vestibular-clinic.apk`                | Bản thử nguồn camera Android và đọc hồ sơ cũ   |
 | `SHA256SUMS` / `release-manifest.json` | Đối chiếu file tải, phiên bản và source commit |
 
+Tải `vestibular-clinic.apk` cho **Android 13 trở lên, ARM64**. Đăng ký và
+xác minh email, không cần mã Web. Nếu đã có bản cũ, chọn cập nhật tại chỗ.
 Chủ thiết bị tự cài bản cập nhật. Trước tiên hãy kiểm tra với dữ liệu mẫu. Nếu
 chữ ký không khớp hoặc kho lưu không mở được, giữ nguyên ứng dụng và dữ liệu cũ.
 Không gỡ ứng dụng để xử lý lỗi nâng cấp.
@@ -47,7 +47,9 @@ Không gỡ ứng dụng để xử lý lỗi nâng cấp.
 ## Phát triển trên máy
 
 Node.js 25, Android SDK 36, JDK 21. Cấu hình Firebase theo `.env.example` khi dùng
-luồng tài khoản. Expo Go không nạp được các module Camera2 của dự án.
+luồng tài khoản. Bản mô phỏng chỉ phục vụ phát triển cục bộ.
+Đóng gói APK cần [khóa ký của dự án](docs/RELEASING.md).
+Expo Go không nạp được các module Camera2 của dự án.
 
 ```bash
 npm ci
@@ -69,7 +71,7 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home npm run
 | `npm run check`                            | TypeScript + ESLint                                          |
 | `npm test`                                 | Kiểm thử logic và mô phỏng                                   |
 | `npm run format`                           | Kiểm tra Prettier                                            |
-| `npm run release:prepare -- v0.4.1-beta.1` | Chuẩn bị APK/checksum/manifest từ source commit sạch         |
+| `npm run release:prepare -- v0.4.2-beta.1` | Chuẩn bị APK/checksum/manifest từ source commit sạch         |
 
 [Development Build và Metro](docs/DEVELOPMENT_BUILD.md) ·
 [Kiểm chứng calibration và hai bài mắt](docs/BATCH3_VALIDATION.md) ·
