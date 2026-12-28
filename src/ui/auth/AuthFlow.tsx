@@ -16,7 +16,9 @@ import {
 } from 'react-native';
 import { authMessage } from '../../auth/language';
 import { useAuth } from '../../auth/AuthProvider';
-import { cameraColors, CameraButton } from '../components/CameraUI';
+import { CameraButton } from '../components/CameraUI';
+import { clinicColors as c } from '../clinic/clinicTheme';
+import { useAndroidBack } from '../clinic/navigation';
 import ClinicApp from '../clinic/ClinicApp';
 
 type Mode = 'login' | 'register' | 'reset';
@@ -26,7 +28,7 @@ export function AuthFlow() {
   if (auth.booting) {
     return (
       <View style={styles.boot}>
-        <ActivityIndicator color={cameraColors.primary} />
+        <ActivityIndicator color={c.primary} />
       </View>
     );
   }
@@ -60,6 +62,17 @@ function AccountForm() {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const scroll = useRef<ScrollView>(null);
+  const passwordInput = useRef<TextInput>(null);
+  const confirmInput = useRef<TextInput>(null);
+  const switchMode = (next: Mode) => {
+    if (auth.busy) return;
+    auth.clearMessages();
+    setPassword('');
+    setConfirm('');
+    setMode(next);
+    scroll.current?.scrollTo({ y: 0, animated: false });
+  };
+  useAndroidBack(mode === 'login' ? undefined : () => switchMode('login'));
   // Attribute only a known local validation message to a field. A failed
   // sign-in must never imply which credential was incorrect.
   const problem = auth.gate.status === 'signed-out' ? auth.error : null;
@@ -93,6 +106,7 @@ function AccountForm() {
               : text('Đăng nhập', 'Sign in');
 
   const submit = () => {
+    if (auth.busy) return;
     if (mode === 'register') return auth.register(email, password, confirm);
     if (mode === 'reset') return auth.sendReset(email);
     return auth.login(email, password);
@@ -121,9 +135,16 @@ function AccountForm() {
         <Text style={styles.title} accessibilityRole="header">
           {title}
         </Text>
-        <Text style={styles.lead}>
-          {text('Hồ sơ bệnh nhân lưu trên thiết bị này.', 'Patient records stay on this device.')}
-        </Text>
+        {auth.gate.status === 'signed-out' && (
+          <Text style={styles.lead}>
+            {mode === 'reset'
+              ? text('Nhập email đã đăng ký.', 'Enter the email you registered with.')
+              : text(
+                  'Chỉ dùng hồ sơ giả. Hồ sơ lưu trên máy.',
+                  'Use fictional records only. Records stay on this device.',
+                )}
+          </Text>
+        )}
         <View style={styles.form}>
           {notice && <Text style={styles.notice}>{authMessage(auth.language, notice)}</Text>}
           {auth.error && !fieldError && (
@@ -151,6 +172,7 @@ function AccountForm() {
                 )}
               </Text>
               <CameraButton
+                tone="clinic"
                 title={
                   auth.busy
                     ? text('Đang kiểm tra…', 'Checking')
@@ -183,6 +205,7 @@ function AccountForm() {
                 )}
               </Text>
               <CameraButton
+                tone="clinic"
                 title={
                   auth.busy
                     ? text('Đang chờ…', 'Waiting')
@@ -209,6 +232,8 @@ function AccountForm() {
                 onChangeText={setEmail}
                 keyboardType="email-address"
                 autoComplete="email"
+                next={mode === 'reset' ? undefined : passwordInput}
+                submit={submit}
                 testID="auth-email"
               />
               {mode !== 'reset' && (
@@ -219,6 +244,9 @@ function AccountForm() {
                   onChangeText={setPassword}
                   secureTextEntry
                   autoComplete={mode === 'register' ? 'new-password' : 'password'}
+                  inputRef={passwordInput}
+                  next={mode === 'register' ? confirmInput : undefined}
+                  submit={submit}
                   testID="auth-password"
                 />
               )}
@@ -230,10 +258,13 @@ function AccountForm() {
                   onChangeText={setConfirm}
                   secureTextEntry
                   autoComplete="new-password"
+                  inputRef={confirmInput}
+                  submit={submit}
                   testID="auth-confirm"
                 />
               )}
               <CameraButton
+                tone="clinic"
                 title={
                   auth.busy
                     ? text('Đang gửi…', 'Sending')
@@ -250,39 +281,24 @@ function AccountForm() {
               {mode === 'login' && (
                 <TextLink
                   label={text('Quên mật khẩu', 'Forgot password')}
-                  onPress={() => {
-                    auth.clearMessages();
-                    setMode('reset');
-                  }}
+                  onPress={() => switchMode('reset')}
                 />
               )}
               <TextLink
                 label={
-                  mode === 'register'
-                    ? text('Đã có tài khoản? Đăng nhập', 'Already registered? Sign in')
-                    : text('Chưa có tài khoản? Đăng ký', 'Need an account? Register')
+                  mode === 'login'
+                    ? text('Tạo tài khoản', 'Create account')
+                    : text('Quay lại đăng nhập', 'Back to sign-in')
                 }
-                onPress={() => {
-                  auth.clearMessages();
-                  setMode(mode === 'register' ? 'login' : 'register');
-                }}
+                onPress={() => switchMode(mode === 'login' ? 'register' : 'login')}
               />
-              {mode === 'reset' && (
-                <TextLink
-                  label={text('Quay lại đăng nhập', 'Back to sign-in')}
-                  onPress={() => {
-                    auth.clearMessages();
-                    setMode('login');
-                  }}
-                />
-              )}
             </View>
           )}
         </View>
         <Text style={styles.footnote}>
           {text(
-            'Bản thử nghiệm chỉ hỗ trợ sàng lọc.',
-            'Research prototype for screening support only.',
+            'Bản thử nghiệm, không dùng để chẩn đoán.',
+            'Technical preview. Not for diagnosis.',
           )}
         </Text>
       </ScrollView>
@@ -299,6 +315,9 @@ function Field({
   keyboardType = 'default',
   autoComplete,
   testID,
+  inputRef,
+  next,
+  submit,
 }: {
   error?: string;
   label: string;
@@ -308,12 +327,16 @@ function Field({
   keyboardType?: 'default' | 'email-address';
   autoComplete?: 'email' | 'password' | 'new-password';
   testID: string;
+  inputRef?: React.RefObject<TextInput | null>;
+  next?: React.RefObject<TextInput | null>;
+  submit: () => void;
 }) {
   const auth = useAuth();
-  const input = useRef<TextInput>(null);
+  const localInput = useRef<TextInput>(null);
+  const input = inputRef ?? localInput;
   useEffect(() => {
     if (error) input.current?.focus();
-  }, [error]);
+  }, [error, input]);
   return (
     <View>
       <Text style={styles.label}>{label}</Text>
@@ -329,10 +352,14 @@ function Field({
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete={autoComplete}
+        editable={!auth.busy}
+        returnKeyType={next ? 'next' : 'done'}
+        submitBehavior={next ? 'submit' : 'blurAndSubmit'}
+        onSubmitEditing={() => (next ? next.current?.focus() : submit())}
         accessibilityLabel={label}
         testID={testID}
         style={[styles.input, error ? styles.invalid : null]}
-        placeholderTextColor={cameraColors.muted}
+        placeholderTextColor={c.muted}
       />
       {error && (
         <Text
@@ -368,10 +395,10 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: cameraColors.background,
+    backgroundColor: c.background,
   },
-  ready: { flex: 1, backgroundColor: cameraColors.background },
-  screen: { flex: 1, backgroundColor: cameraColors.background },
+  ready: { flex: 1, backgroundColor: c.background },
+  screen: { flex: 1, backgroundColor: c.background },
   content: {
     padding: 18,
     paddingTop: topInset + 8,
@@ -381,48 +408,48 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 18 },
-  brand: { flex: 1, color: cameraColors.ink, fontFamily: faces.bold, fontSize: 15, lineHeight: 20 },
+  brand: { flex: 1, color: c.ink, fontFamily: faces.bold, fontSize: 15, lineHeight: 20 },
   form: {
     backgroundColor: 'white',
     borderWidth: 1,
-    borderColor: cameraColors.border,
+    borderColor: c.border,
     padding: 16,
     borderRadius: 16,
     marginTop: 16,
   },
-  title: { fontSize: 28, fontFamily: faces.bold, color: cameraColors.ink, lineHeight: 38 },
+  title: { fontSize: 28, fontFamily: faces.bold, color: c.ink, lineHeight: 38 },
   lead: {
     marginTop: 5,
     fontFamily: faces.regular,
-    color: cameraColors.muted,
+    color: c.muted,
     fontSize: 15,
     lineHeight: 23,
   },
-  body: { fontFamily: faces.regular, color: cameraColors.ink, fontSize: 16, lineHeight: 24 },
+  body: { fontFamily: faces.regular, color: c.ink, fontSize: 16, lineHeight: 24 },
   stack: { gap: 10 },
-  label: { color: cameraColors.ink, fontSize: 14, fontFamily: faces.semi, marginBottom: 7 },
-  invalid: { borderColor: cameraColors.danger },
-  fieldError: { fontFamily: faces.regular, fontSize: 14, color: cameraColors.danger, marginTop: 6 },
+  label: { color: c.ink, fontSize: 14, fontFamily: faces.semi, marginBottom: 7 },
+  invalid: { borderColor: c.danger },
+  fieldError: { fontFamily: faces.regular, fontSize: 14, color: c.danger, marginTop: 6 },
   input: {
     minHeight: 50,
     borderWidth: 1,
-    borderColor: cameraColors.border,
+    borderColor: c.border,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 14,
     fontFamily: faces.regular,
     fontSize: 16,
-    color: cameraColors.ink,
+    color: c.ink,
   },
-  link: { color: cameraColors.primary, fontSize: 14, fontFamily: faces.semi },
-  error: { marginBottom: 16, color: cameraColors.danger, fontSize: 15, lineHeight: 22 },
-  notice: { marginBottom: 16, color: cameraColors.ink, fontSize: 15, lineHeight: 22 },
+  link: { color: c.primary, fontSize: 14, fontFamily: faces.semi, textAlign: 'center' },
+  error: { marginBottom: 16, color: c.danger, fontSize: 15, lineHeight: 22 },
+  notice: { marginBottom: 16, color: c.ink, fontSize: 15, lineHeight: 22 },
   footnote: {
     marginTop: 18,
     textAlign: 'center',
     fontFamily: faces.regular,
-    color: cameraColors.muted,
+    color: c.muted,
     fontSize: 13,
     lineHeight: 20,
   },

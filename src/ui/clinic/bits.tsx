@@ -22,6 +22,7 @@ import {
 } from 'lucide-react-native';
 import { guideFrames } from '../../clinic/guide';
 import { faces } from './Visual';
+import { clinicColors } from './clinicTheme';
 import type { ClinicTestId, Flag, Lang } from '../../clinic/types';
 export { SignalChart as TraceChart } from './Visual';
 
@@ -39,6 +40,7 @@ export function Field({
   placeholder,
   error,
   inputRef,
+  next,
   multiline = false,
   testID,
   maxLength,
@@ -51,6 +53,7 @@ export function Field({
   placeholder?: string;
   error?: string;
   inputRef?: React.Ref<TextInput>;
+  next?: React.RefObject<TextInput | null>;
   multiline?: boolean;
   testID?: string;
   maxLength?: number;
@@ -63,6 +66,9 @@ export function Field({
       <Text style={styles.label}>{label}</Text>
       <TextInput
         ref={inputRef}
+        returnKeyType={next ? 'next' : undefined}
+        submitBehavior={next ? 'submit' : undefined}
+        onSubmitEditing={next ? () => next.current?.focus() : undefined}
         value={value}
         maxLength={maxLength}
         editable={editable}
@@ -72,7 +78,7 @@ export function Field({
           onChangeText(next);
         }}
         placeholder={placeholder}
-        placeholderTextColor={cameraColors.muted}
+        placeholderTextColor={clinicColors.muted}
         multiline={multiline}
         autoCorrect={false}
         accessibilityLabel={label}
@@ -338,20 +344,20 @@ export function TargetSketch({
 }
 
 const styles = StyleSheet.create({
-  label: { color: cameraColors.ink, fontSize: 14, fontFamily: faces.semi, marginBottom: 6 },
+  label: { color: clinicColors.ink, fontSize: 14, fontFamily: faces.semi, marginBottom: 6 },
   invalid: { borderColor: cameraColors.danger },
   error: { fontFamily: faces.regular, fontSize: 14, color: cameraColors.danger, marginTop: 6 },
   input: {
     minHeight: 50,
     fontFamily: faces.regular,
     borderWidth: 1,
-    borderColor: cameraColors.border,
+    borderColor: clinicColors.border,
     backgroundColor: '#FFF',
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 12,
     fontSize: 16,
-    color: cameraColors.ink,
+    color: clinicColors.ink,
   },
   multiline: { minHeight: 80, textAlignVertical: 'top' },
   chip: {
@@ -360,14 +366,14 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: cameraColors.border,
+    borderColor: clinicColors.border,
     borderRadius: 999,
     paddingHorizontal: 12,
     paddingVertical: 8,
     backgroundColor: '#FFF',
   },
-  chipOn: { backgroundColor: cameraColors.primary, borderColor: cameraColors.primary },
-  chipText: { color: cameraColors.ink, fontFamily: faces.semi, fontSize: 14 },
+  chipOn: { backgroundColor: clinicColors.primary, borderColor: clinicColors.primary },
+  chipText: { color: clinicColors.ink, fontFamily: faces.semi, fontSize: 14 },
   chipTextOn: { color: '#FFF' },
   chart: {
     height: 120,

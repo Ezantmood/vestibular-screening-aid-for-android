@@ -97,7 +97,17 @@ const stubs = new Map([
   [
     '../../clinic/vault',
     `export const audit=()=>{},deleteRecordingFile=()=>{},wipeClinicalData=()=>{throw Error('wipe')};
-  export const updateVault=async(fn)=>{if(window.lab.diskError) throw Error('fixture write failure');const next=structuredClone(window.data);fn(next);window.data=next;return next;};`,
+  export const updateVault=async(fn)=>{
+    if(window.lab.diskError) throw Error('fixture write failure');
+    if(window.lab.pauseNextWrite){
+      window.lab.pauseNextWrite=false;
+      await new Promise(resolve=>{window.lab.resumeWrite=resolve});
+    }
+    const next=structuredClone(window.data);
+    fn(next);
+    window.data=next;
+    return next;
+  };`,
   ],
   [
     '../../clinic/sampleBackup',

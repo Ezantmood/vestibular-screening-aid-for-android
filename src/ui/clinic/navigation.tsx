@@ -20,6 +20,7 @@ export function useReturnRow(id?: string) {
 // the current account's active vault on every render, including a return.
 export function useScreenTrail<T>(screen: T, change: (value: T) => void) {
   const scroll = useRef<ScrollView>(null);
+  const destination = useRef<View>(null);
   const offset = useRef(0);
   const [trail, setTrail] = useState<(ReturnPoint & { screen: T })[]>([]);
   const [restore, setRestore] = useState<ReturnPoint | null>(null);
@@ -50,7 +51,35 @@ export function useScreenTrail<T>(screen: T, change: (value: T) => void) {
   const remember = (y: number) => {
     offset.current = Math.max(0, y);
   };
-  return { push, back, reset, canGoBack: trail.length > 0, restore, scroll, remember };
+  const currentY = () => offset.current;
+  // Scroll only as far as needed to show the newly opened row and its history.
+  // Keep the name on screen if there is more than a page of history.
+  const reveal = (target: RefObject<View | null>) => {
+    const page = scroll.current;
+    const row = target.current;
+    if (!page || !row) return;
+    page.getNativeScrollRef()?.measureInWindow((_, top, _width, height) => {
+      if (page !== scroll.current || row !== target.current || !height) return;
+      row.measureInWindow((_x, y, _w, h) => {
+        if (page !== scroll.current || row !== target.current || !h) return;
+        const distance = Math.min(y - top, Math.max(0, y + h - top - height));
+        if (Math.abs(distance) > 1)
+          page.scrollTo({ y: Math.max(0, offset.current + distance), animated: false });
+      });
+    });
+  };
+  return {
+    push,
+    back,
+    reset,
+    canGoBack: trail.length > 0,
+    restore,
+    destination,
+    scroll,
+    remember,
+    currentY,
+    reveal,
+  };
 }
 
 export function useAndroidBack(onBack: (() => void) | undefined) {
@@ -71,14 +100,14 @@ export function PageScroll({
 }: {
   navigation: {
     restore: ReturnPoint | null;
+    destination: RefObject<View | null>;
     scroll: RefObject<ScrollView | null>;
     remember: (y: number) => void;
   };
   contentStyle: ViewStyle;
   children: ReactNode;
 }) {
-  const { restore, scroll, remember } = navigation;
-  const destination = useRef<View>(null);
+  const { restore, scroll, remember, destination } = navigation;
   const restored = useRef(false);
   const frame = useRef<number | undefined>(undefined);
   useEffect(

@@ -1,7 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 import { t, testInfo } from '../../clinic/copy';
 import { BATTERY, type ClinicTestId, type Lang } from '../../clinic/types';
-import { CameraButton, cameraColors as c } from '../components/CameraUI';
+import { cameraColors as c } from '../components/CameraUI';
 import { HoldSketch, TargetSketch } from './bits';
 import { faces, HomeAction, LockedNotice, RowGroup, TestTile } from './Visual';
 
@@ -11,14 +11,12 @@ export function Guide({
   toggle,
   illustrate,
   lock,
-  done,
 }: {
   lang: Lang;
   expanded: boolean;
   toggle: () => void;
   illustrate: (id: ClinicTestId) => void;
   lock: string;
-  done?: () => void;
 }) {
   const vi = lang === 'vi';
   return (
@@ -57,7 +55,6 @@ export function Guide({
         <TestTile test="npc" lang={lang} onPress={() => illustrate('npc')} />
       </RowGroup>
       <Text style={s.body}>{t(lang, 'screening')}</Text>
-      {done && <CameraButton testID="tutorial-done" title={t(lang, 'done')} onPress={done} />}
     </View>
   );
 }

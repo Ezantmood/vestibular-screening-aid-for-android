@@ -80,6 +80,8 @@ export default function CameraCapturePanel({
   const expiry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [sample, setSample] = useState<NativeFramingSample | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
+  // A framing sample can arrive before onLayout. Do not plot it at the origin.
+  const hasPreviewBounds = size.width > 0 && size.height > 0;
   const visible = !['closed', 'closing'].includes(camera.stage);
   const recording = ['countdown', 'recording', 'finishing'].includes(camera.stage);
   const processing = busy && camera.stage === 'closed';
@@ -219,7 +221,8 @@ export default function CameraCapturePanel({
           <>
             <View pointerEvents="none" style={styles.vertical} />
             <View pointerEvents="none" style={styles.horizontal} />
-            {sample?.faceFound &&
+            {hasPreviewBounds &&
+              sample?.faceFound &&
               sample.faceLeft !== null &&
               sample.faceTop !== null &&
               sample.faceRight !== null &&
@@ -243,7 +246,8 @@ export default function CameraCapturePanel({
               )}
             {/* Framing samples are already in display space. A mirrored preview
                 must not swap points or claim anatomical left/right. */}
-            {lang &&
+            {hasPreviewBounds &&
+              lang &&
               sample?.faceFound &&
               (!sourceCheck || front) &&
               [

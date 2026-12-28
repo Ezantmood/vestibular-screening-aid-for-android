@@ -6,6 +6,27 @@ import { androidDocument, androidUiAssets } from './androidUiFixture.mjs';
 const out = 'artifacts/browser/android-ui';
 await mkdir(out, { recursive: true });
 const assets = await androidUiAssets();
+// Hold just the initial preview layout to reproduce a framing sample arriving
+// before the view's dimensions have reached React Native.
+const deferredPreview = {
+  ...assets,
+  script:
+    `
+    window.ResizeObserver=class extends ResizeObserver {
+      constructor(notify) {
+        super((entries, observer) => {
+          const box=entries.find(e=>e.target.dataset.testid==='capture-preview-box');
+          if (!box || window.previewLaidOut) return notify(entries, observer);
+          notify(entries.filter(e=>e!==box), observer);
+          window.releaseLayout=()=>{
+            window.previewLaidOut=true;
+            notify([box], observer);
+          };
+        });
+      }
+    };
+  ` + assets.script,
+};
 const mark = await readFile('web/symbol.svg', 'utf8');
 const paths = [...mark.matchAll(/<path fill="([^"]+)" d="([^"]+)"\/>/g)].map(([, fill, d]) => ({
   fill,
@@ -168,6 +189,12 @@ async function check(browser, engine, options) {
         [index, positions],
       );
       const expected = positions.filter((x) => x !== null).sort();
+      if (vi && !big && index === 0) {
+        await page.waitForFunction(() => typeof window.releaseLayout === 'function');
+        await get('source-eye-count').waitFor();
+        assert.equal(await get('source-eye-marker').count(), 0);
+        await page.evaluate(() => window.releaseLayout());
+      }
       await page.waitForFunction(
         (n) => document.querySelectorAll('[data-testid=source-eye-marker]').length === n,
         expected.length,
@@ -269,30 +296,68 @@ async function check(browser, engine, options) {
   async function records() {
     await click('home-records');
     await get('patient-row').first().waitFor();
+    const total = options.admin ? 10 : 9;
+    assert.equal(await get('patient-row').count(), total);
+    assert.equal(await get('patient-inline').count(), 0);
+    assert.equal(
+      await get('patient-search').evaluate((el) => document.activeElement === el),
+      false,
+    );
+    assert.equal(await chart('HA-039').count(), 0);
+    assert.match(await chart('PT-090').innerText(), /Trần Nguyễn Hoàng Phương Thảo/);
     await widths('list');
     await auditScreen('list');
     assert.equal(await chart('MA-028').count(), options.admin ? 1 : 0);
     if (options.admin) assert.match(await chart('MA-028').innerText(), /Hà An/);
-    assert.match(await chart('Ngọc Hà').innerText(), /1990-12-24/);
+    await get('patient-search').fill('ngoc ha');
+    assert.equal(await get('patient-row').count(), 1);
+    assert.match(await chart('Ngọc Hà').innerText(), vi ? /24\/12\/1990/ : /1990-12-24/);
     await chart('Ngọc Hà').click();
-    assert.match(await get('record-header').innerText(), /1990-12-24/);
+    await get('patient-inline').waitFor();
+    assert.equal(await get('session-row').count(), 0);
+    await click('patient-details');
+    assert.match(await get('record-header').innerText(), vi ? /24\/12\/1990/ : /1990-12-24/);
     await back();
+    await active('patient-row');
+    assert.equal(await get('patient-search').inputValue(), 'ngoc ha');
+    assert.equal(await chart('Ngọc Hà').getAttribute('aria-expanded'), 'true');
     await get('patient-search').fill('zzz');
     assert.equal(await get('patient-row').count(), 0);
-    await click('patient-clear');
+    assert.equal(await get('patient-inline').count(), 0);
+    await click('patient-all');
+    assert.equal(await get('patient-row').count(), total);
     await chart('YN-094').scrollIntoViewIfNeeded();
     await settle();
     const before = await position();
     await chart('YN-094').click();
-    await back();
-    await active('patient-row');
+    await get('patient-inline').waitFor();
+    await page.waitForFunction(() => {
+      const inline = document.querySelector('[data-testid=patient-inline]').getBoundingClientRect();
+      const page = document.querySelector('[data-testid=clinic-page]').getBoundingClientRect();
+      return inline.top >= page.top - 1 && inline.bottom <= page.bottom + 1;
+    });
+    await chart('YN-094').click();
+    await get('patient-inline').waitFor({ state: 'detached' });
+    await settle();
     assert.ok(Math.abs((await position()) - before) < 3);
+    await get('patient-search').fill('Minh Anh');
+    assert.equal(await get('patient-row').count(), options.admin ? 3 : 2);
+    await chart('MA-026').click();
+    assert.match(await get('patient-inline').innerText(), /Ghi chú mẫu|Example note/);
+    await chart('MA-025').click();
+    assert.equal(await get('patient-inline').count(), 1);
+    assert.equal(await chart('MA-026').getAttribute('aria-expanded'), 'false');
+    assert.equal(await get('session-row').count(), 0);
+    assert.doesNotMatch(await text(), /Ghi chú mẫu|Example note/);
+    await get('patient-search').fill('ma026');
+    assert.equal(await get('patient-inline').count(), 0);
+    assert.equal(await get('patient-row').count(), 1);
+    await chart('MA-026').waitFor();
     await get('patient-search').fill('MA-026');
     await chart('MA-026').click();
     assert.doesNotMatch(await text(), /MA-025|MA-028/);
-    assert.match(await get('record-header').innerText(), /MA-026/);
-    await shape('patient', ['record-header']);
-    await auditScreen('patient');
+    await widths('inline history');
+    await auditScreen('inline history');
     await click('session-row');
     await get('native-legacy').waitFor();
     await get('clinic-page').evaluate((el) => {
@@ -304,7 +369,14 @@ async function check(browser, engine, options) {
     assert.equal(await page.getByRole('button', { name: /PDF|Share|Chia sẻ/ }).count(), 0);
     await back();
     await active('session-row');
+    assert.equal(await get('patient-search').inputValue(), 'MA-026');
+    assert.equal(await chart('MA-026').getAttribute('aria-expanded'), 'true');
+    await click('patient-details');
+    assert.match(await get('record-header').innerText(), /MA-026/);
+    await shape('patient', ['record-header']);
+    await auditScreen('patient');
     await click('patient-edit');
+    assert.equal(await get('patient-options').getAttribute('aria-expanded'), 'true');
     await get('patient-name').fill('  ');
     await click('patient-save');
     await active('patient-name');
@@ -318,7 +390,8 @@ async function check(browser, engine, options) {
     await get('patient-birth').fill('1992-05-18');
     await get('patient-id').fill('TT-037');
     await get('patient-save').scrollIntoViewIfNeeded();
-    await shape('editing', ['record-header']);
+    await widths('editing', ['record-header', 'patient-save']);
+    await auditScreen('editing');
     assert.match(await get('record-header').innerText(), /MA-026/);
     await page.evaluate(() => {
       window.lab.diskError = true;
@@ -334,6 +407,7 @@ async function check(browser, engine, options) {
     assert.equal(await get('patient-id').inputValue(), 'TT-037');
     await click('patient-save');
     await get('patient-edit').waitFor();
+    await active('patient-edit');
     assert.match(await text(), /TT-037/);
     await click('patient-remove');
     await click('patient-cancel');
@@ -349,22 +423,156 @@ async function check(browser, engine, options) {
     await back();
     await chart('TT-037').waitFor();
     await click('patient-new');
+    assert.equal(await get('patient-id').count(), 0);
+    await widths('create', ['patient-save']);
+    await click('patient-options');
+    await get('patient-id').fill('HS-099');
+    await click('patient-options');
+    assert.equal(await get('patient-id').count(), 0);
+    await page.setViewportSize({ width: 320, height: 360 });
     await get('patient-name').fill('Hồ Sơ Mẫu');
     await get('patient-birth').fill('2000-02-29');
+    await shape('compact form', ['patient-save']);
     await click('patient-save');
+    await get('record-header').waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.match(await get('record-header').innerText(), /HS-099/);
+    await back();
     await chart('Hồ Sơ Mẫu').waitFor();
+    await get('patient-search').fill('TT037');
+    await chart('TT-037').click();
     await back();
     await active('home-records');
+    await click('home-records');
+    assert.equal(await get('patient-search').inputValue(), '');
+    assert.equal(await get('patient-inline').count(), 0);
+    assert.equal(await get('patient-row').count(), total + 1);
+    await back();
+    await click('home-history');
+    await click('session-row');
+    await get('native-legacy').waitFor();
+    assert.match(await text(), /Ghi chú ẩn danh|Anonymous note/);
+    assert.doesNotMatch(await text(), /MA-026|TT-037/);
+    assert.equal(await get('record-header').count(), 0);
+    await back();
+    await back();
     assert.ok(await page.evaluate(() => window.old === JSON.stringify(window.data.sessions)));
   }
 
+  async function recordAccess() {
+    const start = async (opts) => {
+      await page.goto('about:blank');
+      await page.setContent(androidDocument(assets, { lang, ...opts }));
+    };
+    await start({ emptyRecords: true, quickUnlock: true, offer: true });
+    assert.equal(await get('home-records').count(), 0);
+    await page.getByRole('button', { name: 'Dùng vân tay hoặc khuôn mặt' }).click();
+    await get('home-records').waitFor();
+    await shape('quick unlock', ['home-records', 'native-home-lock']);
+    await page.getByRole('button', { name: 'Để sau' }).click();
+    await click('home-records');
+    await page.getByText('Chưa có hồ sơ trên máy').waitFor();
+    assert.equal(await get('patient-all').count(), 0);
+    await click('patient-new');
+    await get('patient-name').fill('Hồ sơ đầu tiên');
+    await get('patient-birth').fill('2000-02-29');
+    await click('patient-save');
+    await get('record-header').waitFor();
+    assert.match(await get('record-header').innerText(), /29\/02\/2000/);
+    await back();
+    assert.equal(await get('patient-row').count(), 1);
+    await start({ admin: true });
+    await click('home-records');
+    await get('patient-search').fill('ma026');
+    await chart('MA-026').click();
+    await get('session-row').waitFor();
+    await page.evaluate(() => window.switchUser('other'));
+    await get('home-records').waitFor();
+    assert.equal(await get('patient-inline').count(), 0);
+    await click('home-records');
+    assert.equal(await get('patient-search').inputValue(), '');
+    assert.equal(await get('patient-row').count(), 1);
+    await chart('MA-028').click();
+    assert.doesNotMatch(await text(), /MA-026|Ghi chú mẫu/);
+    await page.evaluate(() => window.switchUser('test'));
+    await click('home-records');
+    await chart('MA-028').click();
+    await click('patient-details');
+    await click('patient-edit');
+    await get('patient-name').fill('Không được ghi');
+    // The user's role changed in storage after opening the form.
+    await page.evaluate(() => {
+      window.data.profiles.find((p) => p.uid === 'test').role = 'clinician';
+    });
+    await click('patient-save');
+    await get('home-records').waitFor();
+    assert.doesNotMatch(await text(), /MA-028|Không được ghi|Đã lưu/);
+    assert.equal(
+      await page.evaluate(() => window.data.patients.find((p) => p.externalId === 'MA-028').name),
+      'Minh Anh',
+    );
+    await click('home-records');
+    assert.equal(await chart('MA-028').count(), 0);
+    await chart('MA-026').click();
+    await click('patient-details');
+    await click('patient-remove');
+    await page.evaluate(() => {
+      window.lab.diskError = true;
+    });
+    await click('patient-confirm');
+    await page.getByText(/Chưa thực hiện được/).waitFor();
+    assert.match(await get('record-header').innerText(), /MA-026/);
+    assert.equal(
+      await page.evaluate(
+        () => window.data.patients.find((p) => p.externalId === 'MA-026').deletedAt,
+      ),
+      null,
+    );
+    await click('patient-cancel');
+    await back();
+    await click('patient-deleted');
+    await click('patient-restore');
+    await page.getByText(/Chưa thực hiện được/).waitFor();
+    assert.ok(
+      await page.evaluate(
+        () => window.data.patients.find((p) => p.externalId === 'HA-039').deletedAt,
+      ),
+    );
+    assert.ok(await page.evaluate(() => window.old === JSON.stringify(window.data.sessions)));
+    assert.equal(await page.evaluate(() => window.lab.permissions), 0);
+    await back();
+    await click('patient-new');
+    await get('patient-name').fill('Bản nháp chưa ghi');
+    await get('patient-birth').fill('1998-03-16');
+    await page.evaluate(() => {
+      window.lab.diskError = false;
+      window.lab.pauseNextWrite = true;
+    });
+    await click('patient-save');
+    await page.waitForFunction(() => !!window.lab.resumeWrite);
+    await hardware();
+    assert.equal(await get('patient-name').inputValue(), 'Bản nháp chưa ghi');
+    await page.evaluate(() => window.switchUser('other'));
+    await get('home-records').waitFor();
+    await page.evaluate(() => window.lab.resumeWrite());
+    await settle();
+    assert.ok(
+      await page.evaluate(() => !window.data.patients.some((p) => p.name === 'Bản nháp chưa ghi')),
+    );
+    await click('home-records');
+    assert.equal(await get('patient-row').count(), 1);
+    await chart('MA-028').waitFor();
+    assert.doesNotMatch(await text(), /MA-026|Bản nháp chưa ghi/);
+  }
+
   try {
-    await page.setContent(androidDocument(assets, { ...options, reducedMotion: big }));
+    await page.setContent(
+      androidDocument(vi && !big ? deferredPreview : assets, { ...options, reducedMotion: big }),
+    );
     if (options.firstRun) {
-      await get('tutorial-done').waitFor();
-      await click('guide-npc');
-      await back();
-      await click('tutorial-done');
+      await get('home-records').waitFor();
+      assert.equal(await get('guide-toggle').count(), 0);
+      assert.equal(await get('tutorial-done').count(), 0);
     }
     if (options.signedOut) {
       await get('auth-email').waitFor();
@@ -383,6 +591,18 @@ async function check(browser, engine, options) {
         .getByText(vi ? 'Email hoặc mật khẩu không đúng.' : 'The email or password is incorrect.')
         .waitFor();
       await page.evaluate(() => window.formError(null));
+      await get('auth-password').fill('fictional');
+      await page.getByRole('button', { name: vi ? 'Quên mật khẩu' : 'Forgot password' }).click();
+      assert.equal(await get('auth-password').count(), 0);
+      assert.equal(await page.getByRole('button', { name: 'Create account' }).count(), 0);
+      await hardware();
+      await get('auth-password').waitFor();
+      assert.equal(await get('auth-email').inputValue(), 'review@example.invalid');
+      assert.equal(await get('auth-password').inputValue(), '');
+      await page.getByRole('button', { name: vi ? 'Tạo tài khoản' : 'Create account' }).click();
+      await get('auth-confirm').waitFor();
+      await hardware();
+      await get('auth-confirm').waitFor({ state: 'detached' });
       await page.getByRole('button', { name: vi ? 'Đăng nhập' : 'Sign in', exact: true }).click();
     }
     await get('home-records').waitFor();
@@ -436,6 +656,7 @@ async function check(browser, engine, options) {
     await hardware();
     await active('source-settings');
     await back();
+    await active('home-settings');
     await get('native-home-lock').waitFor();
     assert.equal(await get('home-records').count(), 0);
     assert.equal(await get('home-history').count(), 0);
@@ -448,6 +669,7 @@ async function check(browser, engine, options) {
           !window.lab.exports.length,
       ),
     );
+    if (vi && !big) await recordAccess();
     assert.deepEqual(errors, []);
     assert.deepEqual(requests, []);
     console.log(key, 'passed navigation, records, history, diagrams, camera and training');

@@ -38,6 +38,7 @@ const render = `
     fps:240,durationMs:10000,npcCm:null,deviceModel:'fixture'};
   data.sessions=[session,{...session,id:'anon',patientId:null,testId:'horizontal-saccades',
     clinicianNote:vi?'Ghi chú ẩn danh đã lưu trên máy.':'Anonymous note kept on this device.'}];
+  if(window.emptyRecords){data.patients=[];data.sessions=[]}
   data.audit=[{uid:'test',action:'login',at:stamp,detail:''}];
   window.data=data;
   window.old=JSON.stringify(data.sessions);
@@ -48,12 +49,20 @@ const render = `
   const redraw=()=>root.render(<AuthFlow/>);
   const gate=(status)=>{window.auth.gate={status};redraw()};
   window.formError=(error)=>{window.auth.error=error;redraw()};
+  window.switchUser=uid=>{
+    const actor=window.data.profiles.find(item=>item.uid===uid);
+    Object.assign(window.auth,{uid,email:actor.email});
+    gate('ready');
+  };
+  const hideOffer=()=>{window.auth.biometricOfferVisible=false;redraw()};
   Object.assign(window.auth,{
     login:()=>gate('ready'),register:()=>gate('ready'),sendReset:()=>gate('ready'),
+    biometricOfferVisible:!!window.offer, enableBiometric:hideOffer,dismissBiometricPrompt:hideOffer,
+    unlockWithBiometric:()=>gate('ready'),
     logout:()=>gate('signed-out'),clearMessages:()=>window.formError(null),
-    changeLanguage:(lang)=>{window.auth.language=lang;window.data.settingsByUid.test.language=lang;redraw()},
+    changeLanguage:(lang)=>{window.auth.language=lang;window.data.settingsByUid[window.auth.uid].language=lang;redraw()},
   });
-  gate(window.signedOut?'signed-out':'ready');
+  gate(window.signedOut?'signed-out':window.quickUnlock?'biometric-lock':'ready');
 `;
 
 export async function androidUiAssets() {

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 
 import { colours as cameraColors } from '../../clinic/design';
+import { clinicColors } from '../clinic/clinicTheme';
 export { cameraColors };
 
 const actionLabels: Record<string, string> = {
@@ -18,6 +19,7 @@ const actionLabels: Record<string, string> = {
 };
 
 export function CameraButton({
+  ref,
   title,
   onPress,
   disabled = false,
@@ -25,15 +27,17 @@ export function CameraButton({
   testID,
   accessibilityLabel,
 }: {
+  ref?: Ref<View>;
   title: string;
   onPress: () => void;
   disabled?: boolean;
-  tone?: 'primary' | 'secondary' | 'danger';
+  tone?: 'primary' | 'secondary' | 'danger' | 'clinic';
   testID?: string;
   accessibilityLabel?: string;
 }) {
   return (
     <Pressable
+      ref={ref}
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
@@ -42,6 +46,7 @@ export function CameraButton({
       testID={testID}
       style={({ pressed }) => [
         styles.button,
+        tone === 'clinic' && styles.clinic,
         tone === 'secondary' && styles.secondary,
         tone === 'danger' && styles.danger,
         disabled && styles.disabled,
@@ -200,6 +205,7 @@ const styles = StyleSheet.create({
     marginVertical: 4,
   },
   buttonText: { color: '#FFF', fontSize: 15, fontFamily: 'VietnamSemiBold', textAlign: 'center' },
+  clinic: { backgroundColor: clinicColors.primary },
   secondary: { backgroundColor: '#FFF', borderWidth: 1, borderColor: cameraColors.border },
   secondaryText: { color: cameraColors.ink },
   danger: { backgroundColor: cameraColors.danger },

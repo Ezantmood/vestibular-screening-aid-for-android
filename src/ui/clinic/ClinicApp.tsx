@@ -6,7 +6,8 @@ import {
 } from '../../clinic/nativeMeasurement';
 import SourceCheck from './SourceCheck';
 import { useAudioPlayer } from 'expo-audio';
-import { LogOut } from 'lucide-react-native';
+import { ChevronDown, ChevronUp, Settings } from 'lucide-react-native';
+import { clinicColors } from './clinicTheme';
 import {
   BackHeader,
   BrandIcon,
@@ -18,16 +19,17 @@ import {
   faces,
 } from './Visual';
 import { Guide, GuideDetail } from './Guide';
-import { Records, patientDescription } from './Records';
+import { Records, displayBirthDate, patientDescription } from './Records';
 import { PageScroll, useAndroidBack, useReturnRow, useScreenTrail } from './navigation';
 import FeedbackDialog from './FeedbackDialog';
 import type { EyeDiagnostics } from '../../eyetracking/livePupils';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   AppState,
   Image,
+  Keyboard,
   Platform,
   Pressable,
   useWindowDimensions,
@@ -199,6 +201,21 @@ function batteryResults(sessions: readonly ExamSession[], batteryId: string | un
   );
 }
 
+function useRecordView(vault: VaultData, uid: string | null, nowMs: number) {
+  return useMemo(() => {
+    const actor = vault.profiles.find((item) => item.uid === uid);
+    if (!actor || vault.settingsByUid[actor.uid]?.demoMode)
+      return { patients: [], removed: [], sessions: [] };
+    const owned = ownedPatients(vault.patients, actor.role, actor.uid);
+    const patients = searchPatients(owned, '', nowMs);
+    const activeIds = new Set(patients.map((patient) => patient.id));
+    const sessions = visibleSessions(vault.sessions, actor.role, actor.uid).filter(
+      (session) => session.patientId === null || activeIds.has(session.patientId),
+    );
+    return { patients, removed: deletedPatients(owned, nowMs), sessions };
+  }, [vault, uid, nowMs]);
+}
+
 export default function ClinicApp() {
   const auth = useAuth();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -216,6 +233,10 @@ export default function ClinicApp() {
   const nameInput = useRef<TextInput>(null);
   const birthInput = useRef<TextInput>(null);
   const [writingForm, setWritingForm] = useState(false);
+  const writingRecord = useRef(false);
+  const signedIn = useRef(false);
+  const [optionalFields, setOptionalFields] = useState(false);
+  const [expandedPatient, setExpandedPatient] = useState<{ id: string; y: number } | null>(null);
   const [booted, setBooted] = useState(false);
   const [bootAttempt, setBootAttempt] = useState(0);
   const [locked, setLocked] = useState(false);
@@ -251,6 +272,7 @@ export default function ClinicApp() {
 
   useEffect(() => {
     if (!uid || !auth.email) return;
+    signedIn.current = true;
     let live = true;
     const accountEmail = auth.email;
     void (async () => {
@@ -276,7 +298,7 @@ export default function ClinicApp() {
         if (!live) return;
         setVault(data);
         setNowMs(Date.now());
-        resetScreen(data.settingsByUid[uid]?.tutorialSeen ? { id: 'home' } : { id: 'tutorial' });
+        resetScreen({ id: 'home' });
         setLocked(false);
         setBooted(true);
       } catch {
@@ -287,6 +309,7 @@ export default function ClinicApp() {
     })();
     return () => {
       live = false;
+      signedIn.current = false;
     };
   }, [uid, auth.email, bootAttempt, startedAt, resetScreen]);
 
@@ -330,7 +353,9 @@ export default function ClinicApp() {
     ? 'Đo đang khóa. Chưa xác minh 240 khung hình gốc mỗi giây.'
     : 'Measurement locked. 240 original frames per second are unverified.';
   const sourceTitle = vi ? 'Kiểm tra camera' : 'Camera check';
-  const recordsTitle = vi ? 'Hồ sơ' : 'Records';
+  const recordsTitle = vi ? 'Tìm hồ sơ' : 'Find records';
+  const restoredNotice = vi ? 'Đã khôi phục hồ sơ.' : 'Record restored.';
+  const deletedNotice = vi ? 'Đã chuyển vào hồ sơ đã xóa.' : 'Record moved to deleted records.';
   const historyTitle = vi ? 'Lịch sử ẩn danh' : 'Anonymous history';
   const preferencesTitle = vi ? 'Tùy chọn ứng dụng' : 'App preferences';
   const privacyTitle = vi ? 'Dữ liệu và quyền riêng tư' : 'Data and privacy';
@@ -341,7 +366,11 @@ export default function ClinicApp() {
     navigation.push(next, row);
   };
   const goBack = () => {
-    if (writingForm) return;
+    if (writingRecord.current) return;
+    if (screen.id === 'form') {
+      Keyboard.dismiss();
+      setForm(blankForm());
+    }
     setBanner(null);
     setArmedDelete(false);
     if (navigation.canGoBack) navigation.back();
@@ -465,6 +494,7 @@ export default function ClinicApp() {
   }
 
   function openForm(patient: Patient | null) {
+    setOptionalFields(!!patient);
     setForm(
       patient
         ? {
@@ -477,12 +507,30 @@ export default function ClinicApp() {
         : blankForm(),
     );
     setFormError(null);
-    go({ id: 'form', patientId: patient?.id ?? null });
+    go({ id: 'form', patientId: patient?.id ?? null }, patient ? 'patient-edit' : 'patient-new');
   }
 
-  async function saveForm() {
-    if (!uid || settings.demoMode || screen.id !== 'form' || writingForm) return;
-    const stamp = Date.now();
+  // Recheck the actor and the record against the freshly loaded vault, not just the rendered row.
+  function requireRecordAccess(data: VaultData, allowed: boolean): asserts allowed {
+    if (!signedIn.current) throw new Error('Account changed');
+    if (
+      uid &&
+      allowed &&
+      data.profiles.some((actor) => actor.uid === uid) &&
+      !data.settingsByUid[uid]?.demoMode
+    )
+      return;
+    setVault(data);
+    setForm(blankForm());
+    setExpandedPatient(null);
+    setQuery('');
+    resetScreen({ id: 'home' });
+    throw new Error('Record unavailable');
+  }
+
+  async function saveForm(stamp: number) {
+    if (!uid || settings.demoMode || screen.id !== 'form' || writingRecord.current) return;
+    setBanner(null);
     const problem = patientFieldError(form, stamp);
     if (problem) {
       setFormError(problem);
@@ -492,13 +540,15 @@ export default function ClinicApp() {
     }
     const now = new Date(stamp).toISOString();
     const editingId = screen.patientId;
+    const patientId = editingId ?? newId();
+    Keyboard.dismiss();
+    writingRecord.current = true;
     setWritingForm(true);
-    setBanner(null);
     try {
       await commit((data) => {
         if (editingId) {
           const patient = permittedPatient(data, editingId);
-          if (!patient) throw Error('Record unavailable');
+          requireRecordAccess(data, !!patient);
           patient.name = form.name.trim();
           patient.birthDate = form.birthDate.trim();
           patient.sex = form.sex;
@@ -508,8 +558,9 @@ export default function ClinicApp() {
           audit(data, { at: now, uid, action: 'patient-edit', detail: patient.id });
           return;
         }
+        requireRecordAccess(data, !data.patients.some((item) => item.id === patientId));
         const patient: Patient = {
-          id: newId(),
+          id: patientId,
           ownerUid: uid,
           name: form.name.trim(),
           birthDate: form.birthDate.trim(),
@@ -523,42 +574,54 @@ export default function ClinicApp() {
         data.patients.push(patient);
         audit(data, { at: now, uid, action: 'patient-create', detail: patient.id });
       });
-      if (!editingId) {
+      setForm(blankForm());
+      if (editingId) {
+        navigation.back();
+      } else {
         setQuery('');
+        setExpandedPatient(null);
+        setScreen({ id: 'patient', patientId });
       }
-      navigation.back();
       setBanner(t(lang, 'saved'));
     } catch {
       setBanner(t(lang, 'failed'));
       navigation.scroll.current?.scrollTo({ y: 0, animated: false });
     } finally {
+      writingRecord.current = false;
       setWritingForm(false);
     }
   }
 
-  async function deletePatient(patientId: string) {
-    if (!uid || settings.demoMode) return;
+  async function changeDeletion(patientId: string, restore: boolean) {
+    if (!uid || settings.demoMode || writingRecord.current) return;
     const now = new Date().toISOString();
-    await commit((data) => {
-      const patient = permittedPatient(data, patientId);
-      if (!patient) return;
-      patient.deletedAt = now;
-      patient.updatedAt = now;
-      audit(data, { at: now, uid, action: 'patient-delete', detail: patientId });
-    });
-    goBack();
-  }
-
-  async function restorePatient(patientId: string) {
-    if (!uid || settings.demoMode) return;
-    const now = new Date().toISOString();
-    await commit((data) => {
-      const patient = permittedPatient(data, patientId, true);
-      if (!patient || patient.deletedAt === null) return;
-      patient.deletedAt = null;
-      patient.updatedAt = now;
-      audit(data, { at: now, uid, action: 'patient-restore', detail: patientId });
-    });
+    writingRecord.current = true;
+    setWritingForm(true);
+    setBanner(null);
+    try {
+      await commit((data) => {
+        const patient = permittedPatient(data, patientId, restore);
+        requireRecordAccess(data, !!patient && (patient.deletedAt !== null) === restore);
+        patient.deletedAt = restore ? null : now;
+        patient.updatedAt = now;
+        audit(data, {
+          at: now,
+          uid,
+          action: restore ? 'patient-restore' : 'patient-delete',
+          detail: patientId,
+        });
+      });
+      setExpandedPatient(null);
+      setArmedDelete(false);
+      if (!restore) navigation.back();
+      setBanner(restore ? restoredNotice : deletedNotice);
+    } catch {
+      setBanner(t(lang, 'failed'));
+      navigation.scroll.current?.scrollTo({ y: 0, animated: false });
+    } finally {
+      writingRecord.current = false;
+      setWritingForm(false);
+    }
   }
 
   function openSetup(patientId: string | null, anonymous: boolean) {
@@ -848,7 +911,7 @@ export default function ClinicApp() {
     setPdfBusy(true);
     let temporaryPdf: string | undefined;
     try {
-      const patient = patientsForAccount.find((item) => item.id === session.patientId) ?? null;
+      const patient = patients.find((item) => item.id === session.patientId) ?? null;
       const html = reportHtml({
         profile,
         patient,
@@ -1007,41 +1070,37 @@ export default function ClinicApp() {
     );
   }
 
-  const owned = ownedPatients(vault.patients, role, uid ?? '');
-  const patients = searchPatients(owned, query, nowMs);
-  const removed = deletedPatients(owned, nowMs);
-  const patientsForAccount = owned.filter((patient) => patient.deletedAt === null);
+  const { patients, removed, sessions } = useRecordView(vault, uid, nowMs);
   const selected =
     !settings.demoMode &&
     (screen.id === 'patient' || screen.id === 'form' || screen.id === 'replay')
-      ? patientsForAccount.find((item) => item.id === screen.patientId)
+      ? patients.find((item) => item.id === screen.patientId)
       : undefined;
   const pinnedRecord = selected
     ? {
         name: selected.name,
         identifier: selected.externalId
           ? (vi ? 'Mã ' : 'ID ') + selected.externalId
-          : (vi ? 'Sinh ' : 'Born ') + selected.birthDate,
+          : (vi ? 'Sinh ' : 'Born ') + displayBirthDate(selected.birthDate, lang),
       }
     : undefined;
   const showFullName = compact || (selected?.name.length ?? 0) > 19;
-  const activeIds = new Set(patientsForAccount.map((patient) => patient.id));
-  const sessions = visibleSessions(vault.sessions, role, uid ?? '').filter(
-    (session) => session.patientId === null || activeIds.has(session.patientId),
-  );
-  function describePatient(patient: Patient, pinned = false) {
+  function patientOwner(patient: Patient) {
     const owner =
       role === 'admin' && patient.ownerUid !== uid
         ? vault.profiles.find((item) => item.uid === patient.ownerUid)
         : undefined;
-    const ownerName =
+    return (
       owner?.name ||
       owner?.email ||
-      (role === 'admin' && patient.ownerUid !== uid ? (vi ? 'Chưa rõ' : 'Unknown') : undefined);
+      (role === 'admin' && patient.ownerUid !== uid ? (vi ? 'Chưa rõ' : 'Unknown') : undefined)
+    );
+  }
+  function describePatient(patient: Patient, pinned = false) {
     return patientDescription(
       patient,
       lang,
-      ownerName,
+      patientOwner(patient),
       pinned && !compact && patient.externalId.length <= 20,
     );
   }
@@ -1123,13 +1182,6 @@ export default function ClinicApp() {
         expanded={expandedGuide}
         toggle={() => setExpandedGuide(!expandedGuide)}
         illustrate={(testId) => go({ id: 'guide-detail', testId }, 'guide-' + testId)}
-        done={
-          settings.tutorialSeen
-            ? undefined
-            : () => {
-                void patchSettings({ tutorialSeen: true }).then(() => resetScreen({ id: 'home' }));
-              }
-        }
       />
     );
   } else if (screen.id === 'guide-detail') {
@@ -1139,9 +1191,14 @@ export default function ClinicApp() {
     body = (
       <View style={styles.stack}>
         {!compact && (
-          <Text style={styles.title} accessibilityRole="header">
-            {settings.demoMode ? t(lang, 'training') : vi ? 'Phòng khám' : 'Clinic'}
-          </Text>
+          <View style={styles.hero}>
+            <Text style={styles.eyebrow}>
+              {settings.demoMode ? t(lang, 'training') : vi ? 'Phòng khám' : 'Clinic'}
+            </Text>
+            <Text style={styles.headline} accessibilityRole="header">
+              {vi ? 'Bạn muốn làm gì?' : 'What would you like to do?'}
+            </Text>
+          </View>
         )}
         {compact && !canMeasure && (
           <LockedNotice testID="native-home-lock">{measurementNotice}</LockedNotice>
@@ -1150,14 +1207,20 @@ export default function ClinicApp() {
         {!settings.demoMode && (
           <HomeAction
             type="patient"
+            featured
             testID="home-records"
             title={recordsTitle}
-            detail={vi ? 'Tìm hoặc thêm hồ sơ' : 'Find or add a record'}
-            onPress={() => go({ id: 'patients' }, 'home-records')}
+            detail={vi ? 'Xem danh sách và lịch sử' : 'Browse records and history'}
+            onPress={() => {
+              setQuery('');
+              setExpandedPatient(null);
+              go({ id: 'patients' }, 'home-records');
+            }}
           />
         )}
         <HomeAction
           type={canMeasure ? 'anonymous' : 'camera'}
+          featured
           testID="home-camera"
           title={canMeasure ? t(lang, 'anonymous') : sourceTitle}
           detail={
@@ -1174,10 +1237,8 @@ export default function ClinicApp() {
         {!compact && !canMeasure && (
           <LockedNotice testID="native-home-lock">{measurementNotice}</LockedNotice>
         )}
-        <RowGroup>
-          <HomeAction
-            grouped
-            type="guide"
+        <View style={styles.shortcuts}>
+          <Shortcut
             title={t(lang, 'instructions')}
             testID="home-guide"
             onPress={() => {
@@ -1185,25 +1246,19 @@ export default function ClinicApp() {
               go({ id: 'tutorial' }, 'home-guide');
             }}
           />
-          <HomeAction
-            grouped
-            type="settings"
-            title={t(lang, 'settings')}
-            testID="home-settings"
-            onPress={() => go({ id: 'settings' }, 'home-settings')}
-          />
           {!settings.demoMode && (
-            <HomeAction
-              grouped
-              type="history"
+            <Shortcut
               title={historyTitle}
               testID="home-history"
               onPress={() => go({ id: 'history' }, 'home-history')}
             />
           )}
-        </RowGroup>
-        {!settings.demoMode && <LocalNotice>{t(lang, 'nothingUploaded')}</LocalNotice>}
-        <Text style={styles.caption}>{t(lang, 'screening')}</Text>
+        </View>
+        <Text style={styles.disclaimer}>
+          {vi
+            ? 'Chỉ dùng hồ sơ giả. Không dùng để chẩn đoán.'
+            : 'Fictional records only. Not for diagnosis.'}
+        </Text>
       </View>
     );
   } else if (screen.id === 'history' && !settings.demoMode) {
@@ -1237,19 +1292,50 @@ export default function ClinicApp() {
   } else if (screen.id === 'patients' && !settings.demoMode) {
     title = recordsTitle;
     body = (
-      <Records
-        patients={patients}
-        lang={lang}
-        query={query}
-        search={setQuery}
-        describe={describePatient}
-        select={(patient) => go({ id: 'patient', patientId: patient.id }, patient.id)}
-        create={() => openForm(null)}
-        showDeleted={() => {
-          setNowMs(Date.now());
-          go({ id: 'deleted' }, 'patient-deleted');
-        }}
-      />
+      <View style={styles.stack}>
+        <Records
+          patients={patients}
+          lang={lang}
+          query={query}
+          search={(value) => {
+            auth.markActivity();
+            setBanner(null);
+            setQuery(value);
+            setExpandedPatient(null);
+          }}
+          owner={patientOwner}
+          expandedId={expandedPatient?.id ?? null}
+          reveal={navigation.reveal}
+          expand={(id) => {
+            setBanner(null);
+            if (!id && expandedPatient)
+              navigation.scroll.current?.scrollTo({ y: expandedPatient.y, animated: false });
+            setExpandedPatient(id ? { id, y: navigation.currentY() } : null);
+          }}
+          renderHistory={(patient) => {
+            const history = sessionsFor(sessions, patient.id);
+            if (!history.length) return <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>;
+            return history.map((session) => (
+              <SessionLine
+                key={session.id}
+                session={session}
+                lang={lang}
+                inline
+                onPress={() =>
+                  go({ id: 'replay', sessionId: session.id, patientId: patient.id }, session.id)
+                }
+              />
+            ));
+          }}
+          select={(patient) => go({ id: 'patient', patientId: patient.id }, patient.id)}
+          create={() => openForm(null)}
+          showDeleted={() => {
+            setNowMs(Date.now());
+            go({ id: 'deleted' }, 'patient-deleted');
+          }}
+        />
+        {!canMeasure && <LockedNotice>{measurementNotice}</LockedNotice>}
+      </View>
     );
   } else if (screen.id === 'form' && !settings.demoMode) {
     const editing = screen.patientId;
@@ -1260,7 +1346,7 @@ export default function ClinicApp() {
           {unavailable}
         </Text>
       ) : (
-        <View style={styles.stack}>
+        <View style={styles.stack} pointerEvents={writingForm ? 'none' : 'auto'}>
           {editing && (
             <Text style={styles.section} accessibilityRole="header">
               {title}
@@ -1269,6 +1355,7 @@ export default function ClinicApp() {
           <Field
             label={t(lang, 'patientName')}
             value={form.name}
+            next={birthInput}
             inputRef={nameInput}
             error={formError === 'name' ? t(lang, 'needName') : undefined}
             onChangeText={(name) => {
@@ -1282,43 +1369,61 @@ export default function ClinicApp() {
             value={form.birthDate}
             inputRef={birthInput}
             error={formError === 'birthDate' ? t(lang, 'needBirth') : undefined}
-            placeholder="YYYY-MM-DD"
+            placeholder="1992-05-18"
             onChangeText={(birthDate) => {
               setForm({ ...form, birthDate });
               if (formError === 'birthDate') setFormError(null);
             }}
             testID="patient-birth"
           />
-          <Field
-            label={t(lang, 'idOptional')}
-            testID="patient-id"
-            value={form.externalId}
-            onChangeText={(externalId) => setForm({ ...form, externalId })}
-          />
-          <Text style={styles.label}>{t(lang, 'sex')}</Text>
-          <View style={styles.row}>
-            {(['female', 'male', 'other', 'unspecified'] as const).map((sex) => (
-              <Chip
-                key={sex}
-                label={sexLabel(lang, sex)}
-                active={form.sex === sex}
-                onPress={() => setForm({ ...form, sex })}
+          <Pressable
+            accessibilityRole="button"
+            testID="patient-options"
+            style={styles.optional}
+            accessibilityState={{ expanded: optionalFields }}
+            aria-expanded={optionalFields}
+            onPress={() => {
+              Keyboard.dismiss();
+              setOptionalFields((value) => !value);
+            }}
+          >
+            <Text style={[styles.shortcut, styles.flex]}>
+              {vi ? 'Mã, giới tính và ghi chú' : 'Record ID, sex and notes'}
+            </Text>
+            {optionalFields ? (
+              <ChevronUp size={20} color={clinicColors.primary} />
+            ) : (
+              <ChevronDown size={20} color={clinicColors.primary} />
+            )}
+          </Pressable>
+          {optionalFields && (
+            <>
+              <Field
+                label={t(lang, 'idOptional')}
+                testID="patient-id"
+                value={form.externalId}
+                onChangeText={(externalId) => setForm({ ...form, externalId })}
               />
-            ))}
-          </View>
-          <Field
-            label={t(lang, 'notes')}
-            testID="patient-notes"
-            value={form.notes}
-            multiline
-            onChangeText={(notes) => setForm({ ...form, notes })}
-          />
-          <CameraButton
-            title={t(lang, 'save')}
-            disabled={writingForm}
-            onPress={() => void saveForm()}
-            testID="patient-save"
-          />
+              <Text style={styles.label}>{t(lang, 'sex')}</Text>
+              <View style={styles.row}>
+                {(['female', 'male', 'other', 'unspecified'] as const).map((sex) => (
+                  <Chip
+                    key={sex}
+                    label={sexLabel(lang, sex)}
+                    active={form.sex === sex}
+                    onPress={() => setForm({ ...form, sex })}
+                  />
+                ))}
+              </View>
+              <Field
+                label={t(lang, 'notes')}
+                testID="patient-notes"
+                value={form.notes}
+                multiline
+                onChangeText={(notes) => setForm({ ...form, notes })}
+              />
+            </>
+          )}
         </View>
       );
   } else if (screen.id === 'patient' && !settings.demoMode) {
@@ -1346,9 +1451,11 @@ export default function ClinicApp() {
           <LockedNotice>{measurementNotice}</LockedNotice>
         )}
         <CameraButton
+          ref={navigation.restore?.row === 'patient-edit' ? navigation.destination : undefined}
           testID="patient-edit"
+          disabled={writingForm}
           title={vi ? 'Sửa hồ sơ' : 'Edit record'}
-          tone="secondary"
+          tone="clinic"
           onPress={() => openForm(patient)}
         />
         {canMeasure && history.some(eligibleNativeResult) && (
@@ -1395,15 +1502,17 @@ export default function ClinicApp() {
             </Text>
             <CameraButton
               testID="patient-cancel"
+              disabled={writingForm}
               title={vi ? 'Hủy' : 'Cancel'}
               tone="secondary"
               onPress={() => setArmedDelete(false)}
             />
             <CameraButton
               testID="patient-confirm"
+              disabled={writingForm}
               title={t(lang, 'yesDelete')}
               tone="danger"
-              onPress={() => void deletePatient(patient.id)}
+              onPress={() => void changeDeletion(patient.id, false)}
             />
           </View>
         )}
@@ -1426,11 +1535,12 @@ export default function ClinicApp() {
             <CameraButton
               title={t(lang, 'restore')}
               testID="patient-restore"
+              disabled={writingForm}
               accessibilityLabel={[t(lang, 'restore'), patient.name, describePatient(patient)].join(
                 ', ',
               )}
               tone="secondary"
-              onPress={() => void restorePatient(patient.id)}
+              onPress={() => void changeDeletion(patient.id, true)}
             />
           </View>
         ))}
@@ -1609,7 +1719,7 @@ export default function ClinicApp() {
       pending.quality !== 'INVALID' &&
       !pending.savedId &&
       parseNpcCm(npcInput) === null;
-    const patient = patientsForAccount.find((item) => item.id === session?.patientId);
+    const patient = patients.find((item) => item.id === session?.patientId);
     body = (
       <View style={styles.stack}>
         {session && <ResultDetails session={session} lang={lang} patientName={patient?.name} />}
@@ -1745,7 +1855,7 @@ export default function ClinicApp() {
     );
   } else if (screen.id === 'battery-item') {
     const session = currentBattery().find((entry) => entry.testId === screen.testId);
-    const patient = patientsForAccount.find((item) => item.id === session?.patientId);
+    const patient = patients.find((item) => item.id === session?.patientId);
     body = (
       <View style={styles.stack}>
         {session && <ResultDetails session={session} lang={lang} patientName={patient?.name} />}
@@ -1840,7 +1950,7 @@ export default function ClinicApp() {
     const session = sessions.find(
       (item) => item.id === screen.sessionId && item.patientId === screen.patientId,
     );
-    const patient = patientsForAccount.find((item) => item.id === session?.patientId);
+    const patient = patients.find((item) => item.id === session?.patientId);
     const battery = batteryResults(sessions, session?.batteryId);
     body = (
       <View style={styles.stack}>
@@ -2234,9 +2344,18 @@ export default function ClinicApp() {
 
   // Camera checks stay independent of charts, account controls and biometric prompts.
   if (cameraCheck) return <View style={[styles.root, { paddingTop: topInset }]}>{body}</View>;
+  const isForm =
+    screen.id === 'form' && !settings.demoMode && (screen.patientId === null || !!selected);
   const longHeader = !pinnedRecord && compact && title.length > 12;
   return (
-    <View style={styles.root}>
+    <View
+      style={[
+        styles.root,
+        ['home', 'patient', 'form', 'history', 'deleted', 'replay'].includes(screen.id) &&
+          styles.home,
+        screen.id === 'patients' && styles.whitePage,
+      ]}
+    >
       {childPage ? (
         <View style={styles.top}>
           <BackHeader
@@ -2251,23 +2370,19 @@ export default function ClinicApp() {
         !fullScreen && (
           <View style={styles.bar}>
             <BrandIcon size={36} />
-            <View style={styles.flex}>
-              <Text style={styles.brand} accessibilityLabel="Vestibular Screening Aid">
-                {compact ? 'VSA' : 'Vestibular Screening Aid'}
-              </Text>
-              {!settings.demoMode && !compact && (
-                <Text style={styles.email} numberOfLines={1}>
-                  {email}
-                </Text>
-              )}
-            </View>
+            <Text style={[styles.brand, styles.flex]} accessibilityLabel="Vestibular Screening Aid">
+              {compact ? 'VSA' : 'Vestibular Screening Aid'}
+            </Text>
             <Pressable
+              ref={navigation.restore?.row === 'home-settings' ? navigation.destination : undefined}
               accessibilityRole="button"
-              accessibilityLabel={t(lang, 'signOut')}
-              onPress={() => void signOut()}
+              testID="home-settings"
+              accessibilityLabel={t(lang, 'settings')}
+              onPress={() => go({ id: 'settings' }, 'home-settings')}
               style={styles.iconButton}
             >
-              <LogOut size={21} color={cameraColors.primary} />
+              <Settings size={21} color={clinicColors.primary} />
+              {!compact && <Text style={styles.shortcut}>{t(lang, 'settings')}</Text>}
             </Pressable>
           </View>
         )
@@ -2284,15 +2399,21 @@ export default function ClinicApp() {
           {banner && (
             <Text
               accessibilityLiveRegion="polite"
-              style={banner === t(lang, 'saved') ? styles.success : styles.warn}
+              style={
+                [t(lang, 'saved'), deletedNotice, restoredNotice].includes(banner)
+                  ? styles.success
+                  : styles.warn
+              }
             >
               {banner}
             </Text>
           )}
+          {body}
           {auth.biometricOfferVisible && screen.id === 'home' && (
             <View style={styles.offer}>
               <Text style={styles.cardTitle}>{t(lang, 'biometricTitle')}</Text>
               <CameraButton
+                tone="clinic"
                 title={t(lang, 'biometricYes')}
                 onPress={() => void auth.enableBiometric()}
               />
@@ -2303,8 +2424,18 @@ export default function ClinicApp() {
               />
             </View>
           )}
-          {body}
         </PageScroll>
+      )}
+      {isForm && (
+        <View style={styles.saveDock}>
+          <CameraButton
+            title={writingForm ? (vi ? 'Đang lưu…' : 'Saving…') : t(lang, 'save')}
+            tone="clinic"
+            disabled={writingForm}
+            onPress={() => void saveForm(Date.now())}
+            testID="patient-save"
+          />
+        </View>
       )}
       {canMeasure && screen.id === 'setup' && (
         <View style={styles.bottomActions}>
@@ -2331,6 +2462,29 @@ export default function ClinicApp() {
         </View>
       )}
     </View>
+  );
+}
+
+function Shortcut({
+  title,
+  testID,
+  onPress,
+}: {
+  title: string;
+  testID: string;
+  onPress: () => void;
+}) {
+  const row = useReturnRow(testID);
+  return (
+    <Pressable
+      ref={row}
+      testID={testID}
+      accessibilityRole="button"
+      onPress={onPress}
+      style={({ pressed }) => [styles.linkTarget, pressed && styles.pressed]}
+    >
+      <Text style={styles.shortcut}>{title}</Text>
+    </Pressable>
   );
 }
 
@@ -2418,10 +2572,12 @@ function batteryItemSummary(lang: ClinicSettings['language'], session: ExamSessi
 }
 
 function SessionLine({
+  inline = false,
   session,
   lang,
   onPress,
 }: {
+  inline?: boolean;
   session: ExamSession;
   lang: ClinicSettings['language'];
   onPress: () => void;
@@ -2433,7 +2589,11 @@ function SessionLine({
       testID="session-row"
       accessibilityRole="button"
       onPress={onPress}
-      style={styles.session}
+      style={({ pressed }) => [
+        styles.session,
+        inline && styles.inlineSession,
+        pressed && styles.pressed,
+      ]}
     >
       <Text style={styles.cardTitle}>{testInfo(lang, session.testId).title}</Text>
       {eligibleNativeResult(session) ? (
@@ -2444,6 +2604,14 @@ function SessionLine({
         <Text style={styles.body}>
           {resultDate(session.createdAt, lang)} | {lang === 'vi' ? 'Chưa xác minh' : 'Unverified'}
         </Text>
+      )}
+      {inline && !!session.clinicianNote && (
+        <Text style={styles.notePreview} numberOfLines={2}>
+          {session.clinicianNote}
+        </Text>
+      )}
+      {inline && (
+        <Text style={styles.shortcut}>{lang === 'vi' ? 'Xem lượt này' : 'View this entry'}</Text>
       )}
     </Pressable>
   );
@@ -2505,7 +2673,54 @@ const styles = StyleSheet.create({
     padding: 24,
     backgroundColor: cameraColors.background,
   },
-  brand: { fontFamily: faces.bold, fontSize: 14, color: cameraColors.ink },
+  brand: { fontFamily: faces.bold, fontSize: 14, color: clinicColors.ink },
+  hero: { gap: 6, paddingVertical: 9 },
+  eyebrow: { fontSize: 14, color: clinicColors.muted, fontFamily: faces.regular },
+  headline: {
+    fontSize: 27,
+    lineHeight: 37,
+    letterSpacing: -0.5,
+    color: clinicColors.ink,
+    fontFamily: faces.bold,
+  },
+  home: { backgroundColor: clinicColors.background },
+  whitePage: { backgroundColor: 'white' },
+  shortcuts: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    columnGap: 12,
+  },
+  linkTarget: { minHeight: 48, minWidth: 48, justifyContent: 'center', paddingHorizontal: 4 },
+  shortcut: { fontFamily: faces.semi, color: clinicColors.primary, fontSize: 14, lineHeight: 21 },
+  disclaimer: {
+    color: clinicColors.muted,
+    fontFamily: faces.regular,
+    fontSize: 13,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  optional: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    minHeight: 48,
+    paddingVertical: 8,
+  },
+  saveDock: {
+    borderTopWidth: 1,
+    borderColor: clinicColors.border,
+    backgroundColor: 'white',
+    paddingHorizontal: 16,
+    paddingVertical: 5,
+    width: '100%',
+    alignSelf: 'center',
+    maxWidth: 620,
+  },
+  inlineSession: { padding: 10, borderRadius: 12, backgroundColor: clinicColors.background },
+  notePreview: { fontSize: 14, lineHeight: 21, fontFamily: faces.regular, color: clinicColors.ink },
+  pressed: { opacity: 0.7 },
   success: {
     padding: 12,
     color: cameraColors.primary,
@@ -2518,20 +2733,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     backgroundColor: 'white',
     borderBottomWidth: 1,
-    borderBottomColor: cameraColors.border,
+    borderBottomColor: clinicColors.border,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 9,
   },
-  iconButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  iconButton: {
+    flexDirection: 'row',
+    gap: 5,
+    minWidth: 48,
+    minHeight: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   top: { backgroundColor: 'white', paddingTop: topInset },
-  email: { color: cameraColors.muted, fontFamily: faces.regular, fontSize: 12, marginTop: 2 },
   caption: { fontFamily: faces.regular, color: cameraColors.muted, fontSize: 13, lineHeight: 20 },
   identity: { gap: 5 },
   session: { padding: 16, minHeight: 64, gap: 6, backgroundColor: 'white' },
   remove: { minHeight: 48, justifyContent: 'center', alignItems: 'center', marginTop: 10 },
   removeLabel: { fontFamily: faces.semi, color: cameraColors.danger, fontSize: 15 },
-  label: { fontFamily: faces.semi, color: cameraColors.ink, fontSize: 14 },
+  label: { fontFamily: faces.semi, color: clinicColors.ink, fontSize: 14 },
   switchGroup: {
     paddingHorizontal: 15,
     paddingBottom: 14,
@@ -2542,11 +2763,10 @@ const styles = StyleSheet.create({
     borderColor: cameraColors.border,
   },
   offer: {
-    marginHorizontal: 16,
-    marginBottom: 8,
-    padding: 12,
+    marginTop: 4,
+    padding: 14,
     borderRadius: 16,
-    backgroundColor: cameraColors.soft,
+    backgroundColor: clinicColors.soft,
     gap: 8,
   },
   content: {
@@ -2559,9 +2779,9 @@ const styles = StyleSheet.create({
   },
   flex: { flex: 1 },
   stack: { gap: 12 },
-  title: { fontFamily: faces.bold, fontSize: 27, lineHeight: 38, color: cameraColors.ink },
-  section: { marginTop: 9, color: cameraColors.ink, fontSize: 18, fontFamily: faces.bold },
-  body: { fontFamily: faces.regular, color: cameraColors.muted, fontSize: 15, lineHeight: 23 },
+  title: { fontFamily: faces.bold, fontSize: 27, lineHeight: 38, color: clinicColors.ink },
+  section: { marginTop: 9, color: clinicColors.ink, fontSize: 18, fontFamily: faces.bold },
+  body: { fontFamily: faces.regular, color: clinicColors.muted, fontSize: 15, lineHeight: 23 },
   warn: { fontFamily: faces.semi, color: cameraColors.danger, fontSize: 15, lineHeight: 22 },
   card: {
     backgroundColor: '#FFF',
@@ -2569,9 +2789,9 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 7,
     borderWidth: 1,
-    borderColor: cameraColors.border,
+    borderColor: clinicColors.border,
   },
-  cardTitle: { color: cameraColors.ink, fontSize: 16, fontFamily: faces.semi },
+  cardTitle: { color: clinicColors.ink, fontSize: 16, fontFamily: faces.semi },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   logo: {
     width: 180,

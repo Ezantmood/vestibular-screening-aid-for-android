@@ -36,6 +36,7 @@ import {
   tracePath,
 } from '../../clinic/design';
 import { useReturnRow } from './navigation';
+import { clinicColors } from './clinicTheme';
 import { testInfo } from '../../clinic/copy';
 import { traceAxes } from '../../clinic/reportValues';
 import type { ClinicTestId, EyeTrace, Lang } from '../../clinic/types';
@@ -77,7 +78,7 @@ export function BackHeader({
         disabled={disabled}
         style={s.back}
       >
-        <ArrowLeft color={c.primary} size={24} />
+        <ArrowLeft color={clinicColors.primary} size={24} />
       </Pressable>
       {record ? (
         <View
@@ -142,10 +143,12 @@ export function HomeAction({
   selected,
   testID,
   grouped = false,
+  featured = false,
   expanded,
 }: {
   testID?: string;
   grouped?: boolean;
+  featured?: boolean;
   expanded?: boolean;
   type: keyof typeof actions;
   title: string;
@@ -159,6 +162,7 @@ export function HomeAction({
   const focus = useReturnRow(testID);
   const Icon = actions[type];
   const strong = type === 'patient' || selected;
+  const palette = featured ? clinicColors : c;
   return (
     <Pressable
       ref={focus}
@@ -166,6 +170,7 @@ export function HomeAction({
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityHint={detail}
+      android_disableSound={featured}
       aria-expanded={expanded}
       accessibilityState={{ selected, expanded }}
       onPress={onPress}
@@ -173,15 +178,34 @@ export function HomeAction({
         s.tile,
         grouped && s.grouped,
         strong && s.filled,
+        featured && s.task,
+        featured && !compact && s.largeTask,
+        featured && strong && s.primaryTask,
         pressed && s.pressed,
       ]}
     >
-      <View style={[s.icon, (grouped || compact) && s.groupIcon, strong && !compact && s.iconOn]}>
-        <Icon size={23} strokeWidth={1.9} color={strong ? 'white' : c.primary} />
+      <View
+        style={[
+          s.icon,
+          (grouped || compact || featured) && s.groupIcon,
+          strong && !compact && !featured && s.iconOn,
+        ]}
+      >
+        <Icon
+          size={featured && !compact ? 28 : 23}
+          strokeWidth={1.9}
+          color={strong ? 'white' : palette.primary}
+        />
       </View>
       <View style={s.flex}>
-        <Text style={[s.tileTitle, strong && s.white]}>{title}</Text>
-        {!!detail && !hideSummary && <Text style={[s.small, strong && s.soft]}>{detail}</Text>}
+        <Text style={[s.tileTitle, featured && s.taskTitle, strong && s.white]}>{title}</Text>
+        {!!detail && !hideSummary && (
+          <Text
+            style={[s.small, featured && s.taskDetail, strong && (featured ? s.white : s.soft)]}
+          >
+            {detail}
+          </Text>
+        )}
       </View>
       {expanded !== undefined ? (
         expanded ? (
@@ -191,6 +215,8 @@ export function HomeAction({
         )
       ) : selected ? (
         <Check size={20} color="white" />
+      ) : featured ? (
+        <ChevronRight size={20} color={strong ? 'white' : palette.primary} />
       ) : strong ? (
         <ArrowRight size={20} color="white" />
       ) : (
@@ -388,14 +414,20 @@ const s = StyleSheet.create({
     gap: 9,
     paddingHorizontal: 14,
     paddingVertical: 4,
-    borderBottomColor: c.border,
+    borderBottomColor: clinicColors.border,
     borderBottomWidth: 1,
     backgroundColor: 'white',
   },
   back: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
-  subject: { color: c.ink, fontFamily: faces.bold, fontSize: 18, lineHeight: 25 },
-  subjectId: { color: c.muted, fontFamily: faces.semi, fontSize: 13, lineHeight: 20 },
-  heading: { flex: 1, color: c.ink, fontFamily: faces.bold, fontSize: 19, lineHeight: 27 },
+  subject: { color: clinicColors.ink, fontFamily: faces.bold, fontSize: 18, lineHeight: 25 },
+  subjectId: { color: clinicColors.muted, fontFamily: faces.semi, fontSize: 13, lineHeight: 20 },
+  heading: {
+    flex: 1,
+    color: clinicColors.ink,
+    fontFamily: faces.bold,
+    fontSize: 19,
+    lineHeight: 27,
+  },
   lock: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -435,6 +467,11 @@ const s = StyleSheet.create({
     alignItems: 'center',
   },
   test: { minHeight: 66, paddingVertical: 12, paddingHorizontal: 13 },
+  task: { borderColor: clinicColors.border, borderRadius: 22, minHeight: 60 },
+  largeTask: { minHeight: 96, paddingHorizontal: 18, gap: 15 },
+  primaryTask: { backgroundColor: clinicColors.primary, borderColor: clinicColors.primary },
+  taskTitle: { fontSize: 18, lineHeight: 26, color: clinicColors.ink },
+  taskDetail: { color: clinicColors.muted, marginTop: 4 },
   icon: {
     width: 44,
     height: 44,

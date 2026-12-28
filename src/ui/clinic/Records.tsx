@@ -1,16 +1,32 @@
-import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
-import { ChevronRight, Search, X } from 'lucide-react-native';
+import { useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  Keyboard,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  useWindowDimensions,
+} from 'react-native';
+import { ChevronDown, ChevronRight, ChevronUp, Plus, Search, Trash2, X } from 'lucide-react-native';
 import { t } from '../../clinic/copy';
 import type { Lang, Patient } from '../../clinic/types';
-import { CameraButton, cameraColors as c } from '../components/CameraUI';
-import { faces, HomeAction, RowGroup } from './Visual';
+import { clinicColors as c } from './clinicTheme';
+import { faces } from './Visual';
 import { useReturnRow } from './navigation';
+
+type RevealRow = (target: RefObject<View | null>) => void;
+
+// Retain the exact calendar day without a Date/time-zone conversion.
+export function displayBirthDate(value: string, lang: Lang) {
+  return lang === 'vi' ? value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1') : value;
+}
 
 export function patientDescription(patient: Patient, lang: Lang, owner?: string, hideId = false) {
   const vi = lang === 'vi';
   return [
     !hideId && patient.externalId && (vi ? 'Mã ' : 'ID ') + patient.externalId,
-    (vi ? 'Sinh ' : 'Born ') + patient.birthDate,
+    (vi ? 'Sinh ' : 'Born ') + displayBirthDate(patient.birthDate, lang),
     t(lang, patient.sex),
     owner && (vi ? 'Phụ trách ' : 'Clinician ') + owner,
   ]
@@ -18,31 +34,109 @@ export function patientDescription(patient: Patient, lang: Lang, owner?: string,
     .join('  |  ');
 }
 
+// Compare only. Keep the original spelling and codes for display and use the internal ID for selection.
+function searchKey(text: string) {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/đ/g, 'd')
+    .replace(/[\s-]/g, '');
+}
+
 function RecordRow({
   patient,
-  description,
-  select,
+  lang,
+  owner,
+  expanded,
+  toggle,
+  reveal,
+  details,
+  children,
 }: {
   patient: Patient;
-  description: string;
-  select: () => void;
+  lang: Lang;
+  owner?: string;
+  expanded: boolean;
+  toggle: () => void;
+  reveal: RevealRow;
+  details: () => void;
+  children: ReactNode;
 }) {
   const row = useReturnRow(patient.id);
+  const contents = useRef<View>(null);
+  const opening = useRef(false);
+  const { width, fontScale } = useWindowDimensions();
+  const vi = lang === 'vi';
+  const action = expanded ? (vi ? 'Thu gọn' : 'Collapse') : t(lang, 'history');
+  const description = patientDescription(patient, lang, owner);
+  const Arrow = expanded ? ChevronUp : ChevronDown;
   return (
-    <Pressable
-      ref={row}
-      accessibilityRole="button"
-      testID="patient-row"
-      accessibilityLabel={patient.name + ', ' + description}
-      onPress={select}
-      style={({ pressed }) => [s.item, pressed && s.pressed]}
-    >
-      <View style={s.copy}>
-        <Text style={s.name}>{patient.name}</Text>
-        <Text style={s.detail}>{description}</Text>
-      </View>
-      <ChevronRight size={20} color={c.muted} />
-    </Pressable>
+    <View style={s.row} ref={expanded ? contents : undefined}>
+      <Pressable
+        ref={row}
+        accessibilityRole="button"
+        testID="patient-row"
+        accessibilityLabel={[patient.name, description, action].join(', ')}
+        accessibilityState={{ expanded }}
+        aria-expanded={expanded}
+        onPress={() => {
+          opening.current = !expanded;
+          toggle();
+        }}
+        style={({ pressed }) => [s.item, expanded && s.selected, pressed && s.pressed]}
+      >
+        <View style={s.copy}>
+          <View style={s.nameLine}>
+            <Text style={s.name}>{patient.name}</Text>
+            {!!patient.externalId && (
+              <Text style={[s.tag, expanded && s.activeTag]}>{patient.externalId}</Text>
+            )}
+          </View>
+          <Text style={s.detail}>
+            {vi ? 'Sinh ngày ' : 'Born '}
+            {displayBirthDate(patient.birthDate, lang)}
+          </Text>
+          {owner && (
+            <Text style={s.detail}>
+              {vi ? 'Phụ trách ' : 'Clinician '}
+              {owner}
+            </Text>
+          )}
+        </View>
+        <View style={s.action}>
+          {width / fontScale >= 300 && <Text style={s.small}>{action}</Text>}
+          <Arrow size={18} color={c.primary} />
+        </View>
+      </Pressable>
+      {expanded && (
+        <View
+          testID="patient-inline"
+          style={s.inline}
+          onLayout={() => {
+            if (!opening.current) return;
+            opening.current = false;
+            reveal(contents);
+          }}
+        >
+          {children}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={[
+              vi ? 'Chi tiết hồ sơ' : 'Record details',
+              patient.name,
+              description,
+            ].join(', ')}
+            testID="patient-details"
+            onPress={details}
+            style={({ pressed }) => [s.details, pressed && s.pressed]}
+          >
+            <Text style={s.link}>{vi ? 'Chi tiết hồ sơ' : 'Record details'}</Text>
+            <ChevronRight size={18} color={c.primary} />
+          </Pressable>
+        </View>
+      )}
+    </View>
   );
 }
 
@@ -51,7 +145,11 @@ export function Records({
   lang,
   query,
   search,
-  describe,
+  owner,
+  expandedId,
+  expand,
+  reveal,
+  renderHistory,
   select,
   create,
   showDeleted,
@@ -60,25 +158,56 @@ export function Records({
   lang: Lang;
   query: string;
   search: (value: string) => void;
-  describe: (patient: Patient) => string;
+  owner: (patient: Patient) => string | undefined;
+  expandedId: string | null;
+  expand: (id: string | null) => void;
+  reveal: RevealRow;
+  renderHistory: (patient: Patient) => ReactNode;
   select: (patient: Patient) => void;
   create: () => void;
   showDeleted: () => void;
 }) {
   const vi = lang === 'vi';
   const { width, fontScale } = useWindowDimensions();
-  const placeholder =
-    width / fontScale < 270 ? (vi ? 'Tên hoặc mã' : 'Name or ID') : t(lang, 'search');
+  const compact = width / fontScale < 275;
+  const addFocus = useReturnRow('patient-new');
+  const deletedFocus = useReturnRow('patient-deleted');
+  const index = useMemo(
+    () =>
+      patients.map((patient) => ({
+        patient,
+        name: searchKey(patient.name),
+        code: searchKey(patient.externalId),
+      })),
+    [patients],
+  );
+  const term = searchKey(query);
+  const filtering = !!query.trim();
+  const matches = filtering
+    ? index.filter(({ name, code }) => term && (name.includes(term) || code.includes(term)))
+    : index;
+  const count = filtering
+    ? vi
+      ? matches.length + ' trong ' + patients.length + ' hồ sơ'
+      : matches.length + ' of ' + patients.length + ' records'
+    : (vi ? 'Tất cả hồ sơ' : 'All records') + ' (' + patients.length + ')';
+  const clear = () => {
+    Keyboard.dismiss();
+    search('');
+  };
   return (
     <View style={s.stack}>
       <View style={s.search}>
-        <Search size={19} color={c.muted} />
+        <Search size={20} color={c.muted} />
         <TextInput
           value={query}
           onChangeText={search}
           autoCorrect={false}
+          autoCapitalize="none"
           returnKeyType="search"
-          placeholder={placeholder}
+          placeholder={
+            compact ? (vi ? 'Tên, mã' : 'Name, ID') : vi ? 'Tên hoặc mã hồ sơ' : 'Name or record ID'
+          }
           placeholderTextColor={c.muted}
           accessibilityLabel={t(lang, 'search')}
           testID="patient-search"
@@ -88,94 +217,187 @@ export function Records({
           <Pressable
             testID="patient-clear"
             accessibilityRole="button"
-            style={s.clear}
             accessibilityLabel={vi ? 'Xóa tìm kiếm' : 'Clear search'}
-            onPress={() => search('')}
+            onPress={clear}
+            style={s.clear}
           >
-            <X size={20} color={c.ink} />
+            <X size={20} color={c.muted} />
           </Pressable>
         )}
       </View>
-      <CameraButton
-        title={vi ? 'Thêm hồ sơ' : 'Add record'}
-        testID="patient-new"
-        onPress={create}
-      />
-      {patients.length === 0 ? (
-        <Text style={s.message} accessibilityLiveRegion="polite">
-          {query.trim()
-            ? vi
-              ? 'Không tìm thấy hồ sơ. Thử tên hoặc mã khác.'
-              : 'No matching records. Try a different name or ID.'
-            : vi
-              ? 'Chưa có hồ sơ trên máy.'
-              : 'No records on this device yet.'}
+      <View style={[s.tools, compact && s.vertical]}>
+        <Text accessibilityLiveRegion="polite" style={[s.count, !compact && s.copy]}>
+          {count}
         </Text>
+        <Pressable
+          ref={addFocus}
+          accessibilityRole="button"
+          testID="patient-new"
+          style={({ pressed }) => [s.action, pressed && s.pressed]}
+          onPress={create}
+        >
+          <Plus size={19} color={c.primary} />
+          <Text style={s.link}>{vi ? 'Thêm hồ sơ' : 'Add record'}</Text>
+        </Pressable>
+      </View>
+      {matches.length === 0 ? (
+        <View style={s.empty}>
+          <Text style={s.name}>
+            {filtering
+              ? vi
+                ? 'Không tìm thấy hồ sơ'
+                : 'No matching records'
+              : vi
+                ? 'Chưa có hồ sơ trên máy'
+                : 'No records on this device'}
+          </Text>
+          {filtering && (
+            <Pressable
+              accessibilityRole="button"
+              testID="patient-all"
+              style={s.action}
+              onPress={clear}
+            >
+              <Text style={s.link}>{vi ? 'Xem tất cả hồ sơ' : 'Show all records'}</Text>
+            </Pressable>
+          )}
+        </View>
       ) : (
-        <RowGroup>
-          {patients.map((patient) => (
-            <RecordRow
-              key={patient.id}
-              patient={patient}
-              description={describe(patient)}
-              select={() => select(patient)}
-            />
-          ))}
-        </RowGroup>
+        <View style={s.group}>
+          {matches.map(({ patient }) => {
+            const expanded = patient.id === expandedId;
+            return (
+              <RecordRow
+                key={patient.id}
+                patient={patient}
+                lang={lang}
+                owner={owner(patient)}
+                expanded={expanded}
+                reveal={reveal}
+                toggle={() => {
+                  Keyboard.dismiss();
+                  expand(expanded ? null : patient.id);
+                }}
+                details={() => select(patient)}
+              >
+                {expanded && renderHistory(patient)}
+              </RecordRow>
+            );
+          })}
+        </View>
       )}
-      <RowGroup>
-        <HomeAction
-          testID="patient-deleted"
-          type="deleted"
-          grouped
-          title={vi ? 'Hồ sơ đã xóa' : 'Deleted records'}
-          onPress={showDeleted}
-        />
-      </RowGroup>
+      <Pressable
+        ref={deletedFocus}
+        accessibilityRole="button"
+        testID="patient-deleted"
+        style={({ pressed }) => [s.action, s.deleted, pressed && s.pressed]}
+        onPress={showDeleted}
+      >
+        <Trash2 size={18} color={c.muted} />
+        <Text style={s.detail}>{vi ? 'Hồ sơ đã xóa' : 'Deleted records'}</Text>
+      </Pressable>
     </View>
   );
 }
 
 const s = StyleSheet.create({
-  stack: { gap: 12 },
+  stack: { gap: 4 },
   search: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'white',
-    paddingLeft: 14,
+    paddingLeft: 15,
     paddingRight: 5,
-    gap: 9,
-    borderRadius: 14,
+    borderRadius: 28,
+    backgroundColor: c.background,
     borderColor: c.border,
     borderWidth: 1,
+    gap: 8,
   },
   input: {
     flex: 1,
     minWidth: 0,
-    minHeight: 50,
-    color: c.ink,
+    minHeight: 52,
     fontFamily: faces.regular,
     fontSize: 16,
-    paddingVertical: 11,
+    color: c.ink,
+    paddingVertical: 8,
   },
-  clear: { alignItems: 'center', justifyContent: 'center', minWidth: 48, minHeight: 48 },
+  clear: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
+  tools: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    columnGap: 6,
+  },
+  vertical: { flexDirection: 'column', alignItems: 'flex-start', paddingTop: 8 },
+  count: { fontFamily: faces.semi, fontSize: 13, color: c.muted, lineHeight: 19 },
+  link: { fontFamily: faces.semi, color: c.primary, fontSize: 14, flexShrink: 1 },
+  action: {
+    minHeight: 48,
+    minWidth: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 1,
+  },
+  copy: { flex: 1, minWidth: 0, gap: 3 },
+  nameLine: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 },
+  name: { fontFamily: faces.semi, color: c.ink, fontSize: 16, lineHeight: 23, flexShrink: 1 },
+  tag: {
+    fontFamily: faces.semi,
+    color: c.primary,
+    fontSize: 13,
+    lineHeight: 19,
+    backgroundColor: c.soft,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+    overflow: 'hidden',
+    maxWidth: '100%',
+  },
+  activeTag: { color: 'white', backgroundColor: c.primary },
+  small: { fontFamily: faces.semi, color: c.primary, fontSize: 13 },
+  detail: {
+    fontFamily: faces.regular,
+    color: c.muted,
+    fontSize: 13,
+    lineHeight: 20,
+    flexShrink: 1,
+  },
+  group: {
+    borderWidth: 1,
+    borderRadius: 16,
+    borderColor: c.border,
+    overflow: 'hidden',
+    gap: 1,
+    backgroundColor: c.border,
+  },
+  row: { backgroundColor: 'white' },
   item: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'white',
-    gap: 12,
-    padding: 15,
-    minHeight: 64,
+    justifyContent: 'space-between',
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    minHeight: 66,
+    gap: 6,
   },
-  pressed: { backgroundColor: c.soft },
-  name: { fontFamily: faces.semi, fontSize: 16, lineHeight: 24, color: c.ink },
-  copy: { flex: 1, minWidth: 0, gap: 4 },
-  detail: { fontFamily: faces.regular, fontSize: 13, lineHeight: 20, color: c.muted },
-  message: {
-    fontFamily: faces.regular,
-    fontSize: 15,
-    lineHeight: 23,
-    color: c.muted,
-    paddingVertical: 12,
+  selected: { backgroundColor: c.soft },
+  inline: {
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    borderLeftWidth: 3,
+    borderLeftColor: c.primary,
+    gap: 6,
   },
+  details: {
+    minHeight: 48,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  deleted: { alignSelf: 'flex-start', marginTop: 4, gap: 9 },
+  pressed: { opacity: 0.72, backgroundColor: c.background },
+  empty: { paddingVertical: 22, alignItems: 'center', gap: 8 },
 });
