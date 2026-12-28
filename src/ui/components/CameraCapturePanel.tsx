@@ -241,8 +241,11 @@ export default function CameraCapturePanel({
                   ]}
                 />
               )}
+            {/* Framing samples are already in display space. A mirrored preview
+                must not swap points or claim anatomical left/right. */}
             {lang &&
-              sample &&
+              sample?.faceFound &&
+              (!sourceCheck || front) &&
               [
                 [sample.leftPupilX, sample.leftPupilY],
                 [sample.rightPupilX, sample.rightPupilY],
@@ -251,6 +254,7 @@ export default function CameraCapturePanel({
                 return point ? (
                   <View
                     key={eye}
+                    testID={sourceCheck ? 'source-eye-marker' : undefined}
                     pointerEvents="none"
                     style={[
                       styles.pupil,
@@ -311,7 +315,16 @@ export default function CameraCapturePanel({
             {camera.stage === 'countdown' && (
               <View style={styles.countdown} pointerEvents="none">
                 <Text
-                  style={styles.countdownText}
+                  style={[
+                    styles.countdownText,
+                    sourceCheck && {
+                      fontSize: Math.min(
+                        72,
+                        sourceCheck.previewWidth * 0.4,
+                        (size.height || 220) * 0.33,
+                      ),
+                    },
+                  ]}
                   accessibilityLiveRegion="polite"
                   accessibilityLabel={
                     sourceCheck
@@ -328,11 +341,16 @@ export default function CameraCapturePanel({
       </View>
       {instruction && <Text style={styles.instruction}>{instruction}</Text>}
       {camera.stage === 'preview' && (!sourceCheck || front) && (
-        <Text style={styles.hint} accessibilityLiveRegion="polite">
-          {lang && front ? liveHint : hint}
-        </Text>
+        <View accessibilityLiveRegion="polite">
+          {sourceCheck && front && sample && tracking && (
+            <Text testID="source-eye-count" style={styles.eyeCount}>
+              {tracking}
+            </Text>
+          )}
+          <Text style={styles.hint}>{lang && front ? liveHint : hint}</Text>
+        </View>
       )}
-      {diagnostics && sample && (
+      {!sourceCheck && diagnostics && sample && (
         <CameraDetails title={vi ? 'Chi tiết tín hiệu mắt' : 'Eye signal details'}>
           <Text style={styles.hint}>
             {sample.sampleStatus ?? 'preview'}, {sample.bitmapWidth} x {sample.bitmapHeight},{' '}
@@ -346,9 +364,13 @@ export default function CameraCapturePanel({
           </Text>
         </CameraDetails>
       )}
-      {diagnostics && lang && camera.stage === 'preview' && camera.lastEyeDiagnostics && (
-        <EyeSignalDetails audit={camera.lastEyeDiagnostics} lang={lang} />
-      )}
+      {!sourceCheck &&
+        diagnostics &&
+        lang &&
+        camera.stage === 'preview' &&
+        camera.lastEyeDiagnostics && (
+          <EyeSignalDetails audit={camera.lastEyeDiagnostics} lang={lang} />
+        )}
       {camera.error && (
         <View>
           <Text style={styles.error} accessibilityLiveRegion="assertive">
@@ -556,6 +578,13 @@ const styles = StyleSheet.create({
     backgroundColor: '#102B3633',
   },
   countdownText: { color: '#FFF', fontSize: 84, fontWeight: '800' },
+  eyeCount: {
+    fontSize: 15,
+    fontFamily: 'VietnamSemiBold',
+    color: cameraColors.ink,
+    textAlign: 'center',
+    marginTop: 10,
+  },
   hint: {
     color: cameraColors.muted,
     fontSize: 14,

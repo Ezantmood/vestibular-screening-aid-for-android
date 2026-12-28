@@ -1,25 +1,41 @@
-import { useWindowDimensions, Pressable, StyleSheet, Text, View } from 'react-native';
-import Svg, { Path, Circle, Rect, G, Line } from 'react-native-svg';
+import type { ReactNode } from 'react';
+import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
+import Svg, { Path, Circle, G, Line } from 'react-native-svg';
 import {
+  ArrowLeft,
   ArrowRight,
   Check,
   ChevronRight,
   BookOpen,
   FileUser,
   UserRound,
+  Camera,
+  ScanFace,
+  Video,
+  History,
+  LockKeyhole,
+  Shield,
+  Contact,
+  UserCog,
+  NotebookText,
+  MessageSquare,
+  ChevronDown,
+  ChevronUp,
+  Trash2,
+  SlidersHorizontal,
   Settings2,
   Layers3,
   ShieldCheck,
 } from 'lucide-react-native';
 import {
-  brandShape,
+  brandPaths,
   colours as c,
-  dialMarks,
   testArt,
   testCaption,
+  nativeSignalChart,
   tracePath,
-  plotTrace,
 } from '../../clinic/design';
+import { useReturnRow } from './navigation';
 import { testInfo } from '../../clinic/copy';
 import { traceAxes } from '../../clinic/reportValues';
 import type { ClinicTestId, EyeTrace, Lang } from '../../clinic/types';
@@ -28,54 +44,92 @@ export const faces = { regular: 'VietnamRegular', semi: 'VietnamSemiBold', bold:
 
 export function BrandIcon({ size = 38 }: { size?: number }) {
   return (
-    <Svg width={size} height={size} viewBox="0 0 48 48" accessible={false}>
-      <Rect width="48" height="48" rx="14" fill={c.primary} />
-      <Path d={brandShape} stroke="white" strokeWidth="2.45" fill="none" />
-      <Circle cx="24" cy="24" r="6.9" fill="#A2F3D8" />
-      <Circle cx="24" cy="24" r="3.4" fill="#005751" />
-      <Circle cx="26.5" cy="21.6" r="1.6" fill="white" />
+    <Svg width={size} height={size} viewBox="0 0 128 128" accessible={false}>
+      {brandPaths.map(({ d, fill }) => (
+        <Path key={d} d={d} fill={fill} />
+      ))}
     </Svg>
   );
 }
 
-export function Hero({ title, detail, kicker }: { title: string; detail: string; kicker: string }) {
-  const { width, fontScale } = useWindowDimensions();
-  const compact = width < 365 || fontScale > 1.15;
+export function BackHeader({
+  title,
+  record,
+  label,
+  onBack,
+  testID = 'page-back',
+  disabled = false,
+}: {
+  title: string;
+  record?: { name: string; identifier: string };
+  label: string;
+  onBack: () => void;
+  testID?: string;
+  disabled?: boolean;
+}) {
   return (
-    <View style={s.hero}>
-      <View
-        accessible={false}
-        pointerEvents="none"
-        style={[s.art, compact && { opacity: 0.14, right: -80 }]}
+    <View style={s.header}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        testID={testID}
+        onPress={onBack}
+        disabled={disabled}
+        style={s.back}
       >
-        <Svg width={184} height={184} viewBox="0 0 200 200">
-          <Circle cx={100} cy={100} r={95} stroke="#81DACC" fill="none" opacity={0.25} />
-          <Path d={dialMarks} stroke="#99E4CB" strokeWidth={1.7} opacity={0.55} />
-          <Path
-            d="M23 100Q100 8 177 100Q100 192 23 100Z"
-            fill="#0D5456"
-            stroke="#82D6C3"
-            strokeWidth={2.5}
-          />
-          <Circle cx={100} cy={100} r={38} stroke="#5AC4AF" strokeWidth={2} fill="#136362" />
-          <Circle cx={100} cy={100} r={25} fill="#8DDCC6" />
-          <Circle cx={100} cy={100} r={14} fill="#064245" />
-          <Circle cx={109} cy={90} r={6} fill="#FFF" />
-          <Circle cx={100} cy={22} r={4} fill="#FFCD74" />
-        </Svg>
-      </View>
-      <Text style={[s.kicker, compact && { marginRight: 0 }]}>{kicker}</Text>
-      <Text accessibilityRole="header" style={[s.heroTitle, compact && { marginRight: 0 }]}>
-        {title}
-      </Text>
-      <Text style={[s.detail, compact && { marginRight: 0 }]}>{detail}</Text>
+        <ArrowLeft color={c.primary} size={24} />
+      </Pressable>
+      {record ? (
+        <View
+          style={s.flex}
+          accessible
+          accessibilityRole="header"
+          testID="record-header"
+          accessibilityLabel={[title, record.name, record.identifier].join(', ')}
+        >
+          <Text style={s.subject} numberOfLines={1}>
+            {record.name}
+          </Text>
+          <Text style={s.subjectId} numberOfLines={1} ellipsizeMode="middle">
+            {record.identifier}
+          </Text>
+        </View>
+      ) : (
+        <Text style={s.heading} accessibilityRole="header">
+          {title}
+        </Text>
+      )}
     </View>
   );
+}
+
+export function LockedNotice({ children, testID }: { children: string; testID?: string }) {
+  return (
+    <View style={s.lock} accessible accessibilityLabel={children} testID={testID}>
+      <LockKeyhole size={18} color="#865017" />
+      <Text style={s.lockText}>{children}</Text>
+    </View>
+  );
+}
+
+export function RowGroup({ children }: { children: ReactNode }) {
+  return <View style={s.group}>{children}</View>;
 }
 
 const actions = {
   patient: FileUser,
   anonymous: UserRound,
+  camera: Camera,
+  front: ScanFace,
+  rear: Video,
+  history: History,
+  account: Contact,
+  privacy: Shield,
+  roles: UserCog,
+  preferences: SlidersHorizontal,
+  feedback: MessageSquare,
+  audit: NotebookText,
+  deleted: Trash2,
   guide: BookOpen,
   settings: Settings2,
   set: Layers3,
@@ -86,32 +140,56 @@ export function HomeAction({
   detail,
   onPress,
   selected,
+  testID,
+  grouped = false,
+  expanded,
 }: {
+  testID?: string;
+  grouped?: boolean;
+  expanded?: boolean;
   type: keyof typeof actions;
   title: string;
-  detail: string;
+  detail?: string;
   onPress: () => void;
   selected?: boolean;
 }) {
+  const { width, height, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 285 || height / fontScale < 485;
+  const hideSummary = compact && (type === 'patient' || type === 'camera');
+  const focus = useReturnRow(testID);
   const Icon = actions[type];
   const strong = type === 'patient' || selected;
   return (
     <Pressable
+      ref={focus}
+      testID={testID}
       accessibilityRole="button"
       accessibilityLabel={title}
       accessibilityHint={detail}
-      accessibilityState={selected === undefined ? {} : { selected }}
+      aria-expanded={expanded}
+      accessibilityState={{ selected, expanded }}
       onPress={onPress}
-      style={({ pressed }) => [s.tile, strong && s.filled, pressed && s.pressed]}
+      style={({ pressed }) => [
+        s.tile,
+        grouped && s.grouped,
+        strong && s.filled,
+        pressed && s.pressed,
+      ]}
     >
-      <View style={[s.icon, strong && s.iconOn]}>
+      <View style={[s.icon, (grouped || compact) && s.groupIcon, strong && !compact && s.iconOn]}>
         <Icon size={23} strokeWidth={1.9} color={strong ? 'white' : c.primary} />
       </View>
       <View style={s.flex}>
         <Text style={[s.tileTitle, strong && s.white]}>{title}</Text>
-        <Text style={[s.small, strong && s.soft]}>{detail}</Text>
+        {!!detail && !hideSummary && <Text style={[s.small, strong && s.soft]}>{detail}</Text>}
       </View>
-      {selected ? (
+      {expanded !== undefined ? (
+        expanded ? (
+          <ChevronUp size={20} color={c.primary} />
+        ) : (
+          <ChevronDown size={20} color={c.primary} />
+        )
+      ) : selected ? (
         <Check size={20} color="white" />
       ) : strong ? (
         <ArrowRight size={20} color="white" />
@@ -130,19 +208,36 @@ export function TestTile({
 }: {
   test: ClinicTestId;
   lang: Lang;
-  selected: boolean;
+  selected?: boolean;
   onPress: () => void;
 }) {
+  const readOnly = selected === undefined;
+  const id = 'guide-' + test;
+  const focus = useReturnRow(id);
+  const caption =
+    readOnly && test === 'npc'
+      ? lang === 'vi'
+        ? 'Dùng vật thật và thước'
+        : 'Use a real target and ruler'
+      : testCaption(lang, test);
   const a = testArt[test];
   const title = testInfo(lang, test).title;
   return (
     <Pressable
-      accessibilityRole="checkbox"
+      ref={focus}
+      testID={readOnly ? id : undefined}
+      accessibilityRole={readOnly ? 'button' : 'checkbox'}
       accessibilityLabel={title}
-      accessibilityHint={testCaption(lang, test)}
+      accessibilityHint={caption}
       accessibilityState={{ checked: selected }}
       onPress={onPress}
-      style={({ pressed }) => [s.tile, s.test, selected && s.selected, pressed && s.pressed]}
+      style={({ pressed }) => [
+        s.tile,
+        s.test,
+        readOnly && s.grouped,
+        selected && s.selected,
+        pressed && s.pressed,
+      ]}
     >
       <View style={[s.plot, { backgroundColor: a.wash }]}>
         <Svg width={49} height={33} viewBox="0 0 80 48" accessible={false}>
@@ -170,11 +265,15 @@ export function TestTile({
       </View>
       <View style={s.flex}>
         <Text style={s.tileTitle}>{title}</Text>
-        <Text style={s.small}>{testCaption(lang, test)}</Text>
+        <Text style={s.small}>{caption}</Text>
       </View>
-      <View style={[s.box, selected && s.filled]}>
-        {selected && <Check size={16} color="#FFF" strokeWidth={3} />}
-      </View>
+      {readOnly ? (
+        <ChevronRight size={20} color={c.muted} />
+      ) : (
+        <View style={[s.box, selected && s.filled]}>
+          {selected && <Check size={16} color="#FFF" strokeWidth={3} />}
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -201,14 +300,9 @@ export function SignalChart({
   return (
     <View style={{ gap: 10 }}>
       {traceAxes(testId).map((axis) => {
-        const values = traces
-          .flatMap((eye) => eye.points.flatMap((p) => p[axis] ?? []))
-          .filter(Number.isFinite);
-        if (values.length < 2) return null;
-        const min = Math.min(...values),
-          max = Math.max(...values),
-          padding = Math.max(0.01, (max - min) * 0.12);
-        const duration = Math.max(1, ...traces.map((eye) => eye.points.at(-1)?.tMs ?? 0));
+        const chart = nativeSignalChart(traces, axis);
+        if (!chart) return null;
+        const { duration, lines: visible } = chart;
         const label = axis === 'x' ? (vi ? 'Ngang' : 'Horizontal') : vi ? 'Dọc' : 'Vertical';
         return (
           <View
@@ -219,7 +313,15 @@ export function SignalChart({
               label,
               vi ? 'Tín hiệu mắt' : 'Eye signal',
               (duration / 1000).toFixed(1) + ' s',
-              vi ? 'Trái nét liền, phải nét đứt' : 'Left solid, right dashed',
+              ...visible.map((eye) =>
+                eye.eyeSide === 'left'
+                  ? vi
+                    ? 'Mắt trái nét liền'
+                    : 'Left eye solid'
+                  : vi
+                    ? 'Mắt phải nét đứt'
+                    : 'Right eye dashed',
+              ),
             ].join(', ')}
           >
             <Text style={s.tileTitle}>{label}</Text>
@@ -227,14 +329,10 @@ export function SignalChart({
               {[1, 31, 61, 91, 121].map((y) => (
                 <Line key={y} x1={0} x2={300} y1={y} y2={y} stroke="#DAE5E5" strokeWidth={1} />
               ))}
-              {traces.map((eye) => (
+              {visible.map((eye) => (
                 <Path
                   key={eye.eyeSide}
-                  d={tracePath(
-                    plotTrace(eye.points, axis, duration, min - padding, max + padding),
-                    300,
-                    122,
-                  )}
+                  d={tracePath(eye.parts, 300, 122)}
                   fill="none"
                   stroke={c[eye.eyeSide]}
                   strokeWidth={2}
@@ -248,32 +346,30 @@ export function SignalChart({
               <Text style={s.small}>{(duration / 1000).toFixed(1)} s</Text>
             </View>
             <View style={s.legend}>
-              {traces
-                .filter((eye) => eye.points.some((p) => p[axis] !== null))
-                .map((eye) => (
-                  <View key={eye.eyeSide} style={s.legend}>
-                    <Svg width={21} height={8}>
-                      <Line
-                        x1={0}
-                        x2={21}
-                        y1={4}
-                        y2={4}
-                        stroke={c[eye.eyeSide]}
-                        strokeWidth={2.5}
-                        strokeDasharray={eye.eyeSide === 'right' ? '5 3' : undefined}
-                      />
-                    </Svg>
-                    <Text style={s.small}>
-                      {eye.eyeSide === 'left'
-                        ? vi
-                          ? 'Mắt trái'
-                          : 'Left eye'
-                        : vi
-                          ? 'Mắt phải'
-                          : 'Right eye'}
-                    </Text>
-                  </View>
-                ))}
+              {visible.map((eye) => (
+                <View key={eye.eyeSide} style={s.legend}>
+                  <Svg width={21} height={8}>
+                    <Line
+                      x1={0}
+                      x2={21}
+                      y1={4}
+                      y2={4}
+                      stroke={c[eye.eyeSide]}
+                      strokeWidth={2.5}
+                      strokeDasharray={eye.eyeSide === 'right' ? '5 3' : undefined}
+                    />
+                  </Svg>
+                  <Text style={s.small}>
+                    {eye.eyeSide === 'left'
+                      ? vi
+                        ? 'Mắt trái'
+                        : 'Left eye'
+                      : vi
+                        ? 'Mắt phải'
+                        : 'Right eye'}
+                  </Text>
+                </View>
+              ))}
             </View>
           </View>
         );
@@ -286,39 +382,46 @@ const s = StyleSheet.create({
   flex: { flex: 1, minWidth: 0 },
   white: { color: 'white' },
   soft: { color: '#E1F8F3' },
-  hero: {
-    position: 'relative',
-    borderRadius: 23,
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    paddingHorizontal: 14,
+    paddingVertical: 4,
+    borderBottomColor: c.border,
+    borderBottomWidth: 1,
+    backgroundColor: 'white',
+  },
+  back: { minHeight: 48, minWidth: 48, justifyContent: 'center', alignItems: 'center' },
+  subject: { color: c.ink, fontFamily: faces.bold, fontSize: 18, lineHeight: 25 },
+  subjectId: { color: c.muted, fontFamily: faces.semi, fontSize: 13, lineHeight: 20 },
+  heading: { flex: 1, color: c.ink, fontFamily: faces.bold, fontSize: 19, lineHeight: 27 },
+  lock: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    padding: 13,
+    borderRadius: 14,
+    backgroundColor: '#FFF3DD',
+  },
+  lockText: { flex: 1, fontFamily: faces.semi, fontSize: 14, lineHeight: 21, color: '#754010' },
+  group: {
+    backgroundColor: c.border,
+    gap: 1,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: c.border,
     overflow: 'hidden',
-    backgroundColor: c.petrol,
-    paddingHorizontal: 21,
-    paddingVertical: 22,
-    gap: 7,
-    minHeight: 144,
-    justifyContent: 'center',
   },
-  art: { position: 'absolute', right: -53, top: '50%', transform: [{ translateY: -92 }] },
-  kicker: {
-    fontFamily: faces.semi,
-    letterSpacing: 1.5,
-    fontSize: 11,
-    color: '#A5E7D8',
-    marginRight: 72,
+  grouped: {
+    borderWidth: 0,
+    borderRadius: 0,
+    minHeight: 60,
+    paddingVertical: 14,
+    paddingHorizontal: 15,
+    gap: 12,
   },
-  heroTitle: {
-    fontFamily: faces.bold,
-    fontSize: 27,
-    lineHeight: 36,
-    color: 'white',
-    marginRight: 105,
-  },
-  detail: {
-    fontFamily: faces.regular,
-    color: '#E1F5F1',
-    fontSize: 14,
-    lineHeight: 21,
-    marginRight: 104,
-  },
+  groupIcon: { width: 25, height: 26, backgroundColor: 'transparent' },
   tile: {
     minHeight: 74,
     paddingVertical: 14,
@@ -328,7 +431,7 @@ const s = StyleSheet.create({
     backgroundColor: 'white',
     borderRadius: 17,
     flexDirection: 'row',
-    gap: 13,
+    gap: 12,
     alignItems: 'center',
   },
   test: { minHeight: 66, paddingVertical: 12, paddingHorizontal: 13 },
@@ -345,7 +448,7 @@ const s = StyleSheet.create({
   small: { fontFamily: faces.regular, fontSize: 13, color: c.muted, lineHeight: 20 },
   filled: { backgroundColor: c.primary, borderColor: c.primary },
   selected: { backgroundColor: '#E9F9F4', borderColor: c.primary },
-  pressed: { opacity: 0.75 },
+  pressed: { opacity: 0.78 },
   plot: { width: 55, height: 43, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
   box: {
     width: 22,

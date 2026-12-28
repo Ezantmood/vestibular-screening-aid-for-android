@@ -80,23 +80,80 @@ export function testCaption(lang: Lang, test: ClinicTestId) {
   return testArt[test].caption[lang === 'vi' ? 1 : 0];
 }
 
-export const brandShape = 'M5.8 24Q24 2 42.2 24Q24 46 5.8 24Z';
+// Approved Cân bằng mark, matching web/symbol.svg.
+export const brandPaths = [
+  {
+    fill: '#2B4289',
+    d: 'M10 38C7 35 10 30 15 31C26 32 43 43 51 52C57 58 61 64 65 71C72 55 87 33 106 22C111 19 118 19 119 24C120 28 116 31 113 33C96 45 80 67 73 84C71 90 67 93 62 92C58 92 56 89 54 84C46 63 28 47 14 41Z',
+  },
+  {
+    fill: '#2B4289',
+    d: 'M19 92C21 89 24 90 27 91C46 101 77 103 102 87C107 84 111 85 113 89C115 93 110 98 105 101C76 118 42 111 22 98C19 96 17 94 19 92Z',
+  },
+  {
+    fill: '#D17425',
+    d: 'M63 16C71 16 77 21 77 28C78 36 71 43 63 43C55 43 50 38 50 30C50 23 55 17 63 16Z',
+  },
+] as const;
+
+// Share the Android display and PDF geometry. A detached point draws no
+// line, and a duplicated or unlabelled eye must not acquire a legend.
+export function nativeSignalChart(traces: readonly EyeTrace[], axis: 'x' | 'y') {
+  let duration = 0;
+  let min = Infinity;
+  let max = -Infinity;
+  const lines = traces.flatMap(({ eyeSide, points }) => {
+    if (
+      (eyeSide !== 'left' && eyeSide !== 'right') ||
+      traces.filter((entry) => entry.eyeSide === eyeSide).length !== 1 ||
+      points.some(
+        (point, i) =>
+          !Number.isFinite(point.tMs) || point.tMs < 0 || (i > 0 && point.tMs <= points[i - 1].tMs),
+      )
+    )
+      return [];
+    // Keep gaps in time even when the last coordinates are missing.
+    const end = points.at(-1)?.tMs ?? 0;
+    // Retain the existing report's maximum interval even for sparse traces.
+    const parts = traceSegments(points, axis, Math.max(165, end / 70)).filter(
+      (part) => part.length > 1,
+    );
+    if (!parts.length) return [];
+    duration = Math.max(duration, end);
+    for (const part of parts) {
+      for (const { y } of part) {
+        min = Math.min(min, y);
+        max = Math.max(max, y);
+      }
+    }
+    return [{ eyeSide, parts }];
+  });
+  if (!lines.length || !Number.isFinite(max - min)) return null;
+  const padding = Math.max(0.01, (max - min) * 0.12);
+  const span = max - min + 2 * padding;
+  return {
+    duration,
+    lines: lines.map(({ eyeSide, parts }) => ({
+      eyeSide,
+      parts: parts.map((part) =>
+        part.map(({ x, y }) => ({
+          x: x / duration,
+          y: (y - min + padding) / span,
+        })),
+      ),
+    })),
+  };
+}
 
 // Split paths at nulls and timestamp gaps. Native summaries are often
 // downsampled, so infer the nominal interval from finite forward timestamps.
-export function plotTrace(
-  points: EyeTrace['points'],
-  axis: 'x' | 'y',
-  duration: number,
-  min = 0,
-  max = 1,
-) {
+function traceSegments(points: EyeTrace['points'], axis: 'x' | 'y', limit: number) {
   const dt = points
     .slice(1)
     .map((p, i) => p.tMs - points[i].tMs)
     .filter((n) => n > 0)
     .sort((a, b) => a - b);
-  const gap = Math.max(45, 2.25 * (dt[Math.floor(dt.length / 2)] ?? 0));
+  const gap = Math.min(limit, Math.max(45, 2.25 * (dt[Math.floor(dt.length / 2)] ?? 0)));
   const parts: { x: number; y: number }[][] = [];
   let previous: number | null = null;
   for (const point of points) {
@@ -106,13 +163,25 @@ export function plotTrace(
       continue;
     }
     if (previous === null || point.tMs <= previous || point.tMs - previous > gap) parts.push([]);
-    parts.at(-1)!.push({
-      x: point.tMs / Math.max(1, duration),
-      y: (value - min) / Math.max(0.001, max - min),
-    });
+    parts.at(-1)!.push({ x: point.tMs, y: value });
     previous = point.tMs;
   }
   return parts;
+}
+
+export function plotTrace(
+  points: EyeTrace['points'],
+  axis: 'x' | 'y',
+  duration: number,
+  min = 0,
+  max = 1,
+) {
+  return traceSegments(points, axis, Infinity).map((part) =>
+    part.map(({ x, y }) => ({
+      x: x / Math.max(1, duration),
+      y: (y - min) / Math.max(0.001, max - min),
+    })),
+  );
 }
 
 export function tracePath(parts: ReturnType<typeof plotTrace>, width: number, height: number) {
@@ -127,18 +196,3 @@ export function tracePath(parts: ReturnType<typeof plotTrace>, width: number, he
     )
     .join('');
 }
-
-export const dialMarks = Array.from({ length: 72 }, (_, i) => {
-  const theta = (i * Math.PI) / 36;
-  const a = i % 6 === 0 ? 78 : 83;
-  return (
-    'M' +
-    (100 + a * Math.cos(theta)).toFixed(2) +
-    ' ' +
-    (100 + a * Math.sin(theta)).toFixed(2) +
-    'L' +
-    (100 + 87 * Math.cos(theta)).toFixed(2) +
-    ' ' +
-    (100 + 87 * Math.sin(theta)).toFixed(2)
-  );
-}).join('');

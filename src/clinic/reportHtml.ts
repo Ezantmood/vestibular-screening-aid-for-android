@@ -1,6 +1,7 @@
 import { fileRateText } from '../camera/fileRate';
 import { flagLabel, readingFor, t, testInfo } from './copy';
 import { logoMarkup } from './logo';
+import { brandPaths, nativeSignalChart, tracePath } from './design';
 import {
   hasMetricValue,
   metricText,
@@ -21,43 +22,37 @@ function escapeHtml(value: string): string {
     .replaceAll('"', '&quot;');
 }
 
+const defaultMark =
+  '<svg width="48" height="48" viewBox="0 0 128 128" aria-hidden="true">' +
+  brandPaths.map(({ fill, d }) => `<path fill="${fill}" d="${d}"/>`).join('') +
+  '</svg>';
+
 function spark(session: ExamSession, lang: Lang): string {
   const width = 520;
   const height = 130;
   return traceAxes(session.testId)
     .map((axis) => {
-      const params = session.trace.flatMap((eye) =>
-        eye.points.flatMap((point) => point[axis] ?? []),
-      );
-      if (params.length < 2) return '';
-      const min = Math.min(...params);
-      const span = Math.max(0.001, Math.max(...params) - min);
-      const lastT = Math.max(1, ...session.trace.map((eye) => eye.points.at(-1)?.tMs ?? 0));
-      const paths = session.trace
+      const chart = nativeSignalChart(session.trace, axis);
+      if (!chart) return '';
+      const { duration: lastT, lines: visible } = chart;
+      const paths = visible
         .map((eye) => {
-          let previous: number | null = null;
-          const path = eye.points
-            .map((point) => {
-              const value = point[axis];
-              if (value === null) {
-                previous = null;
-                return '';
-              }
-              const x = (point.tMs / lastT) * width;
-              const y = height - ((value - min) / span) * (height - 8) - 4;
-              const segment =
-                previous === null || point.tMs - previous > Math.max(165, lastT / 70) ? 'M' : 'L';
-              previous = point.tMs;
-              return `${segment}${x.toFixed(1)} ${y.toFixed(1)}`;
-            })
-            .join(' ');
-          const color = eye.eyeSide === 'left' ? '#087E8B' : '#B45309';
-          return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2"/>`;
+          const path = tracePath(eye.parts, width, height);
+          const color = eye.eyeSide === 'left' ? '#087E8B' : '#9C4E0C';
+          const dash = eye.eyeSide === 'right' ? ' stroke-dasharray="5 4"' : '';
+          return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2"${dash}/>`;
         })
         .join('');
       const label =
         lang === 'en' ? (axis === 'x' ? 'Horizontal' : 'Vertical') : axis === 'x' ? 'Ngang' : 'Dọc';
-      return `<p>${label} <span style="color:#087E8B">${lang === 'vi' ? 'Mắt trái' : 'Left eye'}</span>, <span style="color:#B45309">${lang === 'vi' ? 'Mắt phải' : 'Right eye'}</span></p>
+      const legend = visible
+        .map((eye) =>
+          eye.eyeSide === 'left'
+            ? `<span style="color:#087E8B;border-bottom:2px solid">${lang === 'vi' ? 'Mắt trái' : 'Left eye'}</span>`
+            : `<span style="color:#9C4E0C;border-bottom:2px dashed">${lang === 'vi' ? 'Mắt phải' : 'Right eye'}</span>`,
+        )
+        .join(', ');
+      return `<p>${label} ${legend}</p>
       <svg viewBox="0 0 ${width} ${height}" width="100%" height="${height}">${paths}</svg>
       <p class="muted">0 s - ${(lastT / 1000).toFixed(1)} s</p>`;
     })
@@ -107,7 +102,7 @@ export function reportHtml(args: {
     td, th { border-bottom: 1px solid #D8E5E9; text-align: left; padding: 6px 4px; }
     h2, tr, svg { break-inside: avoid; } .muted { color: #526A78; } .note { white-space: pre-wrap; }
   </style></head><body>
-  ${logoMarkup(args.logoDataUri)}
+  ${logoMarkup(args.logoDataUri) || defaultMark}
   <h1>${escapeHtml(profile?.workplace || 'Vestibular Screening Aid')}</h1>
   <p>${escapeHtml([profile?.name, profile?.specialty].filter(Boolean).join(', '))}</p>
   <p><b>${escapeHtml(patient?.name || t(lang, 'anonymousPatient'))}</b>${escapeHtml(

@@ -23,6 +23,8 @@ import {
   logoRejection,
 } from '../src/clinic/logo';
 import { reportHtml } from '../src/clinic/reportHtml';
+import { brandPaths, nativeSignalChart } from '../src/clinic/design';
+import { guideFrames } from '../src/clinic/guide';
 import {
   daysLeft,
   deletedPatients,
@@ -82,6 +84,21 @@ function trace(points: EyeTrace['points'], eyeSide: 'left' | 'right' = 'left'): 
 }
 
 function checks() {
+  const illustrated = guideFrames('anti-saccade');
+  assert.ok(illustrated[0].x === 0.5 && illustrated[1].x < 0.5 && illustrated[2].x > 0.5);
+  assert.equal(
+    guideFrames('okn')
+      .map((p) => p.stripe)
+      .join(','),
+    'left,right',
+  );
+  assert.equal(
+    guideFrames('npc')
+      .map((p) => p.near)
+      .join(','),
+    '0,1,0',
+  );
+  assert.equal(guideFrames('gaze-nystagmus').length, 5);
   const feedback = {
     kind: 'feedback' as const,
     message: '   ',
@@ -574,6 +591,62 @@ function checks() {
   assert.ok(!html.includes('<b>Nguyễn'));
   assert.ok(html.includes('not a diagnosis'));
   assert.ok(html.includes('stroke="#087E8B"'));
+  assert.ok(html.includes('Left eye') && !html.includes('Right eye'));
+  assert.ok(brandPaths.every((item) => html.includes(item.d)));
+  const signal = [
+    { tMs: 0, x: 0.9, y: null },
+    { tMs: 40, x: 0.7, y: null },
+  ];
+  const empty = trace([{ tMs: 0, x: null, y: null }]);
+  const right = trace(signal, 'right');
+  const left = trace(signal, 'left');
+  assert.equal(nativeSignalChart([empty, right], 'x')?.lines.length, 1);
+  assert.equal(nativeSignalChart([right, left], 'y'), null);
+  const isolated = trace([signal[0], { tMs: 20, x: null, y: null }, signal[1]]);
+  const invalidTime = trace([...signal, { tMs: NaN, x: 0.4, y: null }]);
+  const splitTrace = trace([
+    ...signal,
+    { tMs: 80, x: null, y: null },
+    { tMs: 120, x: 0.6, y: null },
+    { tMs: 160, x: 0.3, y: null },
+    { tMs: 800, x: 0.4, y: null },
+    { tMs: 840, x: 0.1, y: null },
+  ]);
+  assert.equal(nativeSignalChart([isolated], 'x'), null);
+  assert.equal(nativeSignalChart([left, left], 'x'), null);
+  assert.equal(nativeSignalChart([invalidTime, right], 'x')?.duration, 40);
+  const sparse = trace([signal[0], { ...signal[1], tMs: 1200 }]);
+  assert.equal(nativeSignalChart([sparse], 'x'), null);
+  assert.equal(nativeSignalChart([splitTrace], 'x')?.lines[0].parts.length, 3);
+  const splitReport = reportHtml({
+    profile: null,
+    patient: null,
+    lang: 'vi',
+    disclaimer: '',
+    session: { ...replaced[0], testId: 'smooth-pursuit', trace: [splitTrace] },
+  });
+  assert.equal(splitReport.match(/<path d="([^"]+)"/)?.[1].split('M').length, 4);
+  for (const eyes of [
+    [right],
+    [left, right],
+    [right, left],
+    [empty, right],
+    [empty],
+    [invalidTime, right],
+    [isolated, right],
+  ]) {
+    const page = reportHtml({
+      profile: null,
+      patient: null,
+      lang: 'vi',
+      disclaimer: '',
+      session: { ...replaced[0], testId: 'smooth-pursuit', trace: eyes },
+    });
+    assert.ok(!/NaN|Infinity/.test(page));
+    assert.equal(page.includes('Mắt trái'), eyes.includes(left));
+    assert.equal(page.includes('Mắt phải'), eyes.includes(right));
+    assert.equal(page.includes('stroke-dasharray="5 4"'), eyes.includes(right));
+  }
   assert.ok(!html.includes('<img'));
   assert.equal(bytesToBase64(Uint8Array.from([0, 1, 2])), 'AAEC');
   assert.equal(logoMime('image/jpg', 'a.webp'), 'image/jpeg');
@@ -618,6 +691,7 @@ function checks() {
     logoDataUri: 'data:image/png;base64,AAEC',
   });
   assert.ok(withLogo.includes(logo));
+  assert.ok(!withLogo.includes(brandPaths[0].d));
   assert.equal(logoMarkup('data:image/svg+xml;base64,PHN2Zy8+'), '');
   assert.notEqual(t('vi', 'patients'), t('en', 'patients'));
   assert.ok(readingFor('en', 'red').includes('not a diagnosis'));

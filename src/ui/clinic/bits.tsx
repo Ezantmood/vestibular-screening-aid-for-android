@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AccessibilityInfo,
   Animated,
@@ -11,7 +11,18 @@ import {
 } from 'react-native';
 import { useAuth } from '../../auth/AuthProvider';
 import { cameraColors } from '../components/CameraUI';
-import type { Flag, Lang } from '../../clinic/types';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Play,
+  Ruler,
+  ScanFace,
+  Smartphone,
+  Square,
+} from 'lucide-react-native';
+import { guideFrames } from '../../clinic/guide';
+import { faces } from './Visual';
+import type { ClinicTestId, Flag, Lang } from '../../clinic/types';
 export { SignalChart as TraceChart } from './Visual';
 
 export const flagColor: Record<Flag, string> = {
@@ -26,6 +37,8 @@ export function Field({
   value,
   onChangeText,
   placeholder,
+  error,
+  inputRef,
   multiline = false,
   testID,
   maxLength,
@@ -36,6 +49,8 @@ export function Field({
   value: string;
   onChangeText: (value: string) => void;
   placeholder?: string;
+  error?: string;
+  inputRef?: React.Ref<TextInput>;
   multiline?: boolean;
   testID?: string;
   maxLength?: number;
@@ -47,6 +62,7 @@ export function Field({
     <View>
       <Text style={styles.label}>{label}</Text>
       <TextInput
+        ref={inputRef}
         value={value}
         maxLength={maxLength}
         editable={editable}
@@ -61,8 +77,13 @@ export function Field({
         autoCorrect={false}
         accessibilityLabel={label}
         testID={testID}
-        style={[styles.input, multiline && styles.multiline]}
+        style={[styles.input, multiline && styles.multiline, error ? styles.invalid : null]}
       />
+      {error && (
+        <Text style={styles.error} accessibilityRole="alert" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      )}
     </View>
   );
 }
@@ -79,6 +100,7 @@ export function Chip({
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityLabel={label}
       accessibilityState={{ selected: active }}
       onPress={onPress}
       style={[styles.chip, active && styles.chipOn]}
@@ -115,175 +137,213 @@ export function TrendChart({ points }: { points: { time: number; value: number }
 
 export function HoldSketch() {
   return (
-    <View style={styles.sketch}>
-      <View style={styles.phone} />
-      <View style={styles.arrow} />
-      <View style={styles.face}>
-        <View style={styles.eyes}>
-          <View style={styles.eyeDot} />
-          <View style={styles.eyeDot} />
-        </View>
-      </View>
+    <View style={styles.sketch} accessible={false}>
+      <Smartphone size={56} strokeWidth={1.5} color={cameraColors.primary} />
+      <View style={styles.sightLine} />
+      <ScanFace size={64} strokeWidth={1.5} color={cameraColors.primary} />
     </View>
   );
 }
 
-type SketchKind =
-  'pursuit' | 'horizontal' | 'vertical' | 'opposite' | 'fixation' | 'stripes' | 'near';
-
-const positions = {
-  horizontal: [
-    [0, 0],
-    [-68, 0],
-    [68, 0],
-    [0, 0],
-  ],
-  vertical: [
-    [0, 0],
-    [0, -29],
-    [0, 29],
-    [0, 0],
-  ],
-  opposite: [
-    [-65, 0],
-    [65, 0],
-    [-65, 0],
-  ],
-  fixation: [
-    [0, 0],
-    [-68, 0],
-    [68, 0],
-    [0, -29],
-    [0, 29],
-  ],
-};
-
 export function TargetSketch({
-  kind,
-  lang = 'vi',
+  test,
+  lang,
   label,
 }: {
-  kind: SketchKind;
-  lang?: Lang;
+  test: ClinicTestId;
+  lang: Lang;
   label: string;
 }) {
+  const vi = lang === 'vi';
+  const frames = useMemo(() => guideFrames(test), [test]);
   const [step, setStep] = useState(0);
-  const [replay, setReplay] = useState(0);
-  const [reduceMotion, setReduceMotion] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [reduceMotion, setReduceMotion] = useState(true);
   const [motion] = useState(() => new Animated.Value(0));
-  const discrete =
-    kind === 'horizontal' || kind === 'vertical' || kind === 'opposite' || kind === 'fixation'
-      ? positions[kind]
-      : null;
+  const stripes = test === 'okn';
+  const near = test === 'npc';
+  const smooth = test === 'smooth-pursuit';
 
   useEffect(() => {
-    let active = true;
+    let listening = true;
+    let changed = false;
+    const update = (value: boolean) => {
+      setPlaying(false);
+      setStep(0);
+      setReduceMotion(value);
+    };
+    const listener = AccessibilityInfo.addEventListener('reduceMotionChanged', (value) => {
+      changed = true;
+      update(value);
+    });
     void AccessibilityInfo.isReduceMotionEnabled()
       .then((value) => {
-        if (active) setReduceMotion(value);
+        if (listening && !changed) update(value);
       })
       .catch(() => undefined);
-    const listener = AccessibilityInfo.addEventListener('reduceMotionChanged', setReduceMotion);
     return () => {
-      active = false;
+      listening = false;
       listener.remove();
     };
   }, []);
 
   useEffect(() => {
-    if (reduceMotion || (kind !== 'pursuit' && kind !== 'stripes' && kind !== 'near')) return;
-    motion.setValue(0);
-    const animation = Animated.sequence([
-      Animated.timing(motion, {
+    if (reduceMotion || !playing) return;
+    let live = true;
+    const finish = () => {
+      if (live) {
+        setStep(0);
+        setPlaying(false);
+      }
+    };
+    if (smooth || stripes || near) {
+      motion.setValue(0);
+      const animation = Animated.timing(motion, {
         toValue: 1,
-        duration: 1100,
+        duration: stripes ? 4200 : 4000,
         easing: Easing.linear,
         useNativeDriver: true,
-      }),
-      Animated.timing(motion, {
-        toValue: -1,
-        duration: 1600,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }),
-      Animated.timing(motion, {
-        toValue: 0,
-        duration: 650,
-        easing: Easing.linear,
-        useNativeDriver: true,
-      }),
-    ]);
-    animation.start();
-    return () => animation.stop();
-  }, [kind, motion, reduceMotion, replay]);
+      });
+      animation.start(({ finished }) => {
+        if (finished) finish();
+      });
+      return () => {
+        live = false;
+        animation.stop();
+        motion.setValue(0);
+      };
+    }
+    const interval = test === 'gaze-nystagmus' ? 2000 : 1000;
+    const timers = frames.map((_, index) =>
+      setTimeout(
+        () => (index + 1 === frames.length ? finish() : setStep(index + 1)),
+        interval * (index + 1),
+      ),
+    );
+    return () => {
+      live = false;
+      timers.forEach(clearTimeout);
+    };
+  }, [playing, frames, test, reduceMotion, near, smooth, stripes, motion]);
 
-  useEffect(() => {
-    if (reduceMotion || !discrete) return;
-    const interval = kind === 'fixation' ? 810 : 625;
-    const timers = discrete
-      .slice(1)
-      .map((_, index) => setTimeout(() => setStep(index + 1), interval * (index + 1)));
-    return () => timers.forEach(clearTimeout);
-  }, [discrete, kind, reduceMotion, replay]);
-
-  const [x, y] = discrete?.[step % discrete.length] ?? [0, 0];
-  const movingX = motion.interpolate({ inputRange: [-1, 1], outputRange: [-68, 68] });
+  const frame = frames[step] ?? frames[0];
+  const animated = playing && !reduceMotion;
+  const slide = motion.interpolate({
+    inputRange: [0, 0.5, 1],
+    outputRange: [0, frames[0].stripe === 'left' ? -108 : 108, 0],
+  });
+  const chase = motion.interpolate({
+    inputRange: frames.map((_, index) => index / (frames.length - 1)),
+    outputRange: frames.map((p) => (p.x - 0.5) * 200),
+  });
+  const approach = motion.interpolate({ inputRange: [0, 0.5, 1], outputRange: [1, 2, 1] });
+  const x = (frame.x - 0.5) * 200;
+  const y = (frame.y - 0.5) * 106;
+  const Arrow = frame.stripe === 'left' ? ArrowLeft : ArrowRight;
+  const action = reduceMotion
+    ? vi
+      ? 'Xem từng bước'
+      : 'Step through'
+    : playing
+      ? vi
+        ? 'Dừng minh họa'
+        : 'Stop illustration'
+      : vi
+        ? 'Phát minh họa'
+        : 'Play illustration';
   return (
     <View>
-      <View style={styles.instructionBoard} accessible accessibilityLabel={label}>
-        {kind === 'stripes' ? (
-          <Animated.View style={[styles.stripeRow, { transform: [{ translateX: movingX }] }]}>
-            {Array.from({ length: 37 }, (_, index) => (
-              <View key={index} style={[styles.stripe, index % 2 === 0 && styles.stripeLight]} />
-            ))}
-          </Animated.View>
+      <View
+        style={styles.instructionBoard}
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel={label}
+        testID="guide-board"
+      >
+        {stripes ? (
+          <>
+            <Animated.View
+              testID="guide-stripes"
+              style={[styles.stripeRow, { transform: [{ translateX: animated ? slide : 0 }] }]}
+            >
+              {Array.from({ length: 51 }, (_, index) => (
+                <View key={index} style={[styles.stripe, index % 2 === 0 && styles.stripeLight]} />
+              ))}
+            </Animated.View>
+            {!animated && (
+              <View style={styles.direction} testID={'guide-' + frame.stripe}>
+                <Arrow size={36} strokeWidth={2.5} color="#FFF" />
+              </View>
+            )}
+          </>
         ) : (
           <>
             <Animated.View
+              testID="guide-target"
               style={[
                 styles.target,
-                kind === 'near' && styles.targetNear,
                 {
                   transform: [
-                    { translateX: kind === 'pursuit' ? movingX : x },
+                    { translateX: smooth && animated ? chase : x },
                     { translateY: y },
-                    {
-                      scale:
-                        kind === 'near'
-                          ? motion.interpolate({ inputRange: [-1, 1], outputRange: [0.7, 1.25] })
-                          : 1,
-                    },
+                    { scale: near && animated ? approach : 1 + frame.near },
                   ],
                 },
               ]}
             />
-            {kind === 'opposite' && (
-              <View style={[styles.lookMarker, { transform: [{ translateX: -x }] }]} />
+            {test === 'anti-saccade' && x !== 0 && (
+              <View
+                testID="guide-look"
+                style={[styles.lookMarker, { transform: [{ translateX: -x }] }]}
+              />
+            )}
+            {near && (
+              <View style={styles.ruler}>
+                <Ruler size={32} color="#FFF" />
+              </View>
             )}
           </>
         )}
       </View>
-      {!reduceMotion && (
-        <Pressable
-          accessibilityRole="button"
-          style={styles.replaySketch}
-          onPress={() => {
-            setStep(0);
-            setReplay((current) => current + 1);
-          }}
-        >
-          <Text style={styles.replayText}>
-            {lang === 'vi' ? 'Xem lại minh họa' : 'Replay preview'}
+      <Pressable
+        accessibilityRole="button"
+        testID="guide-motion"
+        accessibilityLabel={action}
+        style={styles.replaySketch}
+        onPress={() => {
+          if (reduceMotion) {
+            setStep((current) => (current + 1) % frames.length);
+            return;
+          }
+          setStep(0);
+          setPlaying(!playing);
+        }}
+      >
+        {reduceMotion ? (
+          <ArrowRight size={18} color={cameraColors.primary} />
+        ) : playing ? (
+          <Square size={17} color={cameraColors.primary} />
+        ) : (
+          <Play size={18} color={cameraColors.primary} />
+        )}
+        <Text style={styles.replayText}>{action}</Text>
+        {reduceMotion && (
+          <Text accessibilityLiveRegion="polite" style={styles.counter}>
+            {step + 1}/{frames.length}
           </Text>
-        </Pressable>
-      )}
+        )}
+      </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  label: { color: cameraColors.ink, fontSize: 14, fontWeight: '700', marginBottom: 6 },
+  label: { color: cameraColors.ink, fontSize: 14, fontFamily: faces.semi, marginBottom: 6 },
+  invalid: { borderColor: cameraColors.danger },
+  error: { fontFamily: faces.regular, fontSize: 14, color: cameraColors.danger, marginTop: 6 },
   input: {
+    minHeight: 50,
+    fontFamily: faces.regular,
     borderWidth: 1,
     borderColor: cameraColors.border,
     backgroundColor: '#FFF',
@@ -295,7 +355,9 @@ const styles = StyleSheet.create({
   },
   multiline: { minHeight: 80, textAlignVertical: 'top' },
   chip: {
-    minHeight: 46,
+    minHeight: 48,
+    minWidth: 48,
+    maxWidth: '100%',
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: cameraColors.border,
@@ -305,7 +367,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFF',
   },
   chipOn: { backgroundColor: cameraColors.primary, borderColor: cameraColors.primary },
-  chipText: { color: cameraColors.ink, fontWeight: '700' },
+  chipText: { color: cameraColors.ink, fontFamily: faces.semi, fontSize: 14 },
   chipTextOn: { color: '#FFF' },
   chart: {
     height: 120,
@@ -324,26 +386,17 @@ const styles = StyleSheet.create({
     backgroundColor: cameraColors.soft,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-evenly',
+    justifyContent: 'center',
+    gap: 16,
   },
-  phone: {
-    width: 36,
-    height: 64,
-    borderRadius: 6,
-    borderWidth: 3,
+  sightLine: {
+    width: 54,
+    borderTopWidth: 2,
+    borderStyle: 'dashed',
     borderColor: cameraColors.primary,
   },
-  arrow: { width: 36, height: 2, backgroundColor: cameraColors.primary },
-  face: {
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#FFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  eyes: { flexDirection: 'row', gap: 10 },
-  eyeDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: cameraColors.ink },
+  ruler: { position: 'absolute', right: 18, bottom: 14 },
+  direction: { position: 'absolute', padding: 4, borderRadius: 10, backgroundColor: '#102734' },
   instructionBoard: {
     height: 116,
     marginVertical: 4,
@@ -354,8 +407,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   target: { width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFE066' },
-  targetNear: { width: 35, height: 35, borderRadius: 18 },
-  stripeRow: { flexDirection: 'row', width: 666, justifyContent: 'center' },
+  stripeRow: { flexDirection: 'row', width: 918, justifyContent: 'center' },
   stripe: { width: 18, height: 116, backgroundColor: '#142D3D' },
   stripeLight: { backgroundColor: '#FFE066' },
   lookMarker: {
@@ -366,6 +418,14 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderColor: '#92E8D4',
   },
-  replaySketch: { alignSelf: 'flex-start', paddingVertical: 10 },
-  replayText: { color: cameraColors.primary, fontSize: 14, fontWeight: '700' },
+  replaySketch: {
+    alignSelf: 'flex-start',
+    minHeight: 48,
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    paddingVertical: 8,
+  },
+  replayText: { color: cameraColors.primary, fontSize: 14, fontFamily: faces.semi, flexShrink: 1 },
+  counter: { color: cameraColors.muted, fontFamily: faces.regular, fontSize: 13 },
 });

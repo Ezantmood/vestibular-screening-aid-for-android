@@ -23,18 +23,21 @@ export function CameraButton({
   disabled = false,
   tone = 'primary',
   testID,
+  accessibilityLabel,
 }: {
   title: string;
   onPress: () => void;
   disabled?: boolean;
   tone?: 'primary' | 'secondary' | 'danger';
   testID?: string;
+  accessibilityLabel?: string;
 }) {
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? actionLabels[title] ?? title}
       accessibilityState={{ disabled }}
       testID={testID}
       style={({ pressed }) => [
@@ -64,6 +67,8 @@ export function CameraDetails({
     <View style={styles.details}>
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={title}
+        aria-expanded={expanded}
         accessibilityState={{ expanded }}
         onPress={() => setExpanded((v) => !v)}
         style={styles.detailHeader}
@@ -214,7 +219,12 @@ const styles = StyleSheet.create({
     padding: 16,
     minHeight: 52,
   },
-  detailTitle: { color: cameraColors.ink, fontSize: 15, fontWeight: '700', flexShrink: 1 },
+  detailTitle: {
+    color: cameraColors.ink,
+    fontSize: 15,
+    fontFamily: 'VietnamSemiBold',
+    flexShrink: 1,
+  },
   detailBody: { paddingHorizontal: 12, paddingBottom: 16 },
   body: { color: cameraColors.muted, fontSize: 14, lineHeight: 21, marginTop: 4 },
   progress: {

@@ -3,6 +3,7 @@ import { BeVietnamPro_400Regular } from '@expo-google-fonts/be-vietnam-pro/400Re
 import { BeVietnamPro_600SemiBold } from '@expo-google-fonts/be-vietnam-pro/600SemiBold';
 import { BeVietnamPro_700Bold } from '@expo-google-fonts/be-vietnam-pro/700Bold';
 import { StatusBar } from 'expo-status-bar';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AuthProvider } from './src/auth/AuthProvider';
 import { authRequiredFromBundle } from './src/auth/runtimeConfig';
 import { AuthFlow } from './src/ui/auth/AuthFlow';
@@ -25,7 +26,11 @@ export default function App() {
   }
   return (
     <AuthProvider>
-      <AuthFlow />
+      <SafeAreaProvider>
+        <SafeAreaView style={{ flex: 1 }} edges={['left', 'right', 'bottom']}>
+          <AuthFlow />
+        </SafeAreaView>
+      </SafeAreaProvider>
       <StatusBar style="auto" />
     </AuthProvider>
   );

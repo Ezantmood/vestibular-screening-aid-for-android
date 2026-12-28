@@ -1,5 +1,6 @@
-import { BrandIcon, Hero, faces } from '../clinic/Visual';
-import { useState } from 'react';
+import { BrandIcon, faces } from '../clinic/Visual';
+import { useEffect, useRef, useState } from 'react';
+import { emailError, passwordError, registerInputError } from '../../auth/policy';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -10,6 +11,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { authMessage } from '../../auth/language';
@@ -21,13 +23,6 @@ type Mode = 'login' | 'register' | 'reset';
 
 export function AuthFlow() {
   const auth = useAuth();
-  const en = auth.language === 'en';
-  const text = (vi: string, english: string) => (en ? english : vi);
-  const [mode, setMode] = useState<Mode>('login');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirm, setConfirm] = useState('');
-
   if (auth.booting) {
     return (
       <View style={styles.boot}>
@@ -45,10 +40,43 @@ export function AuthFlow() {
           return false;
         }}
       >
-        <ClinicApp />
+        <ClinicApp key={auth.uid} />
       </View>
     );
   }
+
+  // Unmount credential fields as soon as the account gate changes.
+  return <AccountForm key={auth.gate.status} />;
+}
+
+function AccountForm() {
+  const auth = useAuth();
+  const { width, fontScale } = useWindowDimensions();
+  const narrow = width / fontScale < 300;
+  const en = auth.language === 'en';
+  const text = (vi: string, english: string) => (en ? english : vi);
+  const [mode, setMode] = useState<Mode>('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const scroll = useRef<ScrollView>(null);
+  // Attribute only a known local validation message to a field. A failed
+  // sign-in must never imply which credential was incorrect.
+  const problem = auth.gate.status === 'signed-out' ? auth.error : null;
+  const fieldError = !problem
+    ? null
+    : problem === emailError(email)
+      ? 'email'
+      : mode !== 'reset' && problem === passwordError(password)
+        ? 'password'
+        : mode === 'register' && problem === registerInputError(email, password, confirm)
+          ? 'confirm'
+          : null;
+  const message = problem ? authMessage(auth.language, problem) : undefined;
+  useEffect(() => {
+    if ((auth.error && !fieldError) || auth.info)
+      scroll.current?.scrollTo({ y: 0, animated: false });
+  }, [auth.error, auth.info, fieldError]);
 
   const notice = auth.gate.status === 'signed-out' ? auth.gate.notice : null;
   const title =
@@ -75,26 +103,34 @@ export function AuthFlow() {
       style={styles.screen}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView
+        ref={scroll}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={styles.brandRow}>
           <BrandIcon />
-          <Text style={styles.brand}>Vestibular Screening Aid</Text>
+          <Text style={styles.brand} accessibilityLabel="Vestibular Screening Aid">
+            {narrow ? 'VSA' : 'Vestibular Screening Aid'}
+          </Text>
           <TextLink
             label={en ? 'Tiếng Việt' : 'English'}
             onPress={() => auth.changeLanguage(en ? 'vi' : 'en')}
           />
         </View>
-        <Hero
-          title={title}
-          kicker={text('PHÒNG KHÁM', 'CLINIC WORKSPACE')}
-          detail={text(
-            'Hồ sơ bệnh nhân lưu trên thiết bị này.',
-            'Patient records stay on this device.',
-          )}
-        />
+        <Text style={styles.title} accessibilityRole="header">
+          {title}
+        </Text>
+        <Text style={styles.lead}>
+          {text('Hồ sơ bệnh nhân lưu trên thiết bị này.', 'Patient records stay on this device.')}
+        </Text>
         <View style={styles.form}>
           {notice && <Text style={styles.notice}>{authMessage(auth.language, notice)}</Text>}
-          {auth.error && <Text style={styles.error}>{authMessage(auth.language, auth.error)}</Text>}
+          {auth.error && !fieldError && (
+            <Text accessibilityRole="alert" style={styles.error}>
+              {authMessage(auth.language, auth.error)}
+            </Text>
+          )}
           {auth.info && <Text style={styles.notice}>{authMessage(auth.language, auth.info)}</Text>}
 
           {auth.gate.status === 'unconfigured' && (
@@ -169,6 +205,7 @@ export function AuthFlow() {
               <Field
                 label="Email"
                 value={email}
+                error={fieldError === 'email' ? message : undefined}
                 onChangeText={setEmail}
                 keyboardType="email-address"
                 autoComplete="email"
@@ -178,6 +215,7 @@ export function AuthFlow() {
                 <Field
                   label={text('Mật khẩu', 'Password')}
                   value={password}
+                  error={fieldError === 'password' ? message : undefined}
                   onChangeText={setPassword}
                   secureTextEntry
                   autoComplete={mode === 'register' ? 'new-password' : 'password'}
@@ -188,6 +226,7 @@ export function AuthFlow() {
                 <Field
                   label={text('Nhập lại mật khẩu', 'Repeat password')}
                   value={confirm}
+                  error={fieldError === 'confirm' ? message : undefined}
                   onChangeText={setConfirm}
                   secureTextEntry
                   autoComplete="new-password"
@@ -252,6 +291,7 @@ export function AuthFlow() {
 }
 
 function Field({
+  error,
   label,
   value,
   onChangeText,
@@ -260,6 +300,7 @@ function Field({
   autoComplete,
   testID,
 }: {
+  error?: string;
   label: string;
   value: string;
   onChangeText: (value: string) => void;
@@ -268,12 +309,21 @@ function Field({
   autoComplete?: 'email' | 'password' | 'new-password';
   testID: string;
 }) {
+  const auth = useAuth();
+  const input = useRef<TextInput>(null);
+  useEffect(() => {
+    if (error) input.current?.focus();
+  }, [error]);
   return (
     <View>
       <Text style={styles.label}>{label}</Text>
       <TextInput
+        ref={input}
         value={value}
-        onChangeText={onChangeText}
+        onChangeText={(next) => {
+          if (auth.error) auth.clearMessages();
+          onChangeText(next);
+        }}
         secureTextEntry={secureTextEntry}
         keyboardType={keyboardType}
         autoCapitalize="none"
@@ -281,9 +331,19 @@ function Field({
         autoComplete={autoComplete}
         accessibilityLabel={label}
         testID={testID}
-        style={styles.input}
+        style={[styles.input, error ? styles.invalid : null]}
         placeholderTextColor={cameraColors.muted}
       />
+      {error && (
+        <Text
+          accessibilityRole="alert"
+          accessibilityLiveRegion="polite"
+          testID={testID + '-error'}
+          style={styles.fieldError}
+        >
+          {error}
+        </Text>
+      )}
     </View>
   );
 }
@@ -291,7 +351,7 @@ function Field({
 function TextLink({ label, onPress }: { label: string; onPress: () => void }) {
   return (
     <Pressable
-      style={{ minHeight: 44, justifyContent: 'center' }}
+      style={{ minWidth: 48, minHeight: 48, justifyContent: 'center' }}
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
@@ -311,27 +371,6 @@ const styles = StyleSheet.create({
     backgroundColor: cameraColors.background,
   },
   ready: { flex: 1, backgroundColor: cameraColors.background },
-  accountBar: {
-    paddingTop: topInset,
-    paddingHorizontal: 22,
-    paddingBottom: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    backgroundColor: cameraColors.background,
-  },
-  accountEmail: { flex: 1, color: cameraColors.muted, fontSize: 14 },
-  signOut: { paddingVertical: 8, paddingHorizontal: 4 },
-  signOutText: { color: cameraColors.primary, fontSize: 15, fontWeight: '700' },
-  offer: {
-    marginHorizontal: 22,
-    marginBottom: 8,
-    padding: 16,
-    borderRadius: 18,
-    backgroundColor: cameraColors.soft,
-    gap: 10,
-  },
-  offerTitle: { color: cameraColors.ink, fontSize: 16, fontWeight: '700', lineHeight: 22 },
   screen: { flex: 1, backgroundColor: cameraColors.background },
   content: {
     padding: 18,
@@ -347,30 +386,33 @@ const styles = StyleSheet.create({
     backgroundColor: 'white',
     borderWidth: 1,
     borderColor: cameraColors.border,
-    padding: 20,
-    borderRadius: 20,
+    padding: 16,
+    borderRadius: 16,
     marginTop: 16,
   },
-  eyebrow: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.8,
-    color: cameraColors.primary,
-    marginBottom: 14,
+  title: { fontSize: 28, fontFamily: faces.bold, color: cameraColors.ink, lineHeight: 38 },
+  lead: {
+    marginTop: 5,
+    fontFamily: faces.regular,
+    color: cameraColors.muted,
+    fontSize: 15,
+    lineHeight: 23,
   },
-  title: { fontSize: 34, fontWeight: '800', color: cameraColors.ink, lineHeight: 42 },
-  lead: { marginTop: 12, color: cameraColors.muted, fontSize: 16, lineHeight: 24 },
-  body: { color: cameraColors.ink, fontSize: 16, lineHeight: 24 },
+  body: { fontFamily: faces.regular, color: cameraColors.ink, fontSize: 16, lineHeight: 24 },
   stack: { gap: 10 },
   label: { color: cameraColors.ink, fontSize: 14, fontFamily: faces.semi, marginBottom: 7 },
+  invalid: { borderColor: cameraColors.danger },
+  fieldError: { fontFamily: faces.regular, fontSize: 14, color: cameraColors.danger, marginTop: 6 },
   input: {
+    minHeight: 50,
     borderWidth: 1,
     borderColor: cameraColors.border,
     backgroundColor: '#FFFFFF',
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 14,
-    fontSize: 17,
+    fontFamily: faces.regular,
+    fontSize: 16,
     color: cameraColors.ink,
   },
   link: { color: cameraColors.primary, fontSize: 14, fontFamily: faces.semi },

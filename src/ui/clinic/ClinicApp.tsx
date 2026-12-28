@@ -6,7 +6,20 @@ import {
 } from '../../clinic/nativeMeasurement';
 import SourceCheck from './SourceCheck';
 import { useAudioPlayer } from 'expo-audio';
-import { BrandIcon, Hero, HomeAction, LocalNotice, TestTile, faces } from './Visual';
+import { LogOut } from 'lucide-react-native';
+import {
+  BackHeader,
+  BrandIcon,
+  HomeAction,
+  LocalNotice,
+  LockedNotice,
+  RowGroup,
+  TestTile,
+  faces,
+} from './Visual';
+import { Guide, GuideDetail } from './Guide';
+import { Records, patientDescription } from './Records';
+import { PageScroll, useAndroidBack, useReturnRow, useScreenTrail } from './navigation';
 import FeedbackDialog from './FeedbackDialog';
 import type { EyeDiagnostics } from '../../eyetracking/livePupils';
 import { useEffect, useRef, useState } from 'react';
@@ -17,10 +30,9 @@ import {
   Image,
   Platform,
   Pressable,
-  ScrollView,
+  useWindowDimensions,
   StatusBar,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -92,7 +104,7 @@ import { CameraButton, cameraColors } from '../components/CameraUI';
 import EyeSignalDetails from '../components/EyeSignalDetails';
 import CalibrationScreen from '../screens/CalibrationScreen';
 import StimulusScreen from '../screens/StimulusScreen';
-import { Chip, Field, flagColor, HoldSketch, TargetSketch, TraceChart, TrendChart } from './bits';
+import { Chip, Field, flagColor, TargetSketch, TraceChart, TrendChart } from './bits';
 import RecordingReview from './RecordingReview';
 import ExtendedRun, { type ExtendedDraft } from './ExtendedRun';
 
@@ -104,6 +116,11 @@ type Screen =
         | 'patients'
         | 'deleted'
         | 'settings'
+        | 'account'
+        | 'roles'
+        | 'preferences'
+        | 'privacy'
+        | 'history'
         | 'source-check'
         | 'audit'
         | 'instructions'
@@ -117,7 +134,8 @@ type Screen =
   | { id: 'patient'; patientId: string }
   | { id: 'setup'; patientId: string | null; anonymous: boolean }
   | { id: 'compare'; patientId: string }
-  | { id: 'replay'; sessionId: string }
+  | { id: 'guide-detail'; testId: ClinicTestId }
+  | { id: 'replay'; sessionId: string; patientId: string | null }
   | { id: 'battery-item'; testId: ClinicTestId };
 
 type Draft = {
@@ -181,18 +199,6 @@ function batteryResults(sessions: readonly ExamSession[], batteryId: string | un
   );
 }
 
-function sketchKind(
-  id: ClinicTestId,
-): 'pursuit' | 'horizontal' | 'vertical' | 'opposite' | 'fixation' | 'stripes' | 'near' {
-  if (id === 'okn') return 'stripes';
-  if (id === 'npc') return 'near';
-  if (id === 'anti-saccade') return 'opposite';
-  if (id === 'vertical-saccades') return 'vertical';
-  if (id === 'horizontal-saccades') return 'horizontal';
-  if (id === 'gaze-nystagmus') return 'fixation';
-  return 'pursuit';
-}
-
 export default function ClinicApp() {
   const auth = useAuth();
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -201,6 +207,15 @@ export default function ClinicApp() {
   const startedAt = auth.startedAtMs;
   const [vault, setVault] = useState<VaultData>(emptyVault);
   const [screen, setScreen] = useState<Screen>({ id: 'home' });
+  const navigation = useScreenTrail<Screen>(screen, setScreen);
+  const { reset: resetScreen } = navigation;
+  const { width, height, fontScale } = useWindowDimensions();
+  const compact = width / fontScale < 285 || height / fontScale < 485;
+  const [expandedGuide, setExpandedGuide] = useState(false);
+  const [formError, setFormError] = useState<'name' | 'birthDate' | null>(null);
+  const nameInput = useRef<TextInput>(null);
+  const birthInput = useRef<TextInput>(null);
+  const [writingForm, setWritingForm] = useState(false);
   const [booted, setBooted] = useState(false);
   const [bootAttempt, setBootAttempt] = useState(0);
   const [locked, setLocked] = useState(false);
@@ -261,7 +276,7 @@ export default function ClinicApp() {
         if (!live) return;
         setVault(data);
         setNowMs(Date.now());
-        setScreen(data.settingsByUid[uid]?.tutorialSeen ? { id: 'home' } : { id: 'tutorial' });
+        resetScreen(data.settingsByUid[uid]?.tutorialSeen ? { id: 'home' } : { id: 'tutorial' });
         setLocked(false);
         setBooted(true);
       } catch {
@@ -273,10 +288,10 @@ export default function ClinicApp() {
     return () => {
       live = false;
     };
-  }, [uid, auth.email, bootAttempt, startedAt]);
+  }, [uid, auth.email, bootAttempt, startedAt, resetScreen]);
 
   useEffect(() => {
-    if (!uid || screen.id !== 'settings') return;
+    if (!uid || screen.id !== 'account') return;
     let live = true;
     void clinicLogoDataUri(uid)
       .then((uri) => {
@@ -312,12 +327,28 @@ export default function ClinicApp() {
   const vi = lang === 'vi';
   const canMeasure = nativeMeasurementAvailable();
   const measurementNotice = vi
-    ? 'Chưa xác minh 240 khung gốc mỗi giây. Chỉ căn mắt và kiểm tra camera.'
-    : '240 original frames per second are unverified. Only alignment and camera checks are available.';
+    ? 'Đo đang khóa. Chưa xác minh 240 khung hình gốc mỗi giây.'
+    : 'Measurement locked. 240 original frames per second are unverified.';
   const sourceTitle = vi ? 'Kiểm tra camera' : 'Camera check';
-  function openSource() {
+  const recordsTitle = vi ? 'Hồ sơ' : 'Records';
+  const historyTitle = vi ? 'Lịch sử ẩn danh' : 'Anonymous history';
+  const preferencesTitle = vi ? 'Tùy chọn ứng dụng' : 'App preferences';
+  const privacyTitle = vi ? 'Dữ liệu và quyền riêng tư' : 'Data and privacy';
+  const roleTitle = vi ? 'Phân quyền' : 'Manage roles';
+  const go = (next: Screen, row?: string) => {
     setBanner(null);
-    setScreen({ id: 'source-check' });
+    setArmedDelete(false);
+    navigation.push(next, row);
+  };
+  const goBack = () => {
+    if (writingForm) return;
+    setBanner(null);
+    setArmedDelete(false);
+    if (navigation.canGoBack) navigation.back();
+    else resetScreen({ id: 'home' });
+  };
+  function openSource() {
+    go({ id: 'source-check' }, screen.id === 'settings' ? 'source-settings' : 'home-camera');
   }
   const player = useAudioPlayer(require('../../../assets/confirm.wav'));
   function confirmSave() {
@@ -354,6 +385,8 @@ export default function ClinicApp() {
   const cameraCheck =
     screen.id === 'source-check' || (!canMeasure && requiresNativeMeasurement(screen.id));
   const fullScreen = ['run', 'extended', 'calibrate'].includes(screen.id);
+  const childPage = navigation.canGoBack && !requiresNativeMeasurement(screen.id) && !cameraCheck;
+  useAndroidBack(childPage && !feedbackOpen && booted && !locked ? goBack : undefined);
 
   async function commit(change: (data: VaultData) => void): Promise<VaultData> {
     const data = await updateVault(change);
@@ -443,49 +476,64 @@ export default function ClinicApp() {
           }
         : blankForm(),
     );
-    setBanner(null);
-    setScreen({ id: 'form', patientId: patient?.id ?? null });
+    setFormError(null);
+    go({ id: 'form', patientId: patient?.id ?? null });
   }
 
   async function saveForm() {
-    if (!uid || settings.demoMode || screen.id !== 'form') return;
+    if (!uid || settings.demoMode || screen.id !== 'form' || writingForm) return;
     const stamp = Date.now();
     const problem = patientFieldError(form, stamp);
     if (problem) {
-      setBanner(t(lang, problem === 'name' ? 'needName' : 'needBirth'));
+      setFormError(problem);
+      navigation.scroll.current?.scrollTo({ y: 0, animated: false });
+      (problem === 'name' ? nameInput : birthInput).current?.focus();
       return;
     }
     const now = new Date(stamp).toISOString();
     const editingId = screen.patientId;
-    await commit((data) => {
-      if (editingId) {
-        const patient = permittedPatient(data, editingId);
-        if (!patient) return;
-        patient.name = form.name.trim();
-        patient.birthDate = form.birthDate.trim();
-        patient.sex = form.sex;
-        patient.externalId = form.externalId.trim();
-        patient.notes = form.notes.trim();
-        patient.updatedAt = now;
-        audit(data, { at: now, uid, action: 'patient-edit', detail: patient.id });
-        return;
+    setWritingForm(true);
+    setBanner(null);
+    try {
+      await commit((data) => {
+        if (editingId) {
+          const patient = permittedPatient(data, editingId);
+          if (!patient) throw Error('Record unavailable');
+          patient.name = form.name.trim();
+          patient.birthDate = form.birthDate.trim();
+          patient.sex = form.sex;
+          patient.externalId = form.externalId.trim();
+          patient.notes = form.notes.trim();
+          patient.updatedAt = now;
+          audit(data, { at: now, uid, action: 'patient-edit', detail: patient.id });
+          return;
+        }
+        const patient: Patient = {
+          id: newId(),
+          ownerUid: uid,
+          name: form.name.trim(),
+          birthDate: form.birthDate.trim(),
+          sex: form.sex,
+          externalId: form.externalId.trim(),
+          notes: form.notes.trim(),
+          createdAt: now,
+          updatedAt: now,
+          deletedAt: null,
+        };
+        data.patients.push(patient);
+        audit(data, { at: now, uid, action: 'patient-create', detail: patient.id });
+      });
+      if (!editingId) {
+        setQuery('');
       }
-      const patient: Patient = {
-        id: newId(),
-        ownerUid: uid,
-        name: form.name.trim(),
-        birthDate: form.birthDate.trim(),
-        sex: form.sex,
-        externalId: form.externalId.trim(),
-        notes: form.notes.trim(),
-        createdAt: now,
-        updatedAt: now,
-        deletedAt: null,
-      };
-      data.patients.push(patient);
-      audit(data, { at: now, uid, action: 'patient-create', detail: patient.id });
-    });
-    setScreen({ id: 'patients' });
+      navigation.back();
+      setBanner(t(lang, 'saved'));
+    } catch {
+      setBanner(t(lang, 'failed'));
+      navigation.scroll.current?.scrollTo({ y: 0, animated: false });
+    } finally {
+      setWritingForm(false);
+    }
   }
 
   async function deletePatient(patientId: string) {
@@ -498,8 +546,7 @@ export default function ClinicApp() {
       patient.updatedAt = now;
       audit(data, { at: now, uid, action: 'patient-delete', detail: patientId });
     });
-    setArmedDelete(false);
-    setScreen({ id: 'patients' });
+    goBack();
   }
 
   async function restorePatient(patientId: string) {
@@ -964,10 +1011,40 @@ export default function ClinicApp() {
   const patients = searchPatients(owned, query, nowMs);
   const removed = deletedPatients(owned, nowMs);
   const patientsForAccount = owned.filter((patient) => patient.deletedAt === null);
+  const selected =
+    !settings.demoMode &&
+    (screen.id === 'patient' || screen.id === 'form' || screen.id === 'replay')
+      ? patientsForAccount.find((item) => item.id === screen.patientId)
+      : undefined;
+  const pinnedRecord = selected
+    ? {
+        name: selected.name,
+        identifier: selected.externalId
+          ? (vi ? 'Mã ' : 'ID ') + selected.externalId
+          : (vi ? 'Sinh ' : 'Born ') + selected.birthDate,
+      }
+    : undefined;
+  const showFullName = compact || (selected?.name.length ?? 0) > 19;
   const activeIds = new Set(patientsForAccount.map((patient) => patient.id));
   const sessions = visibleSessions(vault.sessions, role, uid ?? '').filter(
     (session) => session.patientId === null || activeIds.has(session.patientId),
   );
+  function describePatient(patient: Patient, pinned = false) {
+    const owner =
+      role === 'admin' && patient.ownerUid !== uid
+        ? vault.profiles.find((item) => item.uid === patient.ownerUid)
+        : undefined;
+    const ownerName =
+      owner?.name ||
+      owner?.email ||
+      (role === 'admin' && patient.ownerUid !== uid ? (vi ? 'Chưa rõ' : 'Unknown') : undefined);
+    return patientDescription(
+      patient,
+      lang,
+      ownerName,
+      pinned && !compact && patient.externalId.length <= 20,
+    );
+  }
   const currentTest = draft?.tests[draft.index] ?? null;
   const info = currentTest ? testInfo(lang, currentTest) : null;
 
@@ -1030,311 +1107,333 @@ export default function ClinicApp() {
     });
   }
 
+  const unavailable = vi
+    ? 'Hồ sơ không còn khả dụng. Quay lại để chọn hồ sơ khác.'
+    : 'Record unavailable. Go back to choose another record.';
+  let title = '';
   let body = null;
   if (cameraCheck) {
-    body = <SourceCheck key={uid} lang={lang} back={() => setScreen({ id: 'home' })} />;
+    body = <SourceCheck key={uid} lang={lang} back={goBack} />;
   } else if (screen.id === 'tutorial') {
+    title = t(lang, 'instructions');
     body = (
-      <View style={styles.stack}>
-        <Text style={styles.title}>{t(lang, 'tutorial')}</Text>
-        <HoldSketch />
-        <Text style={styles.body}>{t(lang, 'tutorialHold')}</Text>
-        <Text style={styles.body}>{t(lang, 'tutorialDistance')}</Text>
-        <Text style={styles.body}>{t(lang, 'tutorialLight')}</Text>
-        <Text style={styles.body}>{t(lang, 'tutorialStill')}</Text>
-        <Text style={styles.body}>{t(lang, 'limit120')}</Text>
-        <Text style={styles.body}>{t(lang, 'offlineNote')}</Text>
-        <CameraButton
-          title={t(lang, 'done')}
-          onPress={() =>
-            void patchSettings({ tutorialSeen: true }).then(() => setScreen({ id: 'home' }))
-          }
-        />
-      </View>
+      <Guide
+        lang={lang}
+        lock={measurementNotice}
+        expanded={expandedGuide}
+        toggle={() => setExpandedGuide(!expandedGuide)}
+        illustrate={(testId) => go({ id: 'guide-detail', testId }, 'guide-' + testId)}
+        done={
+          settings.tutorialSeen
+            ? undefined
+            : () => {
+                void patchSettings({ tutorialSeen: true }).then(() => resetScreen({ id: 'home' }));
+              }
+        }
+      />
     );
+  } else if (screen.id === 'guide-detail') {
+    title = t(lang, 'instructions');
+    body = <GuideDetail test={screen.testId} lang={lang} lock={measurementNotice} />;
   } else if (screen.id === 'home') {
     body = (
       <View style={styles.stack}>
-        <Hero
-          kicker={
-            settings.demoMode
-              ? vi
-                ? 'CHẾ ĐỘ TẬP'
-                : 'TRAINING'
-              : vi
-                ? 'PHÒNG KHÁM'
-                : 'CLINIC WORKSPACE'
-          }
-          title={
-            !canMeasure
-              ? vi
-                ? 'Bản thử kỹ thuật'
-                : 'Technical preview'
-              : vi
-                ? 'Khám vận nhãn'
-                : 'Eye movement tests'
-          }
-          detail={t(lang, 'screening')}
-        />
-        {!canMeasure && (
-          <Text style={styles.warn} testID="native-home-lock">
-            {measurementNotice}
+        {!compact && (
+          <Text style={styles.title} accessibilityRole="header">
+            {settings.demoMode ? t(lang, 'training') : vi ? 'Phòng khám' : 'Clinic'}
           </Text>
         )}
+        {compact && !canMeasure && (
+          <LockedNotice testID="native-home-lock">{measurementNotice}</LockedNotice>
+        )}
         {settings.demoMode && <Text style={styles.warn}>{t(lang, 'demoOn')}</Text>}
-        {!settings.demoMode && <LocalNotice>{t(lang, 'nothingUploaded')}</LocalNotice>}
         {!settings.demoMode && (
           <HomeAction
             type="patient"
-            title={t(lang, 'patients')}
-            detail={vi ? 'Chọn hồ sơ hoặc tạo mới' : 'Choose or create a record'}
-            onPress={() => setScreen({ id: 'patients' })}
+            testID="home-records"
+            title={recordsTitle}
+            detail={vi ? 'Tìm hoặc thêm hồ sơ' : 'Find or add a record'}
+            onPress={() => go({ id: 'patients' }, 'home-records')}
           />
         )}
         <HomeAction
-          type="anonymous"
+          type={canMeasure ? 'anonymous' : 'camera'}
+          testID="home-camera"
           title={canMeasure ? t(lang, 'anonymous') : sourceTitle}
           detail={
-            !canMeasure
+            canMeasure
               ? vi
-                ? 'Không gắn với hồ sơ'
-                : 'Separate from charts'
-              : vi
                 ? 'Bắt đầu không cần hồ sơ'
-                : 'Start without a patient record'
+                : 'Start without a record'
+              : vi
+                ? 'Căn mắt hoặc kiểm tra kỹ thuật'
+                : 'Align eyes or check the source'
           }
           onPress={() => (canMeasure ? openSetup(null, true) : openSource())}
         />
-        <HomeAction
-          type="guide"
-          title={t(lang, 'tutorial')}
-          detail={vi ? 'Tư thế và khoảng cách camera' : 'Position and camera distance'}
-          onPress={() => setScreen({ id: 'tutorial' })}
-        />
-        <HomeAction
-          type="settings"
-          title={t(lang, 'settings')}
-          detail={vi ? 'Tài khoản, ngôn ngữ và quyền riêng tư' : 'Account, language and privacy'}
-          onPress={() => {
-            setProfileDraft({
-              name: profile?.name ?? '',
-              specialty: profile?.specialty ?? '',
-              workplace: profile?.workplace ?? '',
-            });
-            setScreen({ id: 'settings' });
-          }}
-        />
-        {!settings.demoMode && <Text style={styles.section}>{t(lang, 'anonymousRuns')}</Text>}
-        {canMeasure && !settings.demoMode && settings.lastCalibration && (
+        {!compact && !canMeasure && (
+          <LockedNotice testID="native-home-lock">{measurementNotice}</LockedNotice>
+        )}
+        <RowGroup>
+          <HomeAction
+            grouped
+            type="guide"
+            title={t(lang, 'instructions')}
+            testID="home-guide"
+            onPress={() => {
+              setExpandedGuide(false);
+              go({ id: 'tutorial' }, 'home-guide');
+            }}
+          />
+          <HomeAction
+            grouped
+            type="settings"
+            title={t(lang, 'settings')}
+            testID="home-settings"
+            onPress={() => go({ id: 'settings' }, 'home-settings')}
+          />
+          {!settings.demoMode && (
+            <HomeAction
+              grouped
+              type="history"
+              title={historyTitle}
+              testID="home-history"
+              onPress={() => go({ id: 'history' }, 'home-history')}
+            />
+          )}
+        </RowGroup>
+        {!settings.demoMode && <LocalNotice>{t(lang, 'nothingUploaded')}</LocalNotice>}
+        <Text style={styles.caption}>{t(lang, 'screening')}</Text>
+      </View>
+    );
+  } else if (screen.id === 'history' && !settings.demoMode) {
+    title = historyTitle;
+    const history = sessionsFor(sessions, null);
+    body = (
+      <View style={styles.stack}>
+        {canMeasure && settings.lastCalibration && (
           <Text style={styles.body}>
             {t(lang, 'calibrationRecorded')} {resultDate(settings.lastCalibration.recordedAt, lang)}
           </Text>
         )}
-        {!settings.demoMode && sessionsFor(sessions, null).length === 0 && (
-          <View style={styles.card}>
-            <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>
-          </View>
-        )}
-        {!settings.demoMode &&
-          sessionsFor(sessions, null).map((session) => (
-            <SessionLine
-              key={session.id}
-              session={session}
-              lang={lang}
-              onPress={() => setScreen({ id: 'replay', sessionId: session.id })}
-            />
-          ))}
-      </View>
-    );
-  } else if (screen.id === 'patients') {
-    body = (
-      <View style={styles.stack}>
-        <Text style={styles.title}>{t(lang, 'patients')}</Text>
-        <TextInput
-          value={query}
-          onChangeText={setQuery}
-          placeholder={t(lang, 'search')}
-          placeholderTextColor={cameraColors.muted}
-          accessibilityLabel={t(lang, 'search')}
-          testID="patient-search"
-          style={styles.input}
-        />
-        <CameraButton title={t(lang, 'newPatient')} onPress={() => openForm(null)} />
-        {patients.length === 0 && <Text style={styles.body}>{t(lang, 'noPatient')}</Text>}
-        {patients.map((patient) => (
-          <Pressable
-            key={patient.id}
-            accessibilityRole="button"
-            onPress={() => {
-              setArmedDelete(false);
-              setScreen({ id: 'patient', patientId: patient.id });
-            }}
-            style={styles.card}
-          >
-            <Text style={styles.cardTitle}>{patient.name}</Text>
-            <Text style={styles.body}>
-              {patient.externalId || '-'}, {patient.birthDate}, {sexLabel(lang, patient.sex)}
-            </Text>
-          </Pressable>
-        ))}
-        <CameraButton
-          title={t(lang, 'openDeleted')}
-          tone="secondary"
-          onPress={() => {
-            setNowMs(Date.now());
-            setScreen({ id: 'deleted' });
-          }}
-        />
-        <CameraButton
-          title={t(lang, 'back')}
-          tone="secondary"
-          onPress={() => setScreen({ id: 'home' })}
-        />
-      </View>
-    );
-  } else if (screen.id === 'form') {
-    const editing = screen.patientId;
-    body = (
-      <View style={styles.stack}>
-        <Text style={styles.title}>{editing ? t(lang, 'edit') : t(lang, 'newPatient')}</Text>
-        <Field
-          label={t(lang, 'patientName')}
-          value={form.name}
-          onChangeText={(name) => setForm({ ...form, name })}
-          testID="patient-name"
-        />
-        <Field
-          label={t(lang, 'birth')}
-          value={form.birthDate}
-          placeholder="YYYY-MM-DD"
-          onChangeText={(birthDate) => setForm({ ...form, birthDate })}
-          testID="patient-birth"
-        />
-        <Text style={styles.section}>{t(lang, 'sex')}</Text>
-        <View style={styles.row}>
-          {(['female', 'male', 'other', 'unspecified'] as const).map((sex) => (
-            <Chip
-              key={sex}
-              label={sexLabel(lang, sex)}
-              active={form.sex === sex}
-              onPress={() => setForm({ ...form, sex })}
-            />
-          ))}
-        </View>
-        <Field
-          label={t(lang, 'idOptional')}
-          value={form.externalId}
-          onChangeText={(externalId) => setForm({ ...form, externalId })}
-        />
-        <Field
-          label={t(lang, 'notes')}
-          value={form.notes}
-          multiline
-          onChangeText={(notes) => setForm({ ...form, notes })}
-        />
-        <CameraButton
-          title={t(lang, 'save')}
-          onPress={() => void saveForm()}
-          testID="patient-save"
-        />
-        <CameraButton
-          title={t(lang, 'back')}
-          tone="secondary"
-          onPress={() => setScreen({ id: 'patients' })}
-        />
-      </View>
-    );
-  } else if (screen.id === 'patient') {
-    const patient = patients.find((item) => item.id === screen.patientId) ?? null;
-    const history = patient ? sessionsFor(sessions, patient.id) : [];
-    body = (
-      <View style={styles.stack}>
-        <Text style={styles.title}>{patient?.name ?? t(lang, 'unnamed')}</Text>
-        {patient && (
-          <Text style={styles.body}>
-            {patient.birthDate}, {sexLabel(lang, patient.sex)}, {patient.externalId || '-'}
-          </Text>
-        )}
-        {patient?.notes ? <Text style={styles.body}>{patient.notes}</Text> : null}
-        {canMeasure ? (
-          <CameraButton
-            title={t(lang, 'startExam')}
-            onPress={() => patient && openSetup(patient.id, false)}
-          />
+        {history.length === 0 ? (
+          <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>
         ) : (
-          <Text style={styles.warn}>{measurementNotice}</Text>
+          <RowGroup>
+            {history.map((session) => (
+              <SessionLine
+                key={session.id}
+                session={session}
+                lang={lang}
+                onPress={() =>
+                  go({ id: 'replay', sessionId: session.id, patientId: null }, session.id)
+                }
+              />
+            ))}
+          </RowGroup>
+        )}
+      </View>
+    );
+  } else if (screen.id === 'patients' && !settings.demoMode) {
+    title = recordsTitle;
+    body = (
+      <Records
+        patients={patients}
+        lang={lang}
+        query={query}
+        search={setQuery}
+        describe={describePatient}
+        select={(patient) => go({ id: 'patient', patientId: patient.id }, patient.id)}
+        create={() => openForm(null)}
+        showDeleted={() => {
+          setNowMs(Date.now());
+          go({ id: 'deleted' }, 'patient-deleted');
+        }}
+      />
+    );
+  } else if (screen.id === 'form' && !settings.demoMode) {
+    const editing = screen.patientId;
+    title = editing ? (vi ? 'Sửa hồ sơ' : 'Edit record') : vi ? 'Thêm hồ sơ' : 'Add record';
+    body =
+      editing && !selected ? (
+        <Text style={styles.warn} accessibilityRole="alert">
+          {unavailable}
+        </Text>
+      ) : (
+        <View style={styles.stack}>
+          {editing && (
+            <Text style={styles.section} accessibilityRole="header">
+              {title}
+            </Text>
+          )}
+          <Field
+            label={t(lang, 'patientName')}
+            value={form.name}
+            inputRef={nameInput}
+            error={formError === 'name' ? t(lang, 'needName') : undefined}
+            onChangeText={(name) => {
+              setForm({ ...form, name });
+              if (formError === 'name') setFormError(null);
+            }}
+            testID="patient-name"
+          />
+          <Field
+            label={t(lang, 'birth')}
+            value={form.birthDate}
+            inputRef={birthInput}
+            error={formError === 'birthDate' ? t(lang, 'needBirth') : undefined}
+            placeholder="YYYY-MM-DD"
+            onChangeText={(birthDate) => {
+              setForm({ ...form, birthDate });
+              if (formError === 'birthDate') setFormError(null);
+            }}
+            testID="patient-birth"
+          />
+          <Field
+            label={t(lang, 'idOptional')}
+            testID="patient-id"
+            value={form.externalId}
+            onChangeText={(externalId) => setForm({ ...form, externalId })}
+          />
+          <Text style={styles.label}>{t(lang, 'sex')}</Text>
+          <View style={styles.row}>
+            {(['female', 'male', 'other', 'unspecified'] as const).map((sex) => (
+              <Chip
+                key={sex}
+                label={sexLabel(lang, sex)}
+                active={form.sex === sex}
+                onPress={() => setForm({ ...form, sex })}
+              />
+            ))}
+          </View>
+          <Field
+            label={t(lang, 'notes')}
+            testID="patient-notes"
+            value={form.notes}
+            multiline
+            onChangeText={(notes) => setForm({ ...form, notes })}
+          />
+          <CameraButton
+            title={t(lang, 'save')}
+            disabled={writingForm}
+            onPress={() => void saveForm()}
+            testID="patient-save"
+          />
+        </View>
+      );
+  } else if (screen.id === 'patient' && !settings.demoMode) {
+    title = vi ? 'Chi tiết hồ sơ' : 'Record details';
+    const patient = selected;
+    const history = patient ? sessionsFor(sessions, patient.id) : [];
+    body = !patient ? (
+      <Text accessibilityRole="alert" style={styles.warn}>
+        {unavailable}
+      </Text>
+    ) : (
+      <View style={styles.stack}>
+        <View style={styles.identity}>
+          {showFullName && <Text style={styles.section}>{patient.name}</Text>}
+          <Text style={styles.body}>{describePatient(patient, true)}</Text>
+        </View>
+        {patient.notes ? (
+          <Text selectable style={styles.body}>
+            {patient.notes}
+          </Text>
+        ) : null}
+        {canMeasure ? (
+          <CameraButton title={t(lang, 'startExam')} onPress={() => openSetup(patient.id, false)} />
+        ) : (
+          <LockedNotice>{measurementNotice}</LockedNotice>
         )}
         <CameraButton
-          title={t(lang, 'edit')}
+          testID="patient-edit"
+          title={vi ? 'Sửa hồ sơ' : 'Edit record'}
           tone="secondary"
-          onPress={() => patient && openForm(patient)}
+          onPress={() => openForm(patient)}
         />
         {canMeasure && history.some(eligibleNativeResult) && (
           <CameraButton
             title={t(lang, 'compare')}
             tone="secondary"
-            onPress={() => patient && setScreen({ id: 'compare', patientId: patient.id })}
+            onPress={() => setScreen({ id: 'compare', patientId: patient.id })}
           />
         )}
-        <Text style={styles.section}>{t(lang, 'history')}</Text>
-        {history.length === 0 && (
-          <View style={styles.card}>
-            <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>
+        <Text style={styles.section} accessibilityRole="header">
+          {t(lang, 'history')}
+        </Text>
+        {history.length === 0 ? (
+          <Text style={styles.body}>{t(lang, 'emptyHistory')}</Text>
+        ) : (
+          <RowGroup>
+            {history.map((session) => (
+              <SessionLine
+                key={session.id}
+                session={session}
+                lang={lang}
+                onPress={() =>
+                  go({ id: 'replay', sessionId: session.id, patientId: patient.id }, session.id)
+                }
+              />
+            ))}
+          </RowGroup>
+        )}
+        {!armedDelete ? (
+          <Pressable
+            accessibilityRole="button"
+            testID="patient-remove"
+            style={styles.remove}
+            onPress={() => setArmedDelete(true)}
+          >
+            <Text style={styles.removeLabel}>{vi ? 'Xóa hồ sơ' : 'Delete record'}</Text>
+          </Pressable>
+        ) : (
+          <View style={styles.stack}>
+            <Text accessibilityRole="alert" style={styles.warn}>
+              {patient.name} · {describePatient(patient)}
+              {'\n'}
+              {t(lang, 'confirmDelete')}
+            </Text>
+            <CameraButton
+              testID="patient-cancel"
+              title={vi ? 'Hủy' : 'Cancel'}
+              tone="secondary"
+              onPress={() => setArmedDelete(false)}
+            />
+            <CameraButton
+              testID="patient-confirm"
+              title={t(lang, 'yesDelete')}
+              tone="danger"
+              onPress={() => void deletePatient(patient.id)}
+            />
           </View>
         )}
-        {history.map((session) => (
-          <SessionLine
-            key={session.id}
-            session={session}
-            lang={lang}
-            onPress={() => setScreen({ id: 'replay', sessionId: session.id })}
-          />
-        ))}
-        {!armedDelete && (
-          <CameraButton
-            title={t(lang, 'remove')}
-            tone="danger"
-            onPress={() => setArmedDelete(true)}
-          />
-        )}
-        {armedDelete && <Text style={styles.warn}>{t(lang, 'confirmDelete')}</Text>}
-        {armedDelete && patient && (
-          <CameraButton
-            title={t(lang, 'yesDelete')}
-            tone="danger"
-            onPress={() => void deletePatient(patient.id)}
-          />
-        )}
-        <CameraButton
-          title={t(lang, 'back')}
-          tone="secondary"
-          onPress={() => setScreen({ id: 'patients' })}
-        />
       </View>
     );
-  } else if (screen.id === 'deleted') {
+  } else if (screen.id === 'deleted' && !settings.demoMode) {
+    title = vi ? 'Hồ sơ đã xóa' : 'Deleted records';
     body = (
       <View style={styles.stack}>
-        <Text style={styles.title}>{t(lang, 'deleted')}</Text>
-        {removed.length === 0 && <Text style={styles.body}>{t(lang, 'noPatient')}</Text>}
+        {removed.length === 0 && (
+          <Text style={styles.body}>{vi ? 'Không có hồ sơ đã xóa.' : 'No deleted records.'}</Text>
+        )}
         {removed.map((patient) => (
           <View key={patient.id} style={styles.card}>
             <Text style={styles.cardTitle}>{patient.name}</Text>
+            <Text style={styles.body}>{describePatient(patient)}</Text>
             <Text style={styles.body}>
               {fill(t(lang, 'daysLeft'), String(daysLeft(patient, nowMs)))}
             </Text>
             <CameraButton
               title={t(lang, 'restore')}
+              testID="patient-restore"
+              accessibilityLabel={[t(lang, 'restore'), patient.name, describePatient(patient)].join(
+                ', ',
+              )}
               tone="secondary"
               onPress={() => void restorePatient(patient.id)}
             />
           </View>
         ))}
-        <CameraButton
-          title={t(lang, 'back')}
-          tone="secondary"
-          onPress={() => setScreen({ id: 'patients' })}
-        />
       </View>
     );
   } else if (screen.id === 'setup') {
@@ -1377,12 +1476,7 @@ export default function ClinicApp() {
     body = (
       <View style={styles.stack}>
         <Text style={styles.title}>{info.title}</Text>
-        <TargetSketch
-          key={currentTest}
-          kind={sketchKind(currentTest)}
-          lang={lang}
-          label={info.look}
-        />
+        <TargetSketch key={currentTest} test={currentTest} lang={lang} label={info.look} />
         {draft && draft.tests.length > 1 && (
           <Text style={styles.body}>
             {draft.index + 1}/{draft.tests.length}
@@ -1741,8 +1835,11 @@ export default function ClinicApp() {
         />
       </View>
     );
-  } else if (screen.id === 'replay') {
-    const session = sessions.find((item) => item.id === screen.sessionId);
+  } else if (screen.id === 'replay' && !settings.demoMode) {
+    title = screen.patientId === null ? historyTitle : t(lang, 'history');
+    const session = sessions.find(
+      (item) => item.id === screen.sessionId && item.patientId === screen.patientId,
+    );
     const patient = patientsForAccount.find((item) => item.id === session?.patientId);
     const battery = batteryResults(sessions, session?.batteryId);
     body = (
@@ -1750,7 +1847,12 @@ export default function ClinicApp() {
         {session && !eligibleNativeResult(session) ? (
           <>
             <Text style={styles.title}>{testInfo(lang, session.testId).title}</Text>
-            {patient && <Text style={styles.cardTitle}>{patient.name}</Text>}
+            {patient && (
+              <View style={styles.identity}>
+                {showFullName && <Text style={styles.cardTitle}>{patient.name}</Text>}
+                <Text style={styles.body}>{describePatient(patient, true)}</Text>
+              </View>
+            )}
             <Text style={styles.body}>{resultDate(session.createdAt, lang)}</Text>
             <Text style={styles.warn} testID="native-legacy">
               {vi
@@ -1796,20 +1898,14 @@ export default function ClinicApp() {
             )}
           </>
         ) : (
-          <Text style={styles.body}>{t(lang, 'noTrace')}</Text>
+          <Text style={styles.warn} accessibilityRole="alert">
+            {screen.patientId === null ? t(lang, 'noTrace') : unavailable}
+          </Text>
         )}
-        <CameraButton
-          title={t(lang, 'back')}
-          tone="secondary"
-          onPress={() =>
-            setScreen(
-              session?.patientId ? { id: 'patient', patientId: session.patientId } : { id: 'home' },
-            )
-          }
-        />
       </View>
     );
   } else if (screen.id === 'audit') {
+    title = t(lang, 'audit');
     const events = (
       role === 'admin' ? vault.audit : vault.audit.filter((event) => event.uid === uid)
     )
@@ -1817,7 +1913,6 @@ export default function ClinicApp() {
       .reverse();
     body = (
       <View style={styles.stack}>
-        <Text style={styles.section}>{t(lang, 'audit')}</Text>
         {events.length === 0 && <Text style={styles.body}>{t(lang, 'noAudit')}</Text>}
         {events.map((event, index) => (
           <Text key={`${event.at}-${event.action}-${index}`} style={styles.body}>
@@ -1830,18 +1925,118 @@ export default function ClinicApp() {
               : ''}
           </Text>
         ))}
-        <CameraButton
-          title={t(lang, 'back')}
-          tone="secondary"
-          onPress={() => setScreen({ id: 'settings' })}
-        />
       </View>
     );
   } else if (screen.id === 'settings') {
+    title = t(lang, 'settings');
     body = (
       <View style={styles.stack}>
-        <Text style={styles.title}>{t(lang, 'settings')}</Text>
-        <Text style={styles.section}>{t(lang, 'clinicProfile')}</Text>
+        <View style={styles.identity}>
+          <Text style={styles.cardTitle}>{profile?.name || email}</Text>
+          {!!profile?.name && <Text style={styles.body}>{email}</Text>}
+          <Text style={styles.caption}>{t(lang, role === 'admin' ? 'admin' : 'clinician')}</Text>
+        </View>
+        <RowGroup>
+          <HomeAction
+            type="account"
+            testID="settings-account"
+            grouped
+            title={t(lang, 'clinicProfile')}
+            onPress={() => {
+              setProfileDraft({
+                name: profile?.name ?? '',
+                specialty: profile?.specialty ?? '',
+                workplace: profile?.workplace ?? '',
+              });
+              go({ id: 'account' }, 'settings-account');
+            }}
+          />
+          <HomeAction
+            type="preferences"
+            testID="settings-preferences"
+            grouped
+            title={preferencesTitle}
+            detail={vi ? 'Ngôn ngữ, âm thanh, mốc sàng lọc' : 'Language, sound and norms'}
+            onPress={() => go({ id: 'preferences' }, 'settings-preferences')}
+          />
+          <HomeAction
+            type="privacy"
+            testID="settings-privacy"
+            grouped
+            title={privacyTitle}
+            onPress={() => go({ id: 'privacy' }, 'settings-privacy')}
+          />
+          {role === 'admin' && (
+            <HomeAction
+              type="roles"
+              testID="settings-roles"
+              grouped
+              title={roleTitle}
+              onPress={() => go({ id: 'roles' }, 'settings-roles')}
+            />
+          )}
+        </RowGroup>
+        <View style={styles.switchGroup}>
+          <RowSwitch
+            testID="settings-training"
+            label={t(lang, 'training')}
+            value={settings.demoMode}
+            onChange={(demoMode) => void patchSettings({ demoMode })}
+          />
+          <Text style={styles.caption}>
+            {vi
+              ? 'Ẩn hồ sơ và lịch sử khi hướng dẫn. Đo vẫn khóa.'
+              : 'Hide records and history while teaching. Measurement stays locked.'}
+          </Text>
+        </View>
+        <RowGroup>
+          {!canMeasure && (
+            <HomeAction
+              type="camera"
+              grouped
+              title={sourceTitle}
+              testID="source-settings"
+              onPress={openSource}
+            />
+          )}
+          <HomeAction
+            type="audit"
+            grouped
+            testID="settings-audit"
+            title={t(lang, 'seeAudit')}
+            onPress={() => go({ id: 'audit' }, 'settings-audit')}
+          />
+          <HomeAction
+            type="feedback"
+            grouped
+            title={t(lang, 'feedback')}
+            onPress={() => setFeedbackOpen(true)}
+            testID="open-feedback"
+          />
+        </RowGroup>
+        {feedbackOpen && uid && (
+          <FeedbackDialog key={uid} uid={uid} lang={lang} onClose={() => setFeedbackOpen(false)} />
+        )}
+        {canMeasure && role === 'admin' && !settings.demoMode && (
+          <CameraButton
+            title={lang === 'vi' ? 'Công cụ hiệu chỉnh kỹ thuật' : 'Technical calibration tools'}
+            tone="secondary"
+            onPress={() => {
+              setCalibrationReturn('home');
+              setTechnicalCalibration(true);
+              setAdvanceAfterCalibration(false);
+              setScreen({ id: 'calibrate' });
+            }}
+          />
+        )}
+        {settings.wipeOnLogout && <Text style={styles.warn}>{t(lang, 'wipeHint')}</Text>}
+        <CameraButton title={t(lang, 'signOut')} tone="secondary" onPress={() => void signOut()} />
+      </View>
+    );
+  } else if (screen.id === 'account') {
+    title = t(lang, 'clinicProfile');
+    body = (
+      <View style={styles.stack}>
         <Field
           label={t(lang, 'yourName')}
           value={profileDraft.name}
@@ -1880,10 +2075,17 @@ export default function ClinicApp() {
             onPress={() => void clearLogo()}
           />
         )}
-        <CameraButton title={t(lang, 'saveProfile')} onPress={() => void saveProfile()} />
-        <Text style={styles.section}>
-          {t(lang, 'role')}: {role === 'admin' ? t(lang, 'admin') : t(lang, 'clinician')}
-        </Text>
+        <CameraButton
+          testID="save-profile"
+          title={t(lang, 'saveProfile')}
+          onPress={() => void saveProfile()}
+        />
+      </View>
+    );
+  } else if (screen.id === 'roles' && role === 'admin') {
+    title = roleTitle;
+    body = (
+      <View style={styles.stack}>
         {role === 'admin' &&
           vault.profiles.map((item) => (
             <View key={item.uid} style={styles.card}>
@@ -1907,6 +2109,12 @@ export default function ClinicApp() {
               )}
             </View>
           ))}
+      </View>
+    );
+  } else if (screen.id === 'preferences') {
+    title = preferencesTitle;
+    body = (
+      <View style={styles.stack}>
         <Text style={styles.section}>{t(lang, 'language')}</Text>
         <View style={styles.row}>
           <Chip
@@ -1939,12 +2147,13 @@ export default function ClinicApp() {
           value={Boolean(settings.confirmationSound)}
           onChange={(confirmationSound) => void patchSettings({ confirmationSound })}
         />
-        <RowSwitch
-          label={t(lang, 'training')}
-          value={settings.demoMode}
-          onChange={(demoMode) => void patchSettings({ demoMode })}
-        />
-        <Text style={styles.body}>{t(lang, 'demoHint')}</Text>
+      </View>
+    );
+  } else if (screen.id === 'privacy') {
+    title = privacyTitle;
+    body = (
+      <View style={styles.stack}>
+        <LocalNotice>{t(lang, 'nothingUploaded')}</LocalNotice>
         <RowSwitch
           label={t(lang, 'wipe')}
           value={settings.wipeOnLogout}
@@ -1984,41 +2193,11 @@ export default function ClinicApp() {
             )}
           </>
         )}
-        <CameraButton
-          title={t(lang, 'feedback')}
-          tone="secondary"
-          onPress={() => setFeedbackOpen(true)}
-          testID="open-feedback"
-        />
-        {feedbackOpen && uid && (
-          <FeedbackDialog key={uid} uid={uid} lang={lang} onClose={() => setFeedbackOpen(false)} />
-        )}
-        <Text style={styles.body}>{t(lang, 'offlineNote')}</Text>
-        {!canMeasure && (
-          <CameraButton title={sourceTitle} onPress={openSource} testID="source-settings" />
-        )}
-        {canMeasure && role === 'admin' && !settings.demoMode && (
-          <CameraButton
-            title={lang === 'vi' ? 'Công cụ hiệu chỉnh kỹ thuật' : 'Technical calibration tools'}
-            tone="secondary"
-            onPress={() => {
-              setCalibrationReturn('home');
-              setTechnicalCalibration(true);
-              setAdvanceAfterCalibration(false);
-              setScreen({ id: 'calibrate' });
-            }}
-          />
-        )}
-        <CameraButton
-          title={t(lang, 'seeAudit')}
-          tone="secondary"
-          onPress={() => setScreen({ id: 'audit' })}
-        />
-        <CameraButton
-          title={t(lang, 'back')}
-          tone="secondary"
-          onPress={() => setScreen({ id: 'home' })}
-        />
+        <Text style={styles.body}>
+          {vi
+            ? 'Sau khi đăng nhập, bạn có thể xem hồ sơ trên máy khi ngoại tuyến.'
+            : 'After sign-in, records on this phone are available offline.'}
+        </Text>
       </View>
     );
   }
@@ -2053,60 +2232,79 @@ export default function ClinicApp() {
     );
   }
 
-  // Keep account details out of the camera view. Return home for account
-  // controls and any queued biometric offer.
+  // Camera checks stay independent of charts, account controls and biometric prompts.
   if (cameraCheck) return <View style={[styles.root, { paddingTop: topInset }]}>{body}</View>;
-
+  const longHeader = !pinnedRecord && compact && title.length > 12;
   return (
     <View style={styles.root}>
-      <View style={styles.bar}>
-        {!fullScreen && <BrandIcon size={34} />}
-        <View style={styles.flex}>
-          {!fullScreen && <Text style={styles.brand}>Vestibular Screening Aid</Text>}
-          <Text style={styles.email} numberOfLines={1}>
-            {email}
-          </Text>
-        </View>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={t(lang, 'signOut')}
-          onPress={() => void signOut()}
-        >
-          <Text style={styles.signOut}>{t(lang, 'signOut')}</Text>
-        </Pressable>
-      </View>
-      {auth.biometricOfferVisible && (
-        <View style={styles.offer}>
-          <Text style={styles.cardTitle}>{t(lang, 'biometricTitle')}</Text>
-          <CameraButton
-            title={t(lang, 'biometricYes')}
-            onPress={() => void auth.enableBiometric()}
-          />
-          <CameraButton
-            title={t(lang, 'biometricLater')}
-            tone="secondary"
-            onPress={() => void auth.dismissBiometricPrompt()}
+      {childPage ? (
+        <View style={styles.top}>
+          <BackHeader
+            record={pinnedRecord}
+            title={longHeader ? t(lang, 'back') : title}
+            label={t(lang, 'back')}
+            onBack={goBack}
+            disabled={writingForm}
           />
         </View>
-      )}
-      {banner && (
-        <Text
-          accessibilityLiveRegion="polite"
-          style={banner === t(lang, 'saved') ? styles.success : styles.warn}
-        >
-          {banner}
-        </Text>
+      ) : (
+        !fullScreen && (
+          <View style={styles.bar}>
+            <BrandIcon size={36} />
+            <View style={styles.flex}>
+              <Text style={styles.brand} accessibilityLabel="Vestibular Screening Aid">
+                {compact ? 'VSA' : 'Vestibular Screening Aid'}
+              </Text>
+              {!settings.demoMode && !compact && (
+                <Text style={styles.email} numberOfLines={1}>
+                  {email}
+                </Text>
+              )}
+            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={t(lang, 'signOut')}
+              onPress={() => void signOut()}
+              style={styles.iconButton}
+            >
+              <LogOut size={21} color={cameraColors.primary} />
+            </Pressable>
+          </View>
+        )
       )}
       {fullScreen ? (
         <View style={styles.flex}>{body}</View>
       ) : (
-        <ScrollView
-          key={screen.id}
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-        >
+        <PageScroll key={screen.id} navigation={navigation} contentStyle={styles.content}>
+          {longHeader && childPage && (
+            <Text style={styles.title} accessibilityRole="header">
+              {title}
+            </Text>
+          )}
+          {banner && (
+            <Text
+              accessibilityLiveRegion="polite"
+              style={banner === t(lang, 'saved') ? styles.success : styles.warn}
+            >
+              {banner}
+            </Text>
+          )}
+          {auth.biometricOfferVisible && screen.id === 'home' && (
+            <View style={styles.offer}>
+              <Text style={styles.cardTitle}>{t(lang, 'biometricTitle')}</Text>
+              <CameraButton
+                title={t(lang, 'biometricYes')}
+                onPress={() => void auth.enableBiometric()}
+              />
+              <CameraButton
+                title={t(lang, 'biometricLater')}
+                tone="secondary"
+                onPress={() => void auth.dismissBiometricPrompt()}
+              />
+            </View>
+          )}
           {body}
-        </ScrollView>
+        </PageScroll>
       )}
       {canMeasure && screen.id === 'setup' && (
         <View style={styles.bottomActions}>
@@ -2228,8 +2426,15 @@ function SessionLine({
   lang: ClinicSettings['language'];
   onPress: () => void;
 }) {
+  const row = useReturnRow(session.id);
   return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={styles.card}>
+    <Pressable
+      ref={row}
+      testID="session-row"
+      accessibilityRole="button"
+      onPress={onPress}
+      style={styles.session}
+    >
       <Text style={styles.cardTitle}>{testInfo(lang, session.testId).title}</Text>
       {eligibleNativeResult(session) ? (
         <Text style={{ color: flagColor[qualityRank(session)] }}>
@@ -2245,24 +2450,35 @@ function SessionLine({
 }
 
 function RowSwitch({
+  testID,
   label,
   value,
   onChange,
 }: {
+  testID?: string;
   label: string;
   value: boolean;
   onChange: (value: boolean) => void;
 }) {
   return (
-    <View style={styles.switchRow}>
+    <Pressable
+      accessibilityRole="switch"
+      aria-checked={value}
+      accessibilityState={{ checked: value }}
+      testID={testID}
+      accessibilityLabel={label}
+      onPress={() => onChange(!value)}
+      style={styles.switchRow}
+    >
       <Text style={[styles.body, styles.flex]}>{label}</Text>
-      <Switch
-        accessibilityLabel={label}
-        trackColor={{ false: '#9BB2B4', true: cameraColors.primary }}
-        value={value}
-        onValueChange={onChange}
-      />
-    </View>
+      <View
+        accessible={false}
+        pointerEvents="none"
+        style={[styles.switchTrack, value && styles.switchOn]}
+      >
+        <View style={styles.switchKnob} />
+      </View>
+    </Pressable>
   );
 }
 
@@ -2297,22 +2513,33 @@ const styles = StyleSheet.create({
     fontFamily: faces.semi,
   },
   bar: {
-    paddingTop: topInset + 6,
+    paddingTop: topInset + 4,
+    paddingBottom: 5,
+    paddingHorizontal: 14,
     backgroundColor: 'white',
     borderBottomWidth: 1,
     borderBottomColor: cameraColors.border,
-    paddingHorizontal: 16,
-    paddingBottom: 8,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 9,
   },
-  email: { color: cameraColors.muted, fontSize: 12, marginTop: 2 },
-  signOut: {
-    color: cameraColors.primary,
-    fontSize: 14,
-    fontFamily: faces.semi,
-    paddingVertical: 14,
+  iconButton: { minWidth: 48, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  top: { backgroundColor: 'white', paddingTop: topInset },
+  email: { color: cameraColors.muted, fontFamily: faces.regular, fontSize: 12, marginTop: 2 },
+  caption: { fontFamily: faces.regular, color: cameraColors.muted, fontSize: 13, lineHeight: 20 },
+  identity: { gap: 5 },
+  session: { padding: 16, minHeight: 64, gap: 6, backgroundColor: 'white' },
+  remove: { minHeight: 48, justifyContent: 'center', alignItems: 'center', marginTop: 10 },
+  removeLabel: { fontFamily: faces.semi, color: cameraColors.danger, fontSize: 15 },
+  label: { fontFamily: faces.semi, color: cameraColors.ink, fontSize: 14 },
+  switchGroup: {
+    paddingHorizontal: 15,
+    paddingBottom: 14,
+    paddingTop: 5,
+    backgroundColor: 'white',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: cameraColors.border,
   },
   offer: {
     marginHorizontal: 16,
@@ -2322,13 +2549,20 @@ const styles = StyleSheet.create({
     backgroundColor: cameraColors.soft,
     gap: 8,
   },
-  content: { padding: 17, paddingBottom: 54, width: '100%', maxWidth: 740, alignSelf: 'center' },
+  content: {
+    padding: 16,
+    gap: 12,
+    paddingBottom: 54,
+    width: '100%',
+    maxWidth: 620,
+    alignSelf: 'center',
+  },
   flex: { flex: 1 },
   stack: { gap: 12 },
   title: { fontFamily: faces.bold, fontSize: 27, lineHeight: 38, color: cameraColors.ink },
   section: { marginTop: 9, color: cameraColors.ink, fontSize: 18, fontFamily: faces.bold },
   body: { fontFamily: faces.regular, color: cameraColors.muted, fontSize: 15, lineHeight: 23 },
-  warn: { color: cameraColors.danger, fontSize: 15, lineHeight: 22, marginHorizontal: 16 },
+  warn: { fontFamily: faces.semi, color: cameraColors.danger, fontSize: 15, lineHeight: 22 },
   card: {
     backgroundColor: '#FFF',
     borderRadius: 17,
@@ -2347,17 +2581,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: cameraColors.border,
   },
-  input: {
-    borderWidth: 1,
-    borderColor: cameraColors.border,
-    backgroundColor: '#FFF',
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 16,
-    color: cameraColors.ink,
+  switchTrack: {
+    width: 46,
+    height: 26,
+    padding: 3,
+    borderRadius: 13,
+    backgroundColor: '#657D81',
+    alignItems: 'flex-start',
   },
+  switchOn: { backgroundColor: cameraColors.primary, alignItems: 'flex-end' },
+  switchKnob: { width: 20, height: 20, borderRadius: 10, backgroundColor: '#FFF' },
   switchRow: {
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',

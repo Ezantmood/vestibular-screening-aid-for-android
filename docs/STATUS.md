@@ -15,12 +15,20 @@ A locked chart can still be retried without deleting the vault.
 Missing encryption keys and invalid collections block updates. The manifest
 excludes overlay, external storage and microphone permissions.
 
-UI phase 3 is ready for local review. The independent simulation keeps the
+UI phases 1–3 are approved. The independent simulation keeps the
 sample profile visible at setup and review. Select a full, interrupted or
 missing signal before starting. Stop leaves the prior report intact. Switching
 profiles clears it. A changed NPC example hides the old distance and PDF until
 applied. The approved two-colour balance mark is the default on both Web
 sites and their PDF charts. Custom clinic logos are preserved.
+
+UI phase 4 is ready for local Android review. Records keep the selected
+name and ID or birth date visible. The guide groups six illustrations and
+shows NPC separately. Front alignment and the rear timing check stay outside
+the chart. The approved colour mark is the default on Android and in the
+report template. Run `npm run test:android-ui` for simulated navigation,
+48 dp targets, both languages, reduced motion and 200% text. Real TalkBack,
+a data-preserving Redmi upgrade and camera timing still need device checks.
 
 Run `npm run web` for the loopback-only simulation. This separate browser
 entry has no dependency on Camera2, credentials or record storage. Use
