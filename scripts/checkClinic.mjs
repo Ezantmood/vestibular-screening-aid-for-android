@@ -52,6 +52,7 @@ try {
   await page.locator('.clinic-logo').waitFor();
   await click('save-staff');
   await page.getByText('Test staff', { exact: true }).waitFor();
+  await click('settings-back');
   await click('settings-preferences');
   await get('group').selectOption('older-adult');
   await page.waitForFunction(
@@ -62,6 +63,7 @@ try {
   await shot('settings-vi');
   await get('lang').selectOption('en');
   await page.locator('html[lang=en-AU]').waitFor();
+  await click('settings-back');
   await click('settings-access');
   await page.getByTestId('roles').locator('select').first().selectOption('clinician');
   await page.getByText(/Keep at least one administrator/).waitFor();
@@ -69,6 +71,7 @@ try {
   await page.locator('.toast button').click();
   assert.equal(await get('settings-sample').count(), 0);
   assert.equal(await page.locator('a[href*="vestibular-review"]').count(), 0);
+  await click('settings-back');
   fixture.blockFeedback = true;
   await click('feedback');
   await fill('feedback-text', 'Check the settings controls');
@@ -96,8 +99,11 @@ try {
       .innerText()
       .then((s) => s.includes('PersonAlpha'))),
   );
+  assert.equal(await get('settings-access').count(), 0);
+  await click('settings-profile');
   assert.equal(await get('staff-name').inputValue(), '');
   assert.equal(await get('sample').count(), 0);
+  await click('settings-back');
   await click('settings-privacy');
   await click('wipe');
   await page.waitForFunction(() => document.querySelector('[data-testid=wipe]').checked);

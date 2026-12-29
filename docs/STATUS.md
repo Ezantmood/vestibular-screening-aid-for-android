@@ -2,14 +2,14 @@
 
 ## Android and browser review
 
-The 0.5.0 trial build retains a browser target of 120 received
+The 0.5.1 trial build retains a browser target of 120 received
 frames per second. Keep the original Android FR-17 target (240 fps) separate.
 Neither configured frame rates nor simulation prove camera performance.
 Use fictional records or anonymous camera trials only.
 Phases 09 and 10 remain open. See the [hospital evaluation plan](ROADMAP.md#hospital-evaluation)
 for the evidence and review needed before any patient use.
 
-Version 0.5.0 keeps independent capture checks and enables unscored, real-camera
+Version 0.5.1 keeps independent capture checks and enables unscored, real-camera
 trials on Web and Android when FPS is low or the source is unverified. Both use
 teal controls and Be Vietnam Pro. Web places record lookup and anonymous trials
 first. Live and replay eye markers share a light teal outline. Trial results
@@ -73,14 +73,23 @@ Android device, TalkBack and VoiceOver checks remain open.
 Share the [Vietnamese camera Web](https://vestibular-clinic-preview.little-crater.workers.dev/?lang=vi).
 The separate simulation is for development only. Do not deploy it with the camera site.
 
-The Web release includes approved UI phases 1–3. Records retain search
-and focus. Drafts show the chart and expiry. Alignment shows the chart, source and
-side outside the target area. History, comparison and PDF retain measurement limits
-and gaps. Test with `test:web-ui`, `test:camera-layout`, `test:clinic` and
-`test:records` using synthetic data on Chromium and WebKit.
+The camera site opens on record search and anonymous trials. All six tests and
+the separate NPC have a short instruction before consent. Alignment keeps the
+record, source and side outside the target. Closing Camera details stops its
+timing check. Results lead with the outcome and next action. View details
+opens traces, metrics and limits for the selected result. History retains the
+filter, scroll position and focus. Paste an eight-character PDF reference to
+filter local records without displaying the code. Resolve collisions by record,
+test, time and eye.
 
-Save work, close old tabs and reopen online. Confirm the build in Settings
-against the version listed in the release notes. The Web opens directly at
+Save and download PDF exports only the selected, committed visits. If file
+generation fails, retry from the saved report. References appear inside the
+PDF only. Test with `test:web-ui`, `test:camera-layout`, `test:clinic`,
+`test:records`, `test:results` and `test:live-set` on Chromium and WebKit
+using fictional data.
+
+Save work, close old tabs and reopen online. Verify the deployed files with
+the hosted check below. The Web opens directly at
 account sign-in with a link to the Android release. Only the build's static files
 are public. Records require a verified account. Sessions expire after 15 minutes
 of inactivity. The browser installs offline files after verified sign-in.
@@ -162,8 +171,8 @@ seconds. A display gap over 100 ms or clock drift over 100 ms invalidates
 verified results and withholds affected trial metrics.
 During alignment and recording, request a screen wake lock where available.
 Check for device sleep even if it was granted. Wall time can invalidate an
-attempt but never supplies frame times. PDF export waits for the current
-draft so its own autosave cannot invalidate the chart revision.
+attempt but never supplies frame times. PDF export checks the saved chart
+revision and access again before offering a file.
 
 Relative smooth pursuit needs a continuous 1.8 s interval in a single eye.
 A missing position or gap over 45 ms splits the trace. The verified path
@@ -209,7 +218,7 @@ remained rejected. The 1,038 common accepted cases had identical traces and
 metrics. Another 84 late endings and 36 fragmented traces were withheld.
 
 Start a test with a consenting tester and fictional details only. A secure
-origin and explicit video permission are required. Select Technical details in the
+origin and explicit video permission are required. Select Camera details in the
 preview to save aggregate timings after ten seconds. Compare received, configured
 and analysed rates separately. Use the 20-second check to compare 10 seconds
 of input only with 10 seconds of tracking on the same open stream. The file
@@ -250,8 +259,9 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
   The drawing may complete an experimental run and never establishes hardware performance.
 - `npm run test:live-set` covers all six camera trials, clock changes, eye
   choice, multiple faces, wake locks, history, trial and verified fixture PDFs,
-  and a separate 125 Hz mathematical draft. `npm run test:records` checks an
-  older 29.97 fps chart.
+  and a separate 125 Hz mathematical draft. Add `-- --recover` to lose tracking
+  on the last countdown, reload and verify the five saved notes before resuming.
+  `npm run test:records` checks an older 29.97 fps chart.
 - `npm run test:camera-pace -- --webkit --rounds=3` retains all three A/B
   comparisons. Add `--heavy-load --sustained` for four competing workers
   starting 65 seconds earlier. Repeat with `--continuous` for uninterrupted
@@ -260,7 +270,7 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 
 ## Android clinician build
 
-**0.5.0, code 25.** Android 13+ ARM64 only. The clinician build uses the
+**0.5.1, code 26.** Android 13+ ARM64 only. The clinician build uses the
 0.4.2 signing lineage with a proof of rotation from 0.4.1. A physical, data-preserving
 upgrade still needs owner confirmation. Use only fictional records. From Settings open
 **Camera check**. The front camera may align eyes. To test a Redmi Note 13 Pro
@@ -335,7 +345,7 @@ full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
 On the Redmi, the owner must first verify a data-preserving upgrade of the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.0-beta.1).
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.1-beta.1).
 Do not uninstall to resolve a signature or vault error. Stop on any evidence
 of record loss. Confirm the technical camera behavior, local cleanup after
 backgrounding, large text and TalkBack. The independent source, Web reception,

@@ -57,7 +57,6 @@ try {
     assert.equal(await get('trial-note').inputValue(), 'NoteOnlyOnDevice ' + id);
     await click('retake-live');
   } else {
-    if (!npc) await click('individual');
     await click('test-' + id);
   }
   if (offline) {
@@ -125,6 +124,7 @@ try {
     await get('alignment').waitFor();
     await click('cancel');
     await get('start').waitFor();
+    assert.match(await get('camera-error').innerText(), /No new recording was saved/);
     assert.ok(await stopped(t));
     await click('start');
     await hint('Tracking');
@@ -133,6 +133,7 @@ try {
   if (full) {
     await click('alignment-options');
     await get('full-check').check();
+    await click('confirm-alignment');
   }
   assert.equal(await get('want-video').count(), 0);
   if (workers) {
@@ -148,7 +149,7 @@ try {
       window.fixtureCamera.slow = true;
     });
     await page.waitForTimeout(3400);
-    assert.match(await get('rate-label').innerText(), /Below 120|unverified|Limited tracking/);
+    assert.match(await get('rate-label').innerText(), /below target|not verified|Limited tracking/);
     await page.evaluate(() => {
       window.fixtureCamera.slow = false;
     });
@@ -230,17 +231,25 @@ try {
     assert.equal(await get('session-note').inputValue(), 'NoteOnlyOnDevice ' + id);
   }
   if (savedTrial) {
-    const code = (await page.locator('button.entry').first().innerText()).match(
-      /Experimental · ([a-z0-9-]{8})/i,
-    )?.[1];
+    await loadFixtures(t);
+    const code = await page.evaluate(async () =>
+      (await window.fixtureCamera.cases.run(null)).sessions[0].id.slice(-8),
+    );
     assert.ok(code);
+    assert.ok(!(await page.locator('body').ariaSnapshot()).includes(code));
     await get('history-filter').selectOption('anonymous');
-    await t.fill('history-id', 'zzzzzzzz');
+    await t.fill('history-search', 'zzzzzzzz');
     assert.equal(await page.locator('button.entry').count(), 0);
-    await t.fill('history-id', code.toUpperCase());
+    await t.fill('history-search', code.toUpperCase());
+    await get('clear-reference').waitFor();
+    assert.equal(await get('history-search').inputValue(), '');
+    assert.ok(!(await page.locator('body').ariaSnapshot()).toLowerCase().includes(code));
     await page.locator('button.entry').first().click();
     await get('lab-result').waitFor();
+    await click('result-details');
     assert.match(await get('rate-result').innerText(), /Trial .*FPS/);
+    assert.ok(!(await page.locator('body').ariaSnapshot()).toLowerCase().includes(code));
+    await page.keyboard.press('Escape');
     assert.equal(await get('session-note').inputValue(), 'Low rate camera trial');
     await get('export').waitFor();
   }

@@ -1,11 +1,12 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import {
   BookOpen,
   MessageSquare,
   ShieldCheck,
   UserRound,
   SlidersHorizontal,
-  ChevronDown,
+  ArrowLeft,
+  ChevronRight,
   History,
   UsersRound,
   type LucideIcon,
@@ -16,7 +17,7 @@ import { logoMime, logoBytesMatch, logoRejection } from '../src/clinic/logo';
 import type { Lang, Role, NormGroup } from '../src/clinic/types';
 import { resultDate } from '../src/clinic/reportValues';
 import { useClinic } from './context';
-import { tr } from '../web/ui';
+import { dialogTrigger, tr } from '../web/ui';
 import { actionLabel } from './strings';
 import { OfflineFiles } from './OfflineFiles';
 import { Feedback } from './Feedback';
@@ -54,31 +55,46 @@ async function readLogo(file: File) {
   }
 }
 
+type Section = 'profile' | 'preferences' | 'privacy' | 'access' | 'activity';
+
 function SettingSection({
   id,
   icon: Icon,
   title,
   hint,
   children,
+  selected,
+  open,
 }: {
-  id: string;
+  id: Section;
   icon: LucideIcon;
   title: string;
   hint: string;
   children: ReactNode;
+  selected: Section | null;
+  open: (section: Section) => void;
 }) {
+  if (selected)
+    return selected === id ? (
+      <section className="stack setting-controls" aria-labelledby="section-title">
+        <h1 id="section-title">{title}</h1>
+        {children}
+      </section>
+    ) : null;
   return (
-    <details className="setting-section" name="workspace-settings">
-      <summary data-testid={'settings-' + id}>
-        <Icon aria-hidden="true" />
-        <span>
-          <strong>{title}</strong>
-          <small>{hint}</small>
-        </span>
-        <ChevronDown aria-hidden="true" />
-      </summary>
-      <div className="stack setting-controls">{children}</div>
-    </details>
+    <button
+      className="setting-section"
+      id={'settings-' + id}
+      data-testid={'settings-' + id}
+      onClick={() => open(id)}
+    >
+      <Icon aria-hidden="true" />
+      <span>
+        <strong>{title}</strong>
+        <small>{hint}</small>
+      </span>
+      <ChevronRight aria-hidden="true" />
+    </button>
   );
 }
 
@@ -98,50 +114,91 @@ export function Settings({ guide }: { guide: () => void }) {
   useEffect(() => {
     void hasPlatformLock().then(setSupported);
   }, []);
+  const [selected, select] = useState<Section | null>(null);
+  const returnTo = useRef<{ id: Section; top: number } | null>(null);
+  const navigation = {
+    selected,
+    open: (id: Section) => {
+      returnTo.current = { id, top: window.scrollY };
+      select(id);
+    },
+  };
+  useEffect(() => {
+    if (!selected) {
+      const last = returnTo.current;
+      if (last) {
+        returnTo.current = null;
+        window.scrollTo(0, last.top);
+        document.getElementById('settings-' + last.id)?.focus({ preventScroll: true });
+      }
+      return;
+    }
+    window.scrollTo(0, 0);
+    document.getElementById('settings-back')?.focus({ preventScroll: true });
+    const back = (event: KeyboardEvent) => {
+      if (
+        event.key === 'Escape' &&
+        !document.querySelector('dialog[open]') &&
+        !(event.target instanceof HTMLSelectElement)
+      )
+        select(null);
+    };
+    window.addEventListener('keydown', back);
+    return () => window.removeEventListener('keydown', back);
+  }, [selected]);
+  const edited =
+    form.name !== profile.name ||
+    form.specialty !== profile.specialty ||
+    form.workplace !== profile.workplace ||
+    logo !== view.logo;
   const disabled = busy || working;
   const date = (value: string) => resultDate(value, lang);
   return (
     <>
-      <div className="panel-head line">
-        <h1>{tx('Settings', 'Cài đặt')}</h1>
-        <button className="secondary" data-testid="feedback" onClick={() => setFeedback(true)}>
-          <MessageSquare />
-          {tx('Feedback', 'Phản hồi')}
-        </button>
-      </div>
-      <div className="settings-page stack">
-        <section
-          className="settings-offline"
-          aria-label={tx('Offline access', 'Sử dụng ngoại tuyến')}
+      {selected ? (
+        <button
+          id="settings-back"
+          data-testid="settings-back"
+          className="back plain"
+          onClick={() => select(null)}
         >
-          <OfflineFiles lang={lang} />
-          <p>
-            {tx(
-              'Signs out after 15 minutes of inactivity. Clearing site data can permanently delete records.',
-              'Tự đăng xuất sau 15 phút không hoạt động. Xóa dữ liệu trang có thể làm mất hồ sơ vĩnh viễn.',
-            )}
-          </p>
-          {settings.wipeOnLogout && (
-            <strong role="status">
-              {tx(
-                'Erasing local records on manual sign-out is enabled.',
-                'Đã bật xóa hồ sơ trên máy khi xác nhận đăng xuất thủ công.',
-              )}
-            </strong>
-          )}
-        </section>
+          <ArrowLeft aria-hidden="true" />
+          {tx('All settings', 'Tất cả cài đặt')}
+        </button>
+      ) : (
+        <div className="task-heading">
+          <h1>{tx('Settings', 'Cài đặt')}</h1>
+          <button
+            className="secondary"
+            data-testid="feedback"
+            {...dialogTrigger}
+            onClick={() => setFeedback(true)}
+          >
+            <MessageSquare aria-hidden="true" />
+            {tx('Feedback', 'Phản hồi')}
+          </button>
+        </div>
+      )}
+      <div className="settings-page stack">
         <div className="task-panel">
           <SettingSection
+            {...navigation}
             id="profile"
             icon={UserRound}
-            title={tx('Clinician profile', 'Hồ sơ chuyên viên')}
-            hint={profile.email}
+            title={tx('Account', 'Tài khoản')}
+            hint={
+              edited ? tx('Unsaved changes', 'Có thay đổi chưa lưu') : profile.name || profile.email
+            }
           >
-            <small>
-              {profile.role === 'admin'
-                ? tx('Administrator', 'Quản trị')
-                : tx('Clinician', 'Chuyên viên')}
-            </small>
+            <div className="account-identity">
+              <strong>{profile.name || profile.email}</strong>
+              <small>
+                {profile.name && profile.email + ' | '}
+                {profile.role === 'admin'
+                  ? tx('Administrator', 'Quản trị')
+                  : tx('Clinician', 'Chuyên viên')}
+              </small>
+            </div>
             <form
               className="stack"
               method="post"
@@ -214,7 +271,7 @@ export function Settings({ guide }: { guide: () => void }) {
                     }
                   }}
                 />
-                <small>PNG / JPEG, 1.5 MB</small>
+                <small>{tx('PNG or JPEG, up to 1.5 MB', 'PNG hoặc JPEG, tối đa 1,5 MB')}</small>
               </label>
               <button disabled={disabled} type="submit" data-testid="save-staff">
                 {tx('Save profile', 'Lưu hồ sơ')}
@@ -222,6 +279,7 @@ export function Settings({ guide }: { guide: () => void }) {
             </form>
           </SettingSection>
           <SettingSection
+            {...navigation}
             id="preferences"
             icon={SlidersHorizontal}
             title={tx('Preferences', 'Tùy chọn')}
@@ -278,12 +336,13 @@ export function Settings({ guide }: { guide: () => void }) {
               />
               {tx('Soft sound after saving or exporting', 'Âm nhẹ sau khi lưu hoặc xuất PDF')}
             </label>
-            <button className="secondary" onClick={guide}>
+            <button className="secondary" {...dialogTrigger} onClick={guide}>
               <BookOpen />
               {tx('Review the guide', 'Xem hướng dẫn')}
             </button>
           </SettingSection>
           <SettingSection
+            {...navigation}
             id="privacy"
             icon={ShieldCheck}
             title={tx('Local data and device lock', 'Dữ liệu và khóa thiết bị')}
@@ -292,6 +351,12 @@ export function Settings({ guide }: { guide: () => void }) {
               'Tùy chọn đăng xuất và khóa truy cập',
             )}
           >
+            <p>
+              {tx(
+                'Signs out after 15 minutes of inactivity. Clearing site data can permanently delete records.',
+                'Tự đăng xuất sau 15 phút không hoạt động. Xóa dữ liệu trang có thể làm mất hồ sơ vĩnh viễn.',
+              )}
+            </p>
             <label className="check">
               <input
                 type="checkbox"
@@ -360,6 +425,7 @@ export function Settings({ guide }: { guide: () => void }) {
           </SettingSection>
           {profile.role === 'admin' && (
             <SettingSection
+              {...navigation}
               id="access"
               icon={UsersRound}
               title={tx('Local access', 'Quyền trên trình duyệt')}
@@ -391,6 +457,7 @@ export function Settings({ guide }: { guide: () => void }) {
             </SettingSection>
           )}
           <SettingSection
+            {...navigation}
             id="activity"
             icon={History}
             title={tx('Activity on this browser', 'Hoạt động tại trình duyệt')}
@@ -398,20 +465,37 @@ export function Settings({ guide }: { guide: () => void }) {
           >
             <div className="log-panel">
               <ol data-testid="activity">
-                {view.activity.map((entry, i) => {
-                  const member = view.staff.find((p) => p.uid === entry.uid);
-                  return (
-                    <li key={i}>
-                      <strong>{actionLabel(lang, entry.action)}</strong>{' '}
-                      <span>{member?.email}</span>
-                      <small>{date(entry.at)}</small>
-                    </li>
-                  );
-                })}
+                {selected === 'activity' &&
+                  view.activity.map((entry, i) => {
+                    const member = view.staff.find((p) => p.uid === entry.uid);
+                    return (
+                      <li key={i}>
+                        <strong>{actionLabel(lang, entry.action)}</strong>{' '}
+                        <span>{member?.email}</span>
+                        <small>{date(entry.at)}</small>
+                      </li>
+                    );
+                  })}
               </ol>
             </div>
           </SettingSection>
         </div>
+        {!selected && (
+          <section
+            className="settings-offline"
+            aria-label={tx('Offline access', 'Sử dụng ngoại tuyến')}
+          >
+            <OfflineFiles lang={lang} />
+            {settings.wipeOnLogout && (
+              <strong role="status">
+                {tx(
+                  'Erasing local records on manual sign-out is enabled.',
+                  'Đã bật xóa hồ sơ trên máy khi xác nhận đăng xuất thủ công.',
+                )}
+              </strong>
+            )}
+          </section>
+        )}
       </div>
       <Feedback open={feedback} close={() => setFeedback(false)} />
     </>

@@ -160,9 +160,8 @@ export function Replay({
     };
   }, [data]);
   return (
-    <section className="sheet stack" data-testid="replay">
+    <section className="stack" data-testid="replay">
       <div className="line">
-        <h2>{tx('Temporary replay', 'Xem chậm tạm thời')}</h2>
         <button className="plain" data-testid="erase-video" onClick={remove}>
           <Trash2 />
           {tx('Delete video', 'Xóa video')}

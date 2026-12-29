@@ -53,7 +53,6 @@ try {
     };
   });
   await setInput(t, 'eye');
-  await click('individual');
   await click('test-smooth-pursuit');
   await click('start');
   await get('hint')
@@ -111,9 +110,16 @@ try {
     await click('run-probe');
     await get('probe-progress').waitFor();
     await click('run-probe');
+    await get('probe-progress').waitFor({ state: 'detached' });
+    await click('run-probe');
+    await get('probe-progress').waitFor();
+    await page.keyboard.press('Escape');
     await get('eye-confirm').waitFor();
     assert.equal(await get('probe-result').count(), 0);
     assert.ok(!(await get('eye-confirm').isChecked()));
+    await click('preview-timing');
+    assert.equal(await get('probe-progress').count(), 0);
+    assert.equal(await get('probe-result').count(), 0);
   }
   const saveReport = async () => {
     if (await get('camera-error').count())
@@ -248,6 +254,7 @@ try {
     const check = await confirmLoad(t, workers);
     assert.equal(check.recordings, 0);
   }
+  await click('back-to-alignment');
   await click('close-camera');
   assert.ok(await stopped(t));
   t.assertClean();

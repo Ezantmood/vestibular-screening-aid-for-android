@@ -152,8 +152,8 @@ export function OfflineFiles({ lang }: { lang: Lang }) {
   }, []);
   const message = {
     ready: tx(
-      'Offline files ready for this session. Sign-in and time limits still apply.',
-      'Tệp ngoại tuyến đã sẵn sàng trong phiên này. Vẫn áp dụng đăng nhập và thời hạn phiên.',
+      'Offline files ready. Session limits still apply.',
+      'Có thể dùng ngoại tuyến trong phiên này.',
     ),
     loading: tx(
       'Preparing offline files. Stay connected.',
@@ -186,11 +186,6 @@ export function OfflineFiles({ lang }: { lang: Lang }) {
         >
           {tx('Retry download', 'Thử tải lại')}
         </button>
-      )}
-      {version && (
-        <small>
-          {tx('Web build', 'Bản web')} {version}
-        </small>
       )}
     </div>
   );

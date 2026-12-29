@@ -1,5 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Camera, RotateCcw, Video, X, Info, CheckCircle2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Camera,
+  SlidersHorizontal,
+  RotateCcw,
+  Video,
+  X,
+  Info,
+  CheckCircle2,
+} from 'lucide-react';
 import type { Lang, ClinicTestId, Patient } from '../../src/clinic/types';
 import { testInfo } from '../../src/clinic/copy';
 import { marker, type EyeMode } from '../../src/camera/landmarkFrame';
@@ -10,17 +20,8 @@ import { tr } from '../../web/ui';
 import { Stage } from '../../web/Stage';
 import { PatientIdentifiers } from '../Patients';
 import { useClinic } from '../context';
-import { fpsText } from '../strings';
 import type { Result } from '../records';
-import {
-  LiveStream,
-  MIN_ANALYSED_PER_SECOND,
-  PACE_REQUIRED,
-  PACE_WINDOW_SECONDS,
-  type LiveFailure,
-  type Status,
-  type Selection,
-} from './liveStream';
+import { LiveStream, type LiveFailure, type Status, type Selection } from './liveStream';
 import { TemporaryVideo, canReplay, type ReplayData, replayData } from './Replay';
 import { analyseRecording, analyseTrial } from './analyse';
 import { contextFor, mapperFor, type Check } from './calibration';
@@ -56,40 +57,38 @@ function Rate({
   const ready = status?.readiness === 'verified' && !wrongLens;
   const label = status?.readiness;
   const checking = !status || label === 'checking';
+  const text = wrongLens
+    ? tx(
+        'Wrong camera. Close it and select the correct source.',
+        'Sai camera. Hãy đóng camera và chọn lại nguồn hình.',
+      )
+    : checking
+      ? tx('Checking camera speed…', 'Đang kiểm tra tốc độ camera…')
+      : ready
+        ? tx(
+            'Frame checks passed. For testing only.',
+            'Đạt kiểm tra khung hình. Chỉ dùng để thử nghiệm.',
+          )
+        : label === 'below-target'
+          ? tx(
+              'Camera speed is below target. Unscored trial only.',
+              'Camera chưa đủ nhanh. Chỉ đo thử, không chấm điểm.',
+            )
+          : label === 'analysis'
+            ? tx(
+                'Limited tracking. Unscored trial only.',
+                'Theo dõi mắt còn hạn chế. Chỉ đo thử, không chấm điểm.',
+              )
+            : tx(
+                'Camera speed is not verified. Unscored trial only.',
+                'Chưa xác minh tốc độ camera. Chỉ đo thử, không chấm điểm.',
+              );
   return (
     <div className={'capture-verdict' + (ready ? ' clear' : '')} id="camera-verdict">
       {ready ? <CheckCircle2 aria-hidden="true" /> : <Info aria-hidden="true" />}
-      <div>
-        <strong>
-          {wrongLens
-            ? tx('Camera mismatch', 'Sai nguồn camera')
-            : ready
-              ? tx('Frame checks passed', 'Đạt kiểm tra khung hình')
-              : tx('Camera trial', 'Đo thử bằng camera')}
-        </strong>
-        <p data-testid="rate-label" role="status">
-          {wrongLens
-            ? tx(
-                'Close the camera and select the correct source.',
-                'Hãy đóng camera và chọn lại nguồn hình.',
-              )
-            : checking
-              ? tx('Checking the 120 FPS target…', 'Đang kiểm tra mốc 120 FPS…')
-              : label === 'below-target'
-                ? tx('Below 120 FPS. Trial results only.', 'Dưới 120 FPS. Chỉ dùng để đo thử.')
-                : label === 'analysis'
-                  ? tx(
-                      'Limited tracking. Trial results only.',
-                      'Tốc độ phân tích thấp. Chỉ dùng để đo thử.',
-                    )
-                  : !ready
-                    ? tx(
-                        '120 FPS unverified. Trial results only.',
-                        'Chưa xác minh 120 FPS. Chỉ dùng để đo thử.',
-                      )
-                    : tx('Technical testing only.', 'Chỉ dùng để thử kỹ thuật.')}
-        </p>
-      </div>
+      <p data-testid="rate-label" role="status">
+        {text}
+      </p>
     </div>
   );
 }
@@ -109,6 +108,33 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
   } | null>(null);
   const [page, setPage] = useState<Page>('align');
   const [status, setStatus] = useState<(Status & { source: LiveStream }) | null>(null);
+  const [panel, setPanel] = useState<'alignment' | 'timing' | null>(null);
+  const previousPanel = useRef<typeof panel>(null);
+  const closePanel = () => {
+    const source = live.current;
+    if (source) {
+      source.stopDiagnostics();
+      setStatus({ ...source.status(), source });
+    }
+    setPanel(null);
+  };
+  useEffect(() => {
+    const previous = previousPanel.current;
+    previousPanel.current = panel;
+    if (!panel) {
+      if (previous) {
+        const name = previous === 'alignment' ? 'alignment-options' : 'preview-timing';
+        document.querySelector<HTMLElement>('[data-testid=' + name + ']')?.focus();
+      }
+      return;
+    }
+    document.querySelector<HTMLElement>('.camera-tools-back')?.focus();
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closePanel();
+    };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [panel]);
   const [selection, setSelection] = useState<Selection>({ mode: 'both', inputMirrored: false });
   const [confirmed, confirm] = useState(false);
   const [oneOnly, acceptOne] = useState(false);
@@ -375,7 +401,6 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
         ? tx('Right eye', 'Mắt phải')
         : tx('Both eyes', 'Hai mắt');
   // Use the same space during alignment and recording to preserve screen mapping.
-  const subject = (patient?.name ?? tx('Anonymous', 'Ẩn danh')) + ' · ' + attemptId.slice(-8);
   const stageHeader = (page === 'fixations' || page === 'test') && (
     <>
       <header>
@@ -397,9 +422,11 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
         </div>
       </header>
       <div className="stage-context" data-testid="stage-context">
-        <strong>
-          {patient ? (patient.externalId || patient.birthDate) + ' · ' + subject : subject}
-        </strong>
+        {patient && (
+          <strong>
+            {[patient.externalId || patient.birthDate, patient.name].filter(Boolean).join(' | ')}
+          </strong>
+        )}
         <span>{lens}</span>
         {trialAtTap && page === 'test' && <span>{tx('Trial', 'Thử nghiệm')}</span>}
         <span>{side}</span>
@@ -420,10 +447,16 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
     <div className={'camera-visit' + (preview ? ' focusing' : '')} ref={board}>
       {preview && (
         <header className="capture-head">
-          <div data-testid="capture-patient">
-            <strong>{subject}</strong>
-            {patient && <PatientIdentifiers patient={patient} compact />}
-          </div>
+          {patient ? (
+            <div data-testid="capture-patient">
+              <strong>{patient.name}</strong>
+              <PatientIdentifiers patient={patient} compact />
+            </div>
+          ) : (
+            <div>
+              <strong>{testInfo(lang, test).title}</strong>
+            </div>
+          )}
           <button
             className="plain"
             type="button"
@@ -472,48 +505,95 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
               })}
           </div>
           {preview && (
-            <>
-              <div className="capture-readout">
-                <div
-                  role="status"
-                  className={'signal-state ' + (status?.stable ? 'steady' : '')}
-                  data-testid="hint"
-                >
-                  {status?.diagnostic?.phase === 'input' ? tx('Input only', 'Chỉ nhận hình') : hint}
-                </div>
-                <div className="capture-rate">
-                  <strong data-testid="live-fps">
-                    {fpsText(status?.measured.received ?? null)} FPS
-                  </strong>
-                  <small>
-                    {status?.measured.path === 'video-presentation'
-                      ? tx('Display only', 'Chỉ khung hiển thị')
-                      : tx('Observed', 'Quan sát')}
-                  </small>
-                </div>
+            <div className="capture-readout">
+              <div
+                role="status"
+                className={'signal-state ' + (status?.stable ? 'steady' : '')}
+                data-testid="hint"
+              >
+                {status?.diagnostic?.phase === 'input' ? tx('Input only', 'Chỉ nhận hình') : hint}
               </div>
-            </>
+            </div>
           )}
         </div>
         {preview && (
           <main tabIndex={-1} className="capture-options">
-            <div className="capture-purpose">
-              <small>{testInfo(lang, test).title}</small>
-              <h1>
-                {page === 'align'
-                  ? tx('Align your eyes', 'Căn mắt')
-                  : tx('Alignment check', 'Kiểm tra căn mắt')}
-              </h1>
-            </div>
-            {comparing ? (
-              <p role="status">
-                {tx(
-                  'Checking the same camera with and without eye tracking. No recording is made.',
-                  'Đang so sánh hai chế độ trên cùng camera. Không ghi hình.',
+            {panel ? (
+              <>
+                <button
+                  type="button"
+                  className="plain camera-tools-back"
+                  data-testid="back-to-alignment"
+                  onClick={closePanel}
+                >
+                  <ArrowLeft aria-hidden="true" />
+                  {tx('Back to alignment', 'Về căn mắt')}
+                </button>
+                <div className="capture-purpose">
+                  <h1>
+                    {panel === 'timing'
+                      ? tx('Camera details', 'Thông tin camera')
+                      : tx('Alignment options', 'Tùy chọn căn mắt')}
+                  </h1>
+                </div>
+                {panel === 'timing' ? (
+                  status &&
+                  size && (
+                    <Timing
+                      lang={lang}
+                      status={status}
+                      size={size}
+                      facing={activeFacing}
+                      toggle={toggleProbe}
+                    />
+                  )
+                ) : (
+                  <>
+                    <label className="check">
+                      <input
+                        type="checkbox"
+                        data-testid="mirrored-source"
+                        disabled={!source}
+                        checked={selection.inputMirrored}
+                        onChange={(e) =>
+                          change({ ...selection, inputMirrored: e.currentTarget.checked })
+                        }
+                      />
+                      {tx(
+                        'The source is mirrored. Swap the labels.',
+                        'Nguồn đã đảo gương. Đổi nhãn hai bên.',
+                      )}
+                    </label>
+                    {mode === 'both' && (
+                      <label className="check">
+                        <input
+                          type="checkbox"
+                          data-testid="full-check"
+                          checked={full}
+                          onChange={(e) => setFull(e.currentTarget.checked)}
+                        />
+                        {tx(
+                          'Add five independent screen mapping checks.',
+                          'Thêm 5 điểm kiểm tra ánh xạ màn hình.',
+                        )}
+                      </label>
+                    )}
+                    <button type="button" data-testid="confirm-alignment" onClick={closePanel}>
+                      {tx('Done', 'Xong')}
+                    </button>
+                  </>
                 )}
-              </p>
+              </>
             ) : (
               <>
+                <div className="capture-purpose">
+                  {patient && <small>{testInfo(lang, test).title}</small>}
+                  <h1>
+                    {page === 'align'
+                      ? tx('Align your eyes', 'Căn mắt')
+                      : tx('Alignment check', 'Kiểm tra căn mắt')}
+                  </h1>
+                </div>
                 <Rate lang={lang} status={status} wrongLens={wrongLens} />
                 {retryStart && (
                   <p role="alert" data-testid="retry-start">
@@ -524,34 +604,17 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                   </p>
                 )}
                 {waitingForPace && (
-                  <div id="analysis-busy" data-testid="analysis-busy" role="status">
-                    {status?.analysisReady ? (
-                      <p data-testid="pursuit-busy">
-                        {tx(
-                          'Hold steady for 1.8 seconds of continuous tracking in one eye.',
-                          'Cần theo dõi một mắt liên tục trong 1,8 giây.',
+                  <p id="analysis-busy" data-testid="analysis-busy" role="status">
+                    {status?.analysisReady
+                      ? tx(
+                          'Hold still until the camera can follow one eye continuously.',
+                          'Giữ yên để camera theo dõi một mắt liên tục.',
+                        )
+                      : tx(
+                          'Waiting for stable eye tracking. Close other apps if needed.',
+                          'Đang chờ tín hiệu mắt ổn định. Đóng bớt ứng dụng nếu cần.',
                         )}
-                      </p>
-                    ) : (
-                      <>
-                        <strong data-testid="analysis-progress">
-                          {status?.paceProgress ?? 0}/{PACE_REQUIRED}
-                        </strong>
-                        {tx(
-                          ' fresh analyses in the last ' +
-                            PACE_WINDOW_SECONDS +
-                            ' s. Need ' +
-                            MIN_ANALYSED_PER_SECOND +
-                            ' per second.',
-                          ' phân tích mới trong ' +
-                            PACE_WINDOW_SECONDS +
-                            ' giây qua. Cần ' +
-                            MIN_ANALYSED_PER_SECOND +
-                            ' mỗi giây.',
-                        )}
-                      </>
-                    )}
-                  </div>
+                  </p>
                 )}
                 {page === 'align' ? (
                   <>
@@ -626,45 +689,32 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                         : tx('Align at 9 points', 'Căn mắt 9 điểm')}{' '}
                       <ArrowRight />
                     </button>
-                    <details className="capture-adjust">
-                      <summary data-testid="alignment-options">
+                    <div className="camera-links">
+                      <button
+                        type="button"
+                        className="plain"
+                        data-testid="alignment-options"
+                        disabled={!source}
+                        onClick={() => setPanel('alignment')}
+                      >
+                        <SlidersHorizontal aria-hidden="true" />
                         {tx('Alignment options', 'Tùy chọn căn mắt')}
-                      </summary>
-                      <label className="check">
-                        <input
-                          type="checkbox"
-                          data-testid="mirrored-source"
-                          disabled={!source}
-                          checked={selection.inputMirrored}
-                          onChange={(e) =>
-                            change({ ...selection, inputMirrored: e.currentTarget.checked })
-                          }
-                        />
-                        {tx(
-                          'The source is mirrored. Swap the labels.',
-                          'Nguồn đã đảo gương. Đổi nhãn hai bên.',
-                        )}
-                      </label>
-                      {mode === 'both' && (
-                        <label className="check">
-                          <input
-                            type="checkbox"
-                            data-testid="full-check"
-                            checked={full}
-                            onChange={(e) => setFull(e.currentTarget.checked)}
-                          />
-                          {tx(
-                            'Add five independent screen mapping checks.',
-                            'Thêm 5 điểm kiểm tra ánh xạ màn hình.',
-                          )}
-                        </label>
-                      )}
-                    </details>
+                      </button>
+                      <button
+                        type="button"
+                        className="plain"
+                        data-testid="preview-timing"
+                        disabled={!status || !size}
+                        onClick={() => setPanel('timing')}
+                      >
+                        <Info aria-hidden="true" />
+                        {tx('Camera details', 'Thông tin camera')}
+                      </button>
+                    </div>
                   </>
                 ) : (
                   check && (
                     <>
-                      <strong>{side}</strong>
                       <p data-testid="check-summary" role="status">
                         {checkCopy(lang, check)}
                       </p>
@@ -732,24 +782,10 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                     </>
                   )
                 )}
+                <small>
+                  {tx('Close the camera if uncomfortable.', 'Đóng camera nếu thấy khó chịu.')}
+                </small>
               </>
-            )}
-            {status && size && page === 'align' && (
-              <Timing
-                lang={lang}
-                status={status}
-                size={size}
-                facing={activeFacing}
-                toggle={toggleProbe}
-              />
-            )}
-            {!comparing && (
-              <small>
-                {tx(
-                  'Technical preview. Close the camera to change the source or if uncomfortable.',
-                  'Bản thử kỹ thuật. Đóng camera khi thấy khó chịu hoặc cần đổi nguồn hình.',
-                )}
-              </small>
             )}
           </main>
         )}
@@ -761,7 +797,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
             full={full}
             lang={lang}
             abort={leave}
-            cancel={() => leave()}
+            cancel={() => leave('interrupted')}
             finish={(outcome) => {
               setCheck(outcome);
               setPage('confirm');
@@ -772,7 +808,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
           <Stage
             test={test}
             lang={lang}
-            cancel={() => leave()}
+            cancel={() => leave('interrupted')}
             finish={() => void finish()}
             live={{
               stageHeader,

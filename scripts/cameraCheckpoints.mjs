@@ -13,7 +13,7 @@ export async function loadFixtures(t) {
       contents: `
       export {chartCommand} from './web-clinic/storage';
       export {fixture,syntheticRecord} from './scripts/measurementFixture';
-      export {analyseRecording} from './web-clinic/capture/analyse';
+      export {analyseRecording,analyseTrial} from './web-clinic/capture/analyse';
       export {Preflight} from './web-clinic/capture/measurement';
       export {LiveStream} from './web-clinic/capture/liveStream';
       export {TemporaryVideo} from './web-clinic/capture/Replay';
@@ -226,6 +226,9 @@ export async function expectTrial(t, record = false, replay = false) {
     await get('lab-result').or(get('camera-error')).first().waitFor({ timeout: 30000 });
     if (await get('camera-error').count()) throw Error(await get('camera-error').innerText());
     if (replay) {
+      assert.equal(await get('play-clip').count(), 0);
+      assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 0);
+      await t.click('open-replay');
       await get('play-clip').waitFor();
       assert.equal(await page.evaluate(() => window.fixtureCamera.clipUrls.length), 1);
       await t.click('play-clip');
@@ -237,8 +240,15 @@ export async function expectTrial(t, record = false, replay = false) {
         ['#83f4df', '#83f4df'],
       );
       await t.shot('trial-replay');
+      await page.keyboard.press('Escape');
     }
+    assert.equal(await get('rate-result').count(), 0);
+    assert.equal(await page.locator('.chart, [data-metric], .diagnostics').count(), 0);
+    assert.doesNotMatch(await page.locator('main').innerText(), /Anonymous|Ẩn danh|FPS|[·•●]/);
+    await t.click('result-details');
     assert.match(await get('rate-result').innerText(), /Trial .*FPS|Thử nghiệm .*FPS/);
+    assert.doesNotMatch(await get('rate-result').innerText(), /[a-f0-9]{8}/i);
+    await page.keyboard.press('Escape');
     assert.doesNotMatch(
       await get('lab-result').textContent(),
       /checks passed|Đạt kiểm tra khung hình/i,

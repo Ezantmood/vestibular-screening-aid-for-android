@@ -18,6 +18,7 @@ export type WebResult = ExamSession & {
   display?: DisplaySample[];
   capture?: { invalidReason?: string };
   cameraScope?: string;
+  cameraTime?: string;
 };
 export type PrintJob = {
   rows: WebResult[];
@@ -178,7 +179,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       word(session.cameraScope, edge + 182, 94, 9.4, green, bold, width - 182);
     word(testInfo(lang, session.testId).title, edge, 112, 24, ink, bold);
     word(
-      (simulation ? tx('Sample profile', 'Hồ sơ mẫu') : tx('Record', 'Hồ sơ')) + '  /  ' + name,
+      (simulation ? tx('Sample profile', 'Hồ sơ mẫu') : tx('Record', 'Hồ sơ')) + '  |  ' + name,
       edge,
       152,
       10.6,
@@ -187,7 +188,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       simulation ? 302 : width - 152,
     );
     word(
-      session.createdAt.slice(0, 16).replace('T', ' ') + ' UTC',
+      session.cameraTime ?? session.createdAt.slice(0, 16).replace('T', ' ') + ' UTC',
       W - edge - 144,
       152,
       9.6,
@@ -206,7 +207,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
           session.deviceModel,
           duration,
         ];
-    word(meta.filter(Boolean).join('   /   '), edge, 171, 9.4, muted, regular, width);
+    word(meta.filter(Boolean).join('   |   '), edge, 171, 9.4, muted, regular, width);
     const invalid = session.quality === 'INVALID',
       limited = session.quality === 'POOR_DATA';
     box(edge, 197, width, 36, invalid ? '#FCEBEE' : limited ? '#FFF3D9' : pale);
@@ -222,7 +223,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
     if (session.signal && !(invalid && simulation))
       word(
         (session.signal.observedMs / 1000).toFixed(1) +
-          ' s  /  ' +
+          ' s  |  ' +
           (simulation
             ? tx('Usable signal', 'Tín hiệu dùng được')
             : tx('Tracked signal', 'Tín hiệu theo dõi')),
@@ -397,7 +398,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       width,
     );
     word(disclaimer, edge, 779, 9.2, green, bold, width);
-    word('Vestibular Screening Aid   /   0.5.0', edge, 804, 8.5, muted);
+    word('Vestibular Screening Aid   |   0.5.1', edge, 804, 8.5, muted);
     word(index + 1 + ' / ' + rows.length, W - edge - 32, 804, 8.5, muted, bold);
   }
   const binary = await doc.save();

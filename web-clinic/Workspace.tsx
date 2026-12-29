@@ -9,15 +9,16 @@ import {
   BookOpen,
   Languages,
   WifiOff,
-  ChevronDown,
+  ArrowLeftRight,
   UserRound,
   ArrowRight,
 } from 'lucide-react';
-import { GoBack, Mark, Modal, TestMenu, tr, useTestMenu } from '../web/ui';
+import { dialogTrigger, GoBack, Mark, Modal, TestMenu, tr, useTestMenu } from '../web/ui';
 import { useClinic } from './context';
 import {
   HistoryList,
   type ListPosition,
+  type HistoryPosition,
   PatientIdentifiers,
   PatientList,
   RecordEditor,
@@ -32,11 +33,18 @@ import type { Result, TrialDraft } from './records';
 import { Drafts } from './Drafts';
 
 type Route =
-  | { page: 'records' | 'history' | 'settings' }
-  | { page: 'patient' | 'compare'; id: string }
+  | { page: 'records' | 'settings' }
+  | { page: 'history'; position?: HistoryPosition }
+  | { page: 'patient' | 'compare'; id: string; position?: HistoryPosition }
   | { page: 'edit'; id?: string }
   | { page: 'tests'; id: string | null }
-  | { page: 'report'; id: string; returnTo: string | null }
+  | {
+      page: 'report';
+      id: string;
+      returnTo: string | null;
+      downloadIds?: string[];
+      position?: HistoryPosition;
+    }
   | { page: 'run'; id: string | null; tests: ClinicTestId[]; initial?: TrialDraft };
 
 export function Workspace({ online, success }: { online: boolean; success: string | null }) {
@@ -61,10 +69,11 @@ export function Workspace({ online, success }: { online: boolean; success: strin
       if (route.page !== 'tests' || route.id !== id) menu.reset();
       setRoute({ page: 'tests', id });
     },
-    report: (entry: Result) =>
+    report: (entry: Result, position: HistoryPosition) =>
       setRoute({
         page: 'report',
         id: entry.id,
+        position,
         returnTo: route.page === 'patient' ? route.id : null,
       }),
     history: () => setRoute({ page: 'history' }),
@@ -81,10 +90,16 @@ export function Workspace({ online, success }: { online: boolean; success: strin
   const tutorial = () => pop('guide');
   useEffect(() => {
     if (route.page === 'tests' && restoreFocus()) return;
-    if (route.page === 'records' && directory) {
+    const position =
+      route.page === 'records'
+        ? directory
+        : route.page === 'history' || route.page === 'patient'
+          ? route.position
+          : undefined;
+    if (position) {
       const row = document.querySelector<HTMLElement>('[data-return-row]');
       if (row) {
-        window.scrollTo(0, directory.top);
+        window.scrollTo(0, position.top);
         row.focus({ preventScroll: true });
         const box = row.getBoundingClientRect();
         if (box.bottom <= 0 || box.top >= window.innerHeight)
@@ -102,7 +117,12 @@ export function Workspace({ online, success }: { online: boolean; success: strin
         initial={route.initial}
         patient={patient ?? null}
         cancel={() => setRoute({ page: 'tests', id: route.id })}
-        done={() => (route.id ? nav.patient(route.id) : nav.history())}
+        done={(downloadIds) => {
+          if (downloadIds)
+            setRoute({ page: 'report', id: downloadIds[0], returnTo: route.id, downloadIds });
+          else if (route.id) nav.patient(route.id);
+          else nav.history();
+        }}
       />
     );
   const tabs = [
@@ -165,6 +185,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
               className="plain"
               data-testid="exit"
               aria-label={tx('Sign out', 'Đăng xuất')}
+              {...dialogTrigger}
               onClick={() => pop('exit')}
             >
               <LogOut />
@@ -174,22 +195,28 @@ export function Workspace({ online, success }: { online: boolean; success: strin
       </header>
       <main tabIndex={-1} className="wrap workspace task-workspace" id="main">
         <div className="lab-meta">
-          <span>
-            {tx('Research preview', 'Bản thử nghiệm')} /{' '}
-            {tx('Fictional records only', 'Chỉ dùng hồ sơ giả lập')}
-          </span>
+          {route.page === 'tests' ? (
+            <span className="trial-note">
+              {tx(
+                'Fictional records only | Unscored trials, no clinical use',
+                'Chỉ dùng hồ sơ giả | Đo thử không chấm điểm hay chẩn đoán',
+              )}
+            </span>
+          ) : (
+            <span>
+              {tx('Research preview', 'Bản thử nghiệm')} |{' '}
+              {tx('Fictional records only', 'Chỉ dùng hồ sơ giả lập')}
+            </span>
+          )}
           <span className="save-confirm" role="status">
             {success}
           </span>
-          <span>
-            {!online && (
-              <>
-                <WifiOff />
-                {tx('Offline', 'Ngoại tuyến')} /{' '}
-              </>
-            )}
-            {view.profile.name || view.profile.email}
-          </span>
+          {!online && (
+            <span role="status" className="offline-indicator">
+              <WifiOff aria-hidden="true" />
+              {tx('Offline', 'Ngoại tuyến')}
+            </span>
+          )}
           {(route.page === 'records' || route.page === 'history' || route.page === 'tests') && (
             <Drafts
               resume={(d) => {
@@ -220,6 +247,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
         {route.page === 'patient' && patient && (
           <RecordPage
             item={patient}
+            position={route.position}
             nav={nav}
             back={records}
             compare={() => setRoute({ page: 'compare', id: patient.id })}
@@ -232,7 +260,12 @@ export function Workspace({ online, success }: { online: boolean; success: strin
           <section className="narrow stack">
             <h1>{tx('Test history', 'Lịch sử kiểm tra')}</h1>
             <section className="sheet">
-              <HistoryList list={view.sessions} report={nav.report} showNames />
+              <HistoryList
+                list={view.sessions}
+                report={nav.report}
+                position={route.position}
+                showNames
+              />
             </section>
           </section>
         )}
@@ -241,7 +274,14 @@ export function Workspace({ online, success }: { online: boolean; success: strin
             key={item.id}
             item={item}
             fromRecord={!!route.returnTo}
-            back={() => (route.returnTo ? nav.patient(route.returnTo) : nav.history())}
+            downloadIds={route.downloadIds}
+            back={() =>
+              setRoute(
+                route.returnTo
+                  ? { page: 'patient', id: route.returnTo, position: route.position }
+                  : { page: 'history', position: route.position },
+              )
+            }
           />
         )}
         {route.page === 'tests' && (route.id === null || patient) && (
@@ -260,14 +300,23 @@ export function Workspace({ online, success }: { online: boolean; success: strin
               done={[]}
               start={(tests) => setRoute({ page: 'run', tests, id: route.id })}
               profile={
-                <button className="profile" data-testid="choose" onClick={() => pop('switch')}>
-                  <UserRound />
-                  <span>
-                    <small>{tx('Selected record', 'Hồ sơ đã chọn')}</small>
-                    {patient?.name ?? tx('Anonymous', 'Ẩn danh')}
-                    {patient && <PatientIdentifiers patient={patient} compact />}
-                  </span>
-                  <ChevronDown />
+                <button
+                  className="profile"
+                  data-testid="choose"
+                  {...dialogTrigger}
+                  onClick={() => pop('switch')}
+                >
+                  <UserRound aria-hidden="true" />
+                  {patient ? (
+                    <span>
+                      <small>{tx('Change record', 'Đổi hồ sơ')}</small>
+                      {patient.name}
+                      <PatientIdentifiers patient={patient} compact />
+                    </span>
+                  ) : (
+                    <span>{tx('Choose a record (optional)', 'Chọn hồ sơ nếu cần')}</span>
+                  )}
+                  {patient && <ArrowLeftRight aria-hidden="true" />}
                 </button>
               }
             />
@@ -284,7 +333,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
         )}
       </main>
       <footer className="wrap base">
-        <button className="plain" onClick={tutorial}>
+        <button className="plain" {...dialogTrigger} onClick={tutorial}>
           <BookOpen />
           {tx('Guide', 'Hướng dẫn')}
         </button>
@@ -297,20 +346,20 @@ export function Workspace({ online, success }: { online: boolean; success: strin
           <ol>
             <li>
               {tx(
-                'Use a fictional record or choose an anonymous test. Avoid real health information.',
-                'Chọn hồ sơ giả lập hoặc kiểm tra ẩn danh. Không nhập thông tin sức khỏe thật.',
+                'Use a fictional record or test anonymously. Leave out real health details.',
+                'Dùng hồ sơ giả hoặc đo ẩn danh. Không nhập thông tin sức khỏe thật.',
               )}
             </li>
             <li>
               {tx(
-                'Support the phone upright or place the screen at eye level. Use even front lighting and avoid glare.',
-                'Đặt điện thoại thẳng đứng có giá đỡ hoặc đặt màn hình ngang tầm mắt. Chiếu sáng đều từ phía trước và tránh chói.',
+                'Keep the screen upright at eye level. Light your face evenly without glare.',
+                'Cố định màn hình ngang tầm mắt. Chiếu sáng đều từ phía trước, tránh chói.',
               )}
             </li>
             <li>
               {tx(
-                'Centre one face. Adjust your distance until both eyes are in view and keep that distance through calibration and the test.',
-                'Căn một khuôn mặt vào giữa. Điều chỉnh khoảng cách để thấy rõ hai mắt rồi giữ nguyên suốt lúc hiệu chỉnh và chạy bài.',
+                'Centre one face so both eyes are visible. Keep the same distance throughout.',
+                'Giữ một khuôn mặt ở giữa khung, thấy rõ hai mắt. Giữ nguyên khoảng cách khi căn mắt và đo.',
               )}
             </li>
             <li>
@@ -343,7 +392,7 @@ export function Workspace({ online, success }: { online: boolean; success: strin
               close();
             }}
           >
-            {tx('Anonymous', 'Ẩn danh')}
+            {tx('Continue without a record', 'Đo thử ẩn danh')}
           </button>
           <PatientList
             selectOnly

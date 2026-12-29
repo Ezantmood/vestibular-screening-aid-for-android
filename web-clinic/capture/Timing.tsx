@@ -82,13 +82,10 @@ export function Timing({ status, size, lang, facing, toggle }: Props) {
       observed.latencyMaxMs ?? 0,
     ) > STALE_ANALYSIS_MS;
   return (
-    <details className="camera-timing">
-      <summary data-testid="preview-timing">
-        {tx('Technical details', 'Thông tin kỹ thuật')}
-      </summary>
+    <section className="camera-timing">
       <div>
         <small>
-          {tx('Since opening', 'Từ khi mở camera')} · {size.width} × {size.height}
+          {tx('Since opening', 'Từ khi mở camera')} | {size.width} × {size.height}
         </small>
         <dl>
           {[
@@ -114,22 +111,22 @@ export function Timing({ status, size, lang, facing, toggle }: Props) {
         </dl>
         <small>
           {tx(
-            'The sensor rate is unknown. Timing files contain no video, names or device IDs.',
-            'Chưa xác minh tốc độ cảm biến. Tệp không có hình ảnh, tên hoặc mã thiết bị.',
+            'The 120 FPS target requires source verification. Timing files contain no video, names or device IDs.',
+            'Mốc 120 FPS cần được xác minh từ nguồn. Tệp không có hình ảnh, tên hoặc mã thiết bị.',
           )}
         </small>
         {active ? (
-          <p data-testid="probe-progress">
+          <p role="status" data-testid="probe-progress">
             {check.phase === 'input'
-              ? tx('1/2 · Input only', '1/2 · Chỉ nhận hình')
-              : tx('2/2 · Eye tracking on', '2/2 · Phân tích mắt')}
-            {' · '}
+              ? tx('1/2 | Input only', '1/2 | Chỉ nhận hình')
+              : tx('2/2 | Eye tracking on', '2/2 | Phân tích mắt')}
+            {' | '}
             {check.remaining} s
           </p>
         ) : untracked && tracked ? (
           <div data-testid="probe-result">
-            <strong>{tx('Input only / with tracking', 'Chỉ nhận hình / có phân tích mắt')}</strong>
-            <p>{[untracked.observedFps, tracked.observedFps].map(fpsText).join(' / ')} FPS</p>
+            <strong>{tx('Input only | with tracking', 'Chỉ nhận hình | có phân tích mắt')}</strong>
+            <p>{[untracked.observedFps, tracked.observedFps].map(fpsText).join(' | ')} FPS</p>
             <p>
               {tx('Fresh analyses per second', 'Số phân tích mới mỗi giây')}{' '}
               {observed ? analysisRateText(observed.fresh, tracked.elapsedMs) : '—'}
@@ -172,6 +169,6 @@ export function Timing({ status, size, lang, facing, toggle }: Props) {
           )}
         </div>
       </div>
-    </details>
+    </section>
   );
 }

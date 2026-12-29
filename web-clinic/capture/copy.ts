@@ -67,8 +67,8 @@ export function errorCopy(lang: Lang, reason: LiveFailure) {
       'Thời gian trên thiết bị và thời gian ghi không khớp. Đã hủy lượt này. Giữ thiết bị hoạt động và căn lại mắt.',
     ),
     interrupted: tx(
-      'Recording stopped and the unfinished take was discarded. Check alignment again to restart.',
-      'Đã dừng và xóa lượt ghi dở. Căn lại mắt trước khi bắt đầu lại.',
+      'Stopped. No new recording was saved. Check alignment again to restart.',
+      'Đã dừng. Lượt ghi dở chưa được lưu. Căn lại mắt khi muốn thử lại.',
     ),
     unsupported: tx(
       'Use HTTPS or localhost and a browser with camera, canvas and video timestamp support.',

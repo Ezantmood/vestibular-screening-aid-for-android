@@ -69,11 +69,10 @@ export function AccessFrame({
               <ShieldCheck />
               {tx('Research preview', 'Bản thử nghiệm')}
             </span>
-            <h2>{tx('Clinician workspace', 'Không gian chuyên viên')}</h2>
             <p>
               {tx(
-                'Test accounts and fictional records only. Saved in this browser. No clinical use.',
-                'Dùng tài khoản thử và hồ sơ giả. Lưu trên trình duyệt này. Không dùng để chẩn đoán.',
+                'Use test accounts and fictional records only. Records stay in this browser. No clinical use.',
+                'Chỉ dùng tài khoản thử và hồ sơ giả. Hồ sơ lưu trên trình duyệt này. Không dùng để chẩn đoán.',
               )}
             </p>
           </div>
@@ -83,14 +82,14 @@ export function AccessFrame({
       {photo && (
         <div className="android-download">
           <a
-            href="https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.0-beta.1"
+            href="https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.1-beta.1"
             target="_blank"
             rel="noopener noreferrer"
           >
             <Download size={18} aria-hidden="true" />
             {tx('Download Android APK', 'Tải APK Android')}
           </a>
-          <span>Android 13+ · ARM64</span>
+          <span>Android 13+ | ARM64</span>
         </div>
       )}
     </main>

@@ -91,12 +91,9 @@
 .account-intro > div {
   padding: 16px clamp(24px, 3.6vw, 40px) 38px;
 }
-.account-intro h2 {
-  font-size: clamp(1.6rem, 3vw, 2.03rem);
-  line-height: 1.2;
-  margin: 14px 0;
-}
 .account-intro p {
+  margin-top: 10px;
+  line-height: 1.58;
   color: #e5f8f4;
 }
 .account-intro .overline {
@@ -186,6 +183,7 @@
 .lab-meta span:first-child {
   font-weight: 600;
   color: var(--primary);
+  text-wrap: balance;
 }
 .lab-meta span {
   min-width: 0;
@@ -371,21 +369,50 @@
 .record-list button.entry:hover {
   background: #f2f8f7;
 }
-.clinic .search {
-  position: relative;
+.clinic label.search {
+  container: record-search / inline-size;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+.history-tools label.search {
+  container-name: visit-search;
+}
+.search > span {
+  display: none;
+  padding-bottom: 6px;
+  overflow-wrap: anywhere;
 }
 .search svg {
-  position: absolute;
-  left: 15px;
-  top: 50%;
+  grid-area: 2 / 1;
+  z-index: 1;
+  pointer-events: none;
+  align-self: center;
+  margin-left: 15px;
   color: var(--muted);
-  transform: translateY(-50%);
   width: 20px;
   height: 20px;
 }
 .search input {
+  grid-area: 2 / 1;
   padding-left: 46px;
   border-color: #738e90;
+}
+/* Move the hint above narrow fields so the full label can wrap at large text sizes. */
+@container record-search (width < 15rem) {
+  .search > span {
+    display: block;
+  }
+  .search input::placeholder {
+    opacity: 0;
+  }
+}
+@container visit-search (width < 19rem) {
+  .search > span {
+    display: block;
+  }
+  .search input::placeholder {
+    opacity: 0;
+  }
 }
 .empty {
   display: grid;
@@ -481,6 +508,7 @@
 }
 @media (max-width: 1080px) {
   .clinic-bar {
+    container: clinic-header / inline-size;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 6px;
@@ -499,6 +527,12 @@
     justify-content: flex-end;
   }
 }
+@container clinic-header (width < 18rem) {
+  .clinic-bar nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @media (max-width: 810px) {
   .account-shell {
     grid-template-columns: minmax(0, 1fr);
@@ -509,10 +543,6 @@
   }
   .account-intro > div {
     padding: 12px 24px 22px;
-  }
-  .account-intro h2 {
-    font-size: 1.36rem;
-    margin: 6px 0;
   }
   .account-intro p {
     font-size: 0.92rem;
@@ -556,11 +586,11 @@
   .account-photo {
     flex-basis: 116px;
   }
-  .clinic-bar nav button {
+  .clinic-bar nav button.plain {
     flex-direction: column;
     gap: 3px;
     padding: 7px 3px;
-    font-size: 0.78rem;
+    font-size: 0.92rem;
   }
   .clinic-bar nav button svg {
     width: 20px;
@@ -679,8 +709,8 @@
   .clinic .sheet {
     padding: 15px;
   }
-  .clinic-bar nav button {
-    font-size: 0.75rem;
+  .clinic-bar nav button.plain {
+    font-size: 0.85rem;
   }
 }
 
@@ -853,30 +883,12 @@ body:has(.exam.capture-intro) {
   gap: 8px 14px;
   font-size: 0.92rem;
 }
-.capture-rate {
-  font-variant-numeric: tabular-nums;
-  display: inline-flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 3px 9px;
-}
-.capture-rate strong {
-  font-size: 1rem;
-  letter-spacing: -0.028em;
-}
-.capture-rate small {
-  font-size: 0.79rem;
-}
 .sensor-panel .signal-state {
   color: #855008;
   font-size: 0.9rem;
 }
 .sensor-panel .signal-state.steady {
   color: #006b65;
-}
-.sensor-panel .signal-state::before {
-  width: 8px;
-  height: 8px;
 }
 .capture-options {
   min-width: 0;
@@ -888,8 +900,7 @@ body:has(.exam.capture-intro) {
   line-height: 1.5;
 }
 .capture-options > *,
-.capture-options label,
-.capture-options details {
+.capture-options label {
   min-width: 0;
 }
 .capture-options h1 {
@@ -962,27 +973,37 @@ body:has(.exam.capture-intro) {
   opacity: 1;
   border-color: transparent;
 }
-.capture-options summary {
-  cursor: pointer;
-  display: list-item;
-  padding: 10px 0;
+.capture-options .camera-tools-back {
+  align-self: flex-start;
+  padding: 8px 0;
   min-height: 44px;
   color: var(--primary);
-  font-weight: 600;
-  font-size: 0.9rem;
+  font-size: 0.93rem;
+  scroll-margin-top: 94px;
 }
-.capture-options details {
+.camera-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 14px;
   border-top: 1px solid var(--edge);
+  padding-top: 4px;
+  margin-bottom: -10px;
 }
-.capture-options details + details,
-.capture-options details + small {
-  margin-top: -14px;
+.camera-links .plain {
+  font-size: 0.85rem;
+  color: var(--primary);
+  min-height: 44px;
+  gap: 6px;
+  padding: 6px 0;
 }
-.capture-options details[open] {
-  padding-bottom: 14px;
+.camera-links .plain svg {
+  width: 17px;
+  height: 17px;
 }
-.capture-adjust label + label {
-  margin-top: 10px;
+.camera-tools-back:focus-visible,
+.camera-links .plain:focus-visible {
+  border-radius: 6px;
 }
 .camera-timing > div {
   display: grid;
@@ -1067,10 +1088,6 @@ body:has(.exam.capture-intro) {
   }
   .capture-options {
     gap: 13px;
-  }
-  .capture-options details + details,
-  .capture-options details + small {
-    margin-top: -10px;
   }
   .capture-purpose {
     display: flex;
@@ -1200,15 +1217,6 @@ body:has(.exam.capture-intro) {
   align-items: center;
   gap: 9px;
   font-weight: 600;
-}
-.signal-state::before,
-.live-status::before {
-  content: '';
-  width: 10px;
-  height: 10px;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: currentColor;
 }
 .steady {
   color: #93efcf;
@@ -1432,62 +1440,63 @@ body:has(.exam.capture-intro) {
   flex: 1;
   min-width: 0;
 }
+.clinic .settings-page {
+  margin-top: 20px;
+}
 .clinic .settings-page .task-panel {
   padding: 0 clamp(14px, 3vw, 26px);
 }
 .settings-offline {
   display: grid;
-  gap: 10px;
-  font-size: 0.87rem;
-  line-height: 1.6;
+  gap: 8px;
+  line-height: 1.55;
   color: var(--muted);
-  border-left: 3px solid var(--primary);
-  padding: 4px 0 4px 16px;
-}
-.settings-offline [data-testid='offline-status'] {
-  font-weight: 600;
-  color: var(--ink);
-  font-size: 0.95rem;
+  overflow-wrap: anywhere;
 }
 .settings-offline strong {
   color: #8b2837;
 }
-.setting-section:not(:last-child) {
-  border-bottom: 1px solid var(--edge);
-}
-.setting-section summary {
+.clinic button.setting-section {
+  width: 100%;
+  border: 0;
+  border-radius: 0;
   display: grid;
   grid-template-columns: 24px minmax(0, 1fr) 20px;
+  text-align: left;
   gap: 16px;
   align-items: center;
   padding: 18px 4px;
   color: var(--ink);
-  list-style: none;
+  background: transparent;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
 }
-.setting-section summary::-webkit-details-marker {
-  display: none;
+.clinic .setting-section:not(:last-child) {
+  border-bottom: 1px solid var(--edge);
 }
-.setting-section summary svg:first-child {
+.clinic .setting-section:hover {
+  color: var(--primary);
+  background: #f3f9f7;
+}
+.setting-section svg:first-child {
   color: var(--primary);
 }
-.setting-section summary svg:last-child {
+.setting-section svg:last-child {
   width: 18px;
   color: var(--muted);
 }
-.setting-section[open] summary svg:last-child {
-  transform: rotate(180deg);
-}
-.setting-section[open] summary strong,
-.setting-section summary:hover strong {
-  color: var(--primary);
-}
-.setting-section summary small {
+.setting-section small,
+.account-identity small {
   display: block;
   font-weight: 400;
-  margin-top: 3px;
+  margin-top: 4px;
 }
 .setting-controls {
-  padding: 6px 4px 24px 44px;
+  padding: 24px 4px;
+  overflow-wrap: anywhere;
+}
+.setting-controls h1 {
+  font-size: clamp(1.44rem, 3vw, 1.78rem);
 }
 .setting-controls .check {
   align-items: flex-start;
@@ -1506,12 +1515,12 @@ body:has(.exam.capture-intro) {
   overflow-wrap: anywhere;
 }
 @media (max-width: 580px) {
-  .setting-section summary {
+  .clinic button.setting-section {
     gap: 10px;
     padding-inline: 0;
   }
   .setting-controls {
-    padding: 6px 0 20px;
+    padding: 20px 0;
   }
   .clinic .profile-details > div {
     grid-template-columns: minmax(0, 1fr);
@@ -1549,9 +1558,6 @@ body:has(.exam.capture-intro) {
   gap: 6px;
   overflow-wrap: anywhere;
 }
-.clinic .offline-files small:last-child {
-  font-variant-numeric: tabular-nums;
-}
 
 .clinic .exam.capture-intro {
   max-width: 640px;
@@ -1560,39 +1566,91 @@ body:has(.exam.capture-intro) {
 .camera-setup {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-  margin-top: 20px;
+  gap: 20px;
+  margin-top: 18px;
+  overflow-wrap: anywhere;
 }
-.camera-setup > h1 {
-  font-size: clamp(1.7rem, 4.5vw, 2.25rem);
+.camera-setup .setup-heading {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+}
+.camera-setup .setup-heading .test-glyph {
+  width: 56px;
+  height: 52px;
+  flex: none;
+}
+.camera-setup h1 {
+  font-size: clamp(1.48rem, 4vw, 1.93rem);
+  line-height: 1.3;
+}
+.camera-setup .setup-heading small {
+  display: block;
+  margin-bottom: 4px;
   font-weight: 600;
-}
-.camera-setup > small {
-  font-size: 0.91rem;
+  color: var(--primary);
 }
 .camera-setup > p {
   color: var(--ink);
-  font-size: 1rem;
+  font-size: 1.11rem;
+  line-height: 1.6;
+  text-wrap: pretty;
 }
-.camera-setup .setup-requirement {
-  background: #faedcf;
-  color: #744409;
-  font-size: 0.91rem;
-  border-radius: 14px;
-  padding: 12px 16px;
+.camera-facing {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
 }
-.camera-setup summary {
-  color: var(--primary);
+.camera-facing legend {
   font-weight: 600;
-  font-size: 0.93rem;
-  min-height: 44px;
-  padding-block: 9px;
-  cursor: pointer;
+  padding: 0 0 8px;
 }
-.camera-setup details p {
-  font-size: 0.92rem;
-  line-height: 1.58;
-  margin: 6px 0;
+.camera-facing > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.camera-facing .check {
+  flex: 1 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 10px 12px;
+  border: 1px solid #9fb9b9;
+  border-radius: 10px;
+}
+.camera-facing .check:has(input:checked) {
+  border-color: var(--primary);
+  background: #e1f4f0;
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.clinic .camera-facing label input[type='radio'] {
+  padding: 0;
+  min-height: 0;
+  width: 1.1rem;
+  height: 1.1rem;
+  flex-shrink: 0;
+  accent-color: var(--primary);
+}
+.camera-setup > small {
+  font-size: 0.87rem;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.camera-setup > button {
+  min-height: 52px;
+}
+@media (max-width: 520px) {
+  .camera-setup {
+    gap: 16px;
+  }
+  .camera-setup > button {
+    padding-inline: 10px;
+  }
+  .camera-setup .setup-heading .test-glyph {
+    width: 46px;
+    height: 44px;
+  }
 }
 .clinic .exam.capture-intro .action-line {
   margin-top: 14px;
@@ -1701,91 +1759,287 @@ body:has(.exam.capture-intro) {
 .trend-plot svg {
   width: 100%;
 }
-.clinic .report-person h1 {
-  font-size: clamp(1.6rem, 3.3vw, 2rem);
+.clinic .report-person strong {
+  font-size: 1.12rem;
+  overflow-wrap: anywhere;
 }
-
 .clinic .trial-home .task-panel {
   margin-top: 18px;
 }
-.clinic .trial-home .task-heading {
-  padding: 16px 0 0;
+.clinic .trial-home .record-tools {
+  gap: 10px;
 }
-.clinic .trial-home .task-heading h1 {
-  font-size: 1.2rem;
+.clinic .trial-home .anonymous-trial {
+  border-radius: 12px;
 }
-.clinic .trial-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
+.clinic .trial-home .record-tools button {
+  font-size: 0.9rem;
 }
-.clinic .trial-actions button {
-  display: flex;
-  text-align: left;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 16px;
-  padding: 22px 20px;
-  border: 1px solid var(--primary);
-  border-radius: 16px;
-  font-size: 1.1rem;
-  font-weight: 700;
-  line-height: 1.4;
-}
-.clinic .trial-actions .anonymous-trial {
-  background: white;
+.clinic .trial-home .record-tools .secondary {
   color: var(--primary);
-  border-color: #c7dfdc;
+  min-height: 46px;
+  padding-block: 9px;
 }
-.clinic .trial-actions .anonymous-trial:hover {
-  background: #e2f4ef;
+.clinic .trial-home .record-list .entry {
+  padding-inline: 6px;
 }
-.clinic .trial-actions svg:first-child {
-  flex: 0 0 26px;
-  width: 26px;
-  height: 26px;
+.clinic .offline-indicator {
+  color: #814206;
+  font-weight: 600;
 }
-.clinic .trial-actions svg:last-child {
-  margin-left: auto;
+.clinic .task-heading + .choices {
+  margin-top: 16px;
 }
-.clinic .trial-actions small {
-  display: block;
-  font-weight: 400;
-  font-size: 0.85rem;
-  line-height: 1.45;
-  margin-top: 3px;
-  color: inherit;
-}
-.clinic .trial-note {
-  color: #0a4246;
-  background: #e2f4ef;
-}
-@media (max-width: 700px) {
-  .clinic .trial-actions {
-    grid-template-columns: 1fr;
-    gap: 10px;
+@media (max-width: 640px) {
+  .clinic .trial-home .record-tools .search {
+    flex-basis: 100%;
   }
-  .clinic .trial-actions button {
-    padding: 14px;
-    gap: 12px;
-    font-size: 1rem;
+  .clinic .trial-home .record-tools .secondary {
+    padding-inline: 12px;
+    min-height: 44px;
   }
-  .clinic .trial-home .task-heading {
-    padding: 12px 0 0;
+  .clinic .trial-home .task-heading button {
+    padding-inline: 14px;
+  }
+  .clinic .trial-home .record-list .empty {
+    padding-block: 30px;
   }
 }
 
-.clinic .history-filter {
+/* Results put the outcome and next action before optional material. */
+.clinic .exam:not(.capture-intro) {
+  max-width: 780px;
+}
+.clinic .exam:not(.capture-intro) .lab-meta {
+  margin-bottom: 8px;
+}
+.clinic .result-card {
+  gap: 22px;
+  box-shadow: 0 6px 22px #113f4106;
+  overflow-wrap: anywhere;
+}
+.result-heading,
+.result-actions,
+.history-tools,
+.pdf-filter {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.result-heading,
+.pdf-filter {
+  justify-content: space-between;
+}
+.result-heading > div {
+  min-width: 0;
+  flex: 1 1 12rem;
+}
+.clinic .result-heading h1 {
+  color: var(--primary);
+  font-size: 1rem;
+  font-weight: 600;
   display: flex;
   align-items: center;
+  line-height: 1.45;
+  gap: 9px;
+  letter-spacing: normal;
+}
+.result-heading h1 svg {
+  width: 1.3em;
+  height: 1.3em;
+  flex: none;
+}
+.result-heading small {
+  display: block;
+  margin-top: 5px;
+}
+.result-heading button.plain,
+.pdf-filter button.plain,
+.result-card .replay-link {
+  padding-inline: 6px;
+  color: var(--primary);
+  font-size: 0.91rem;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: #91beb7;
+}
+.result-card .replay-link {
+  align-self: flex-start;
+}
+.result-outcome {
+  margin-top: clamp(18px, 3vw, 26px);
+}
+.clinic .result-outcome h2 {
+  font-size: clamp(1.45rem, 3vw, 1.9rem);
+  line-height: 1.3;
+  letter-spacing: -0.025em;
+  text-wrap: pretty;
+}
+.result-outcome p {
+  margin-top: 10px;
+  color: var(--muted);
+  line-height: 1.6;
+  max-width: 60ch;
+  text-wrap: pretty;
+}
+.result-scope,
+.pdf-filter {
+  font-weight: 600;
+  color: var(--primary);
+}
+.result-actions button {
+  min-height: 48px;
+}
+.result-actions button:last-child.secondary:has(svg.lucide-rotate-ccw) {
+  margin-left: auto;
+}
+.clinic label.result-note {
+  border-top: 1px solid var(--edge);
+  padding-top: 18px;
+  font-size: 0.9rem;
+}
+.result-note textarea {
+  font-weight: 400;
+}
+.clinic dialog:has(.result-details, .diagnostics, .review-video) {
+  width: min(720px, 95vw);
+}
+.clinic .modal-body {
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+.clinic .modal-body > .line:first-child {
   justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding-bottom: 12px;
+}
+.clinic .modal-body .icon-button {
+  flex-shrink: 0;
+}
+.clinic .diagnostics h3 {
+  margin: 0 0 12px;
+  font-size: 1rem;
+}
+.clinic .history-tools {
+  padding-bottom: 16px;
   border-bottom: 1px solid var(--edge);
 }
-.clinic .history-filter select {
-  width: auto;
-  max-width: 100%;
-  min-height: 44px;
+.history-tools label.search {
+  flex: 1 1 17rem;
+}
+.history-tools select {
+  flex: 0 1 auto;
+  min-height: 48px;
+  min-width: 0;
+}
+.clinic .pdf-filter {
+  font-size: 0.92rem;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--edge);
+}
+@media (max-width: 680px) {
+  .clinic .result-card {
+    gap: 18px;
+  }
+  .result-heading {
+    gap: 2px 8px;
+  }
+  .result-heading > div {
+    flex-basis: 10rem;
+  }
+  .result-heading button.plain {
+    padding-inline: 0;
+  }
+  .result-actions button {
+    padding-inline: 10px;
+    flex: 1 1 auto;
+    font-size: 0.9rem;
+    gap: 6px;
+  }
+  .result-actions button:first-child {
+    flex-basis: 100%;
+  }
+  .history-tools select {
+    flex-grow: 1;
+  }
+}
+@media (max-width: 370px) {
+  .result-actions button {
+    flex-basis: 100%;
+  }
+}
+
+.result-time {
+  display: block;
+  margin-top: 3px;
+}
+.clinic dialog:has(.result-details) .modal-body > .line:first-child {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 10px;
+  margin-block: -10px;
+  background: #fff;
+  box-shadow: 0 1px 0 #d6e4e3;
+}
+@media (max-height: 440px), (max-width: 360px) {
+  .clinic dialog:has(.result-details) .modal-body > .line:first-child {
+    position: static;
+  }
+}
+
+.clinic .single-heading {
+  margin: 20px 0 4px;
+  color: var(--muted);
+  font-size: 0.92rem;
+  font-weight: 600;
+  letter-spacing: normal;
+}
+.clinic .individual-tests {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.clinic .individual-tests .test-tile {
+  padding: 12px 4px;
+}
+.clinic .individual-tests .test-tile + .test-tile::before {
+  left: 4px;
+  right: 4px;
+}
+.clinic .separate-test {
+  margin-top: 14px;
+}
+.clinic .separate-test .test-tile {
+  padding-inline: 4px;
+}
+@media (min-width: 760px) {
+  .clinic .individual-tests {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 26px;
+  }
+  .clinic .individual-tests .test-tile:nth-child(2)::before {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .clinic dialog[open],
+  .clinic .setting-controls,
+  .clinic .save-confirm:not(:empty) {
+    animation: clinic-appear 150ms ease-out;
+  }
+  @keyframes clinic-appear {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clinic button:active:not(:disabled) {
+    transform: none;
+  }
 }

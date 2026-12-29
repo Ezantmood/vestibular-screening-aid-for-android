@@ -93,6 +93,14 @@ export function TestGlyph({ id }: { id: ClinicTestId }) {
   );
 }
 
+// A pointer click in WebKit can leave focus on the body. Give the dialog
+// a stable return target for pointer, touch and keyboard activation.
+export const dialogTrigger = {
+  'aria-haspopup': 'dialog',
+  onClickCapture: (event: React.MouseEvent<HTMLButtonElement>) =>
+    event.currentTarget.focus({ preventScroll: true }),
+} as const;
+
 export function Modal({
   title,
   lang,
@@ -112,7 +120,7 @@ export function Modal({
     dialog.showModal();
     return () => {
       dialog.close();
-      if (prev instanceof HTMLElement) prev.focus();
+      if (prev instanceof HTMLElement && prev.isConnected) prev.focus({ preventScroll: true });
     };
   }, []);
   return (
@@ -144,13 +152,15 @@ export function GoBack({
   lang,
   onClick,
   label,
+  opensDialog,
 }: {
   lang: Lang;
   onClick: () => void;
   label?: string;
+  opensDialog?: boolean;
 }) {
   return (
-    <button className="back plain" onClick={onClick}>
+    <button className="back plain" onClick={onClick} {...(opensDialog && dialogTrigger)}>
       <ArrowLeft />
       {label ?? tr(lang)('All tests', 'Tất cả bài')}
     </button>
@@ -180,18 +190,6 @@ export function useTestMenu() {
     },
     restoreFocus,
   };
-}
-
-export function TrialNotice({ lang }: { lang: Lang }) {
-  return (
-    <p className="menu-note trial-note">
-      <Video aria-hidden="true" />
-      {tr(lang)(
-        'Real camera trial. Below 120 FPS or unverified, results are experimental only.',
-        'Dùng camera thật. Dưới 120 FPS hoặc chưa xác minh, kết quả chỉ dùng để thử nghiệm.',
-      )}
-    </p>
-  );
 }
 
 export function TestMenu({
@@ -245,7 +243,7 @@ export function TestMenu({
         <h1>{tx('Eye movement tests', 'Kiểm tra vận nhãn')}</h1>
         {profile}
       </div>
-      {simulation ? (
+      {simulation && (
         <p className="menu-note sample">
           <CameraOff aria-hidden="true" />
           <span>
@@ -253,8 +251,6 @@ export function TestMenu({
             {tx('Sample signals only. No camera needed.', 'Dùng tín hiệu mẫu, không cần camera.')}
           </span>
         </p>
-      ) : (
-        <TrialNotice lang={lang} />
       )}
       <div className="task-panel choices">
         <button
@@ -270,28 +266,33 @@ export function TestMenu({
           <span>
             {simulation
               ? tx('Simulate all 6 tests', 'Mô phỏng bộ 6 bài')
-              : tx('Prepare all 6 tests', 'Chuẩn bị bộ 6 bài')}
+              : tx('Start the 6-test set', 'Đo bộ 6 bài')}
           </span>
           <small>{tx('10 s per test', '10 giây mỗi bài')}</small>
           <ArrowRight aria-hidden="true" />
         </button>
-        <button
-          type="button"
-          className="individual-toggle"
-          data-testid="individual"
-          aria-expanded={menu.expanded}
-          aria-controls={listId}
-          onClick={menu.toggle}
-        >
-          <List aria-hidden="true" />
-          <span>{tx('Choose a single test', 'Chọn từng bài')}</span>
-          <ChevronDown aria-hidden="true" />
-        </button>
-        <div className="individual-tests" id={listId} hidden={!menu.expanded}>
+        {simulation ? (
+          <button
+            type="button"
+            className="individual-toggle"
+            data-testid="individual"
+            aria-expanded={menu.expanded}
+            aria-controls={listId}
+            onClick={menu.toggle}
+          >
+            <List aria-hidden="true" />
+            <span>{tx('Choose a single test', 'Chọn từng bài')}</span>
+            <ChevronDown aria-hidden="true" />
+          </button>
+        ) : (
+          <h2 className="single-heading">{tx('Individual tests', 'Bài lẻ')}</h2>
+        )}
+        <div className="individual-tests" id={listId} hidden={simulation && !menu.expanded}>
           {BATTERY.map(tile)}
         </div>
-        {tile('npc')}
+        {simulation && tile('npc')}
       </div>
+      {!simulation && <div className="task-panel separate-test">{tile('npc')}</div>}
     </section>
   );
 }
@@ -357,6 +358,41 @@ export function SamplePage({
   );
 }
 
+function cameraInstructions(lang: Lang, id: ClinicTestId) {
+  const tx = tr(lang);
+  const instructions: Record<ClinicTestId, string> = {
+    'smooth-pursuit': tx(
+      'Keep your head still and follow the dot as it moves left and right for 10 seconds.',
+      'Giữ đầu yên và nhìn theo chấm di chuyển ngang trong 10 giây.',
+    ),
+    'horizontal-saccades': tx(
+      'Keep your head still for 10 seconds. Look at the dot as soon as it jumps left or right.',
+      'Giữ đầu yên trong 10 giây. Nhìn ngay vào chấm mỗi khi nó nhảy sang trái hoặc phải.',
+    ),
+    'vertical-saccades': tx(
+      'Keep your head still for 10 seconds. Look at the dot as soon as it jumps up or down.',
+      'Giữ đầu yên trong 10 giây. Nhìn ngay vào chấm mỗi khi nó nhảy lên hoặc xuống.',
+    ),
+    'anti-saccade': tx(
+      'Look at the centre and keep your head still. For 10 seconds, look to the opposite side each time the dot jumps. If it jumps right, look left.',
+      'Nhìn vào giữa và giữ đầu yên. Trong 10 giây, mỗi khi chấm nhảy, hãy nhìn về phía đối diện. Nếu chấm sang phải, nhìn sang trái.',
+    ),
+    'gaze-nystagmus': tx(
+      'Keep your head still for 10 seconds. Focus on the dot at each stop in the centre, left, right, top and bottom.',
+      'Giữ đầu yên trong 10 giây. Nhìn vào chấm khi nó dừng lần lượt ở giữa, trái, phải, trên và dưới.',
+    ),
+    okn: tx(
+      'Keep your head still and watch the stripes move left, then right, for 10 seconds.',
+      'Giữ đầu yên và nhìn các vạch trôi sang trái rồi sang phải trong 10 giây.',
+    ),
+    npc: tx(
+      'Have a ruler ready. For 10 seconds, watch a real target move towards the nose and slowly away. Measure the distance at the break and enter it afterwards.',
+      'Chuẩn bị thước. Trong 10 giây, nhìn vật thật được đưa gần mũi rồi từ từ ra xa. Đo khoảng cách khi mất hội tụ và nhập số đo sau bài.',
+    ),
+  };
+  return instructions[id];
+}
+
 export function Details({
   lang,
   id,
@@ -384,25 +420,20 @@ export function Details({
     return (
       <>
         <GoBack lang={lang} onClick={back} label={tx('Back', 'Quay lại')} />
-        <section className="camera-setup">
-          {number && <small>{tx('Test ', 'Bài ') + number}</small>}
-          <h1>{info.title}</h1>
-          <p>{info.look}</p>
+        <section className="camera-setup sheet">
+          <div className="setup-heading">
+            <TestGlyph id={id} />
+            <div>
+              {number && <small>{tx('Test ', 'Bài ') + number}</small>}
+              <h1>{info.title}</h1>
+            </div>
+          </div>
+          <p data-testid="camera-instructions">{cameraInstructions(lang, id)}</p>
           {children}
           <button data-testid="start" onClick={start} aria-describedby="camera-consent">
-            {tx('Confirm consent and open camera', 'Xác nhận và mở camera')}
-            <ArrowRight />
+            <Video aria-hidden="true" />
+            {tx('Confirm consent and open camera', 'Xác nhận đồng ý và mở camera')}
           </button>
-          <details>
-            <summary>{tx('How the 10-second test works', 'Hướng dẫn bài đo 10 giây')}</summary>
-            <p>{info.steps}</p>
-            <p>
-              {tx(
-                'Stopping discards the unfinished recording.',
-                'Khi dừng, lượt ghi dở sẽ bị xóa.',
-              )}
-            </p>
-          </details>
         </section>
       </>
     );

@@ -1,5 +1,5 @@
 import { reviewable } from './capture/measurement';
-import { useState, useRef, useImperativeHandle, type Ref, type FormEvent } from 'react';
+import { useState, useRef, type FormEvent } from 'react';
 import {
   Search,
   ArchiveRestore,
@@ -12,23 +12,21 @@ import {
   Activity,
   UserRoundMinus,
   ShieldCheck,
-  ArrowRight,
   SearchX,
 } from 'lucide-react';
 import { daysLeft, searchPatients, deletedPatients, patientFieldError } from '../src/clinic/rules';
 import type { Patient, Sex } from '../src/clinic/types';
-import { TestGlyph, GoBack, Modal, tr, qualityName } from '../web/ui';
-import { resultDate } from '../src/clinic/reportValues';
+import { dialogTrigger, TestGlyph, GoBack, Modal, tr, qualityName } from '../web/ui';
 import { testInfo } from '../src/clinic/copy';
 import { type Result, recordId, type FormFields } from './records';
 import { useClinic } from './context';
-import { eyeName, sexName } from './strings';
+import { eyeName, sexName, recordedAt } from './strings';
 
 type Navigate = {
   patient: (id: string) => void;
   edit: (id?: string) => void;
   tests: (id: string | null) => void;
-  report: (entry: Result) => void;
+  report: (entry: Result, position: HistoryPosition) => void;
 };
 export function initials(name: string) {
   return Array.from(
@@ -61,7 +59,7 @@ export function PatientIdentifiers({
     <small className="record-detail">
       {patient.externalId && (
         <span>
-          {tx('ID ', 'Mã ')}
+          {tx('Record ', 'Hồ sơ ')}
           {patient.externalId}
         </span>
       )}
@@ -86,31 +84,22 @@ export function PatientList({
   pick,
   position,
   selectOnly = false,
-  focusSearch,
+  create,
 }: {
   pick: (id: string, query: string) => void;
   position?: ListPosition;
   selectOnly?: boolean;
-  focusSearch?: Ref<() => void>;
+  create?: () => void;
 }) {
   const { lang, view, commit, busy } = useClinic(),
     tx = tr(lang);
   const [removed, setRemoved] = useState(false);
   const [restored, setRestored] = useState('');
-  const input = useRef<HTMLInputElement>(null);
-  useImperativeHandle(
-    focusSearch,
-    () => () => {
-      setRemoved(false);
-      setRestored('');
-      requestAnimationFrame(() => input.current?.focus());
-    },
-    [],
-  );
   const [query, setQuery] = useState(position?.query ?? '');
   const [now] = useState(() => Date.now());
   const bin = deletedPatients(view.patients, now);
   const list = removed ? bin : searchPatients(view.patients, query, now);
+  const prompt = tx('Search by name or ID', 'Tìm tên hoặc mã');
   return (
     <div className="record-list">
       <div className="record-tools">
@@ -118,17 +107,23 @@ export function PatientList({
           <h2>{tx('Recently deleted', 'Đã xóa gần đây')}</h2>
         ) : (
           <label className="search">
+            <span aria-hidden="true">{prompt}</span>
             <Search aria-hidden="true" />
             <input
               type="search"
-              ref={input}
               value={query}
               data-testid="search"
               onChange={(e) => setQuery(e.target.value)}
               aria-label={tx('Search records by name or ID', 'Tìm hồ sơ theo tên hoặc mã')}
-              placeholder={tx('Search by name or ID', 'Tìm tên hoặc mã')}
+              placeholder={prompt}
             />
           </label>
+        )}
+        {!removed && create && (
+          <button className="secondary" data-testid="create" onClick={create}>
+            <UserPlus aria-hidden="true" />
+            {tx('New record', 'Tạo hồ sơ')}
+          </button>
         )}
         {!selectOnly && (
           <button
@@ -155,7 +150,7 @@ export function PatientList({
       )}
       {removed && restored && (
         <p role="status" className="restore-success">
-          {tx('Restored to active records', 'Đã khôi phục vào danh sách hồ sơ')} — {restored}
+          {tx('Restored to active records', 'Đã khôi phục vào danh sách hồ sơ')} | {restored}
         </p>
       )}
       <div className="entry-list">
@@ -178,12 +173,12 @@ export function PatientList({
                 <p>
                   {selectOnly
                     ? tx(
-                        'Choose Anonymous or create a record in Records.',
-                        'Chọn Ẩn danh hoặc tạo mới trong mục Hồ sơ.',
+                        'Choose an anonymous trial or create a profile in Records.',
+                        'Có thể đo thử ẩn danh hoặc tạo mới trong mục Hồ sơ.',
                       )
                     : tx(
-                        'Create a fictional record or continue anonymously.',
-                        'Tạo một hồ sơ giả hoặc kiểm tra ẩn danh.',
+                        'Create a fictional record to keep its results together.',
+                        'Tạo hồ sơ giả để xem lại các lần đo cùng nhau.',
                       )}
                 </p>
               ))}
@@ -199,7 +194,7 @@ export function PatientList({
             onClick={async () => {
               if (!removed) return pick(p.id, query);
               if (await commit({ type: 'restore', id: p.id }, true)) {
-                setRestored(p.name + ' · ' + (p.externalId || p.birthDate));
+                setRestored(p.name + ' | ' + (p.externalId || p.birthDate));
               }
             }}
           >
@@ -400,116 +395,195 @@ export function RecordEditor({
   );
 }
 
+export type HistoryPosition = ListPosition & { scope: string; reference: string };
+
+function searchText(text: string) {
+  return text.trim().toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/g, 'd');
+}
+
 export function HistoryList({
   list,
   report,
   showNames = false,
+  position,
 }: {
   list: Result[];
   report: Navigate['report'];
   showNames?: boolean;
+  position?: HistoryPosition;
 }) {
   const { view, lang } = useClinic(),
     tx = tr(lang);
-  const [scope, setScope] = useState('all');
-  const [searchId, setSearchId] = useState('');
+  const [scope, setScope] = useState(position?.scope ?? 'all');
+  const [query, setQuery] = useState(position?.query ?? '');
+  const [reference, setReference] = useState(position?.reference ?? '');
+  const input = useRef<HTMLInputElement>(null);
+  const people = new Map(view.patients.filter((p) => !p.deletedAt).map((p) => [p.id, p]));
   const hasTrials = list.some((r) => r.trial);
-  const term = showNames && hasTrials ? searchId.trim().toLowerCase() : '';
-  const entries = list
-    .filter((r) => !term || (r.trial && r.id.slice(-8).toLowerCase().includes(term)))
-    .filter(
-      (r) =>
-        !hasTrials ||
-        scope === 'all' ||
-        (scope === 'prior'
-          ? !r.trial
-          : r.trial &&
-            (scope === 'trial' ||
-              (scope === 'anonymous' ? r.patientId === null : r.patientId !== null))),
+  const term = searchText(query);
+  const fields = (r: Result) => {
+    const patient = r.patientId ? people.get(r.patientId) : null;
+    const local = new Date(r.createdAt);
+    const day = String(local.getDate()).padStart(2, '0');
+    const month = String(local.getMonth() + 1).padStart(2, '0');
+    const year = local.getFullYear();
+    return searchText(
+      [
+        testInfo(lang, r.testId).title,
+        recordedAt(r.createdAt, lang),
+        `${year}-${month}-${day}`,
+        `${day}/${month}/${year}`,
+        patient?.name,
+        patient?.externalId,
+        patient?.birthDate,
+      ]
+        .filter(Boolean)
+        .join(' '),
     );
+  };
+  const matchesCode = (r: Result, value: string) => r.id.slice(-8).toLowerCase() === value;
+  const byReference = (value: string, paste = false) => {
+    const code = value.trim().toLowerCase();
+    if (!/^[a-z0-9-]{8}$/.test(code)) return false;
+    // An ordinary eight-letter name still works. Treat a pasted, unknown
+    // reference as a filter too, without reflecting it into the input or DOM.
+    if (
+      !list.some((r) => matchesCode(r, code)) &&
+      (!paste || list.some((r) => fields(r).includes(code)))
+    )
+      return false;
+    setQuery('');
+    setScope('all');
+    setReference(code);
+    return true;
+  };
+  const entries = list.filter((r) => {
+    if (r.patientId !== null && !people.has(r.patientId)) return false;
+    if (reference && !matchesCode(r, reference)) return false;
+    if (term && !fields(r).includes(term)) return false;
+    return (
+      !hasTrials ||
+      scope === 'all' ||
+      (scope === 'prior'
+        ? !r.trial
+        : !!r.trial &&
+          (scope === 'trial' ||
+            (scope === 'anonymous' ? r.patientId === null : r.patientId !== null)))
+    );
+  });
+  const filter = hasTrials && (showNames || list.some((r) => !r.trial));
+  const prompt = tx('Test, date, time or record', 'Bài đo, ngày giờ hoặc hồ sơ');
   return (
-    <div className="entry-list">
-      {hasTrials && (showNames || list.some((r) => !r.trial)) && (
-        <label className="history-filter">
-          {tx('Show', 'Hiển thị')}
-          <select
-            data-testid="history-filter"
-            value={scope}
-            onChange={(e) => setScope(e.target.value)}
-          >
-            <option value="all">{tx('All visits', 'Tất cả lượt')}</option>
-            <option value="trial">{tx('Trials', 'Thử nghiệm')}</option>
-            {showNames && (
-              <option value="anonymous">{tx('Anonymous trials', 'Đo thử ẩn danh')}</option>
-            )}
-            {showNames && (
-              <option value="record">{tx('Trials with a record', 'Đo thử có hồ sơ')}</option>
-            )}
-            <option value="prior">{tx('Other recordings', 'Lượt ghi khác')}</option>
-          </select>
-        </label>
+    <div className="entry-list history-list">
+      {(filter || (showNames && list.length > 0)) && (
+        <div className="history-tools">
+          {showNames && (
+            <label className="search">
+              <span aria-hidden="true">{prompt}</span>
+              <Search aria-hidden="true" />
+              <input
+                ref={input}
+                type="search"
+                maxLength={100}
+                autoComplete="off"
+                spellCheck={false}
+                data-testid="history-search"
+                value={query}
+                onPaste={(e) => {
+                  if (byReference(e.clipboardData.getData('text/plain'), true)) e.preventDefault();
+                }}
+                onChange={(e) => {
+                  const value = e.currentTarget.value;
+                  if (!byReference(value)) {
+                    setReference('');
+                    setQuery(value);
+                  }
+                }}
+                aria-label={tx(
+                  'Find a test, time or record, or paste a PDF reference',
+                  'Tìm theo bài, ngày giờ, hồ sơ hoặc dán mã từ PDF',
+                )}
+                placeholder={prompt}
+              />
+            </label>
+          )}
+          {filter && (
+            <select
+              data-testid="history-filter"
+              aria-label={tx('Show visits', 'Lọc lượt đo')}
+              value={scope}
+              onChange={(e) => setScope(e.target.value)}
+            >
+              <option value="all">{tx('All visits', 'Tất cả lượt')}</option>
+              <option value="trial">{tx('Trials', 'Đo thử')}</option>
+              {showNames && <option value="anonymous">{tx('Anonymous', 'Ẩn danh')}</option>}
+              {showNames && <option value="record">{tx('With record', 'Có hồ sơ')}</option>}
+              <option value="prior">{tx('Other visits', 'Lượt khác')}</option>
+            </select>
+          )}
+        </div>
       )}
-      {hasTrials && showNames && (
-        <input
-          type="search"
-          maxLength={8}
-          autoComplete="off"
-          data-testid="history-id"
-          value={searchId}
-          onChange={(e) => setSearchId(e.target.value)}
-          aria-label={tx('Find by trial ID', 'Tìm theo mã lượt thử')}
-          placeholder={tx('Find by trial ID', 'Tìm theo mã lượt thử')}
-        />
+      {reference && (
+        <div className="pdf-filter">
+          <span role="status">{tx('Filtering by PDF', 'Đang lọc theo PDF')}</span>
+          <button
+            type="button"
+            data-testid="clear-reference"
+            className="plain"
+            onClick={() => {
+              setReference('');
+              input.current?.focus();
+            }}
+          >
+            {tx('Clear filter', 'Xóa bộ lọc')}
+          </button>
+        </div>
       )}
       {entries.length === 0 && (
-        <div className="empty">
-          <History />
+        <div className="empty" role="status">
+          <History aria-hidden="true" />
           <p>
-            {term
-              ? tx('No matching trials.', 'Không tìm thấy lượt thử phù hợp.')
+            {term || reference || scope !== 'all'
+              ? tx(
+                  'No matching visits on this device.',
+                  'Không tìm thấy lượt phù hợp trên máy này.',
+                )
               : tx('No saved tests yet.', 'Chưa có bài nào được lưu.')}
           </p>
         </div>
       )}
       {entries.map((r) => {
-        const person =
-          r.patientId === null
-            ? null
-            : view.patients.find((p) => p.id === r.patientId && !p.deletedAt);
-        if (r.patientId !== null && !person) return null;
-        const verified = reviewable(r);
+        const person = r.patientId === null ? null : people.get(r.patientId);
+        const available = reviewable(r);
         return (
-          <button className="entry" key={r.id} data-testid="history-item" onClick={() => report(r)}>
+          <button
+            className="entry"
+            key={r.id}
+            data-testid="history-item"
+            data-return-row={position?.selected === r.id || undefined}
+            onClick={() =>
+              report(r, { selected: r.id, query, reference, scope, top: window.scrollY })
+            }
+          >
             <TestGlyph id={r.testId} />
             <span>
               <strong>{testInfo(lang, r.testId).title}</strong>
-              {showNames && (
+              {showNames && person && (
                 <span className="history-person">
-                  {person ? (
-                    <>
-                      {person.name} <PatientIdentifiers patient={person} compact />
-                    </>
-                  ) : (
-                    tx('Anonymous', 'Ẩn danh')
-                  )}
+                  {person.name} <PatientIdentifiers patient={person} compact />
                 </span>
               )}
-              <small>
-                {resultDate(r.createdAt, lang)}
-                {verified && ' · ' + eyeName(lang, r.mode)}
-              </small>
-              <small className={verified ? 'history-quality' : 'history-unverified'}>
-                {verified
+              <small>{recordedAt(r.createdAt, lang)}</small>
+              <small className={available ? 'history-quality' : 'history-unverified'}>
+                {available && eyeName(lang, r.mode) + ' | '}
+                {available
                   ? r.trial
-                    ? tx('Experimental', 'Thử nghiệm') + ' · ' + r.id.slice(-8)
+                    ? tx('Trial', 'Đo thử')
                     : qualityName(lang, r)
-                  : tx(
-                      'Unverified 120 FPS · Notes only',
-                      'Chưa xác minh 120 FPS · Chỉ xem ghi chú',
-                    )}
+                  : tx('Unverified | Notes only', 'Chưa xác minh | Chỉ xem ghi chú')}
               </small>
             </span>
-            <ChevronRight />
+            <ChevronRight aria-hidden="true" />
           </button>
         );
       })}
@@ -528,38 +602,17 @@ export function Records({
 }) {
   const { lang } = useClinic(),
     tx = tr(lang);
-  const focusSearch = useRef<() => void>(null);
   return (
     <section className="task-page trial-home">
-      <div className="trial-actions">
-        <button className="find-record" onClick={() => focusSearch.current?.()}>
-          <Search aria-hidden="true" />
-          <span>
-            {tx('Find records', 'Tìm hồ sơ')}
-            <small>{tx('Fictional records and history', 'Hồ sơ giả và lịch sử đo')}</small>
-          </span>
-          <ArrowRight aria-hidden="true" />
-        </button>
+      <div className="task-heading">
+        <h1>{tx('Records', 'Hồ sơ')}</h1>
         <button className="anonymous-trial" data-testid="anonymous" onClick={() => nav.tests(null)}>
           <UserRoundMinus aria-hidden="true" />
-          <span>
-            {tx('Anonymous trial', 'Đo thử ẩn danh')}
-            <small>
-              {tx('Real camera, no record needed', 'Dùng camera thật, không cần hồ sơ')}
-            </small>
-          </span>
-          <ArrowRight aria-hidden="true" />
+          {tx('Anonymous trial', 'Đo thử ẩn danh')}
         </button>
       </div>
       <div className="task-panel">
-        <div className="task-heading">
-          <h1>{tx('Records', 'Hồ sơ')}</h1>
-          <button className="secondary" data-testid="create" onClick={() => nav.edit()}>
-            <UserPlus aria-hidden="true" />
-            {tx('New record', 'Tạo hồ sơ')}
-          </button>
-        </div>
-        <PatientList pick={select} focusSearch={focusSearch} position={position} />
+        <PatientList pick={select} create={() => nav.edit()} position={position} />
       </div>
       <div className="line record-footer">
         <small>
@@ -576,7 +629,9 @@ export function RecordPage({
   nav,
   back,
   compare,
+  position,
 }: {
+  position?: HistoryPosition;
   item: Patient;
   nav: Navigate;
   back: () => void;
@@ -626,11 +681,12 @@ export function RecordPage({
             {tx('Compare', 'So sánh')}
           </button>
         </div>
-        <HistoryList list={history} report={nav.report} />
+        <HistoryList list={history} report={nav.report} position={position} />
       </section>
       <button
         className="plain danger delete-record"
         data-testid="delete-person"
+        {...dialogTrigger}
         onClick={() => setConfirm(true)}
       >
         <Trash2 aria-hidden="true" />

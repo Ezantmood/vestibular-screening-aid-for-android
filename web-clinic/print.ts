@@ -1,7 +1,14 @@
 import { reviewable } from './capture/measurement';
 import { retryCopy } from './capture/copy';
 import { PDFDocument, rgb } from 'pdf-lib';
-import { analysisRateText, displayGapText, fpsText, eyeName, resultUnits } from './strings';
+import {
+  analysisRateText,
+  displayGapText,
+  fpsText,
+  eyeName,
+  resultUnits,
+  recordedAt,
+} from './strings';
 import fontkit from '@pdf-lib/fontkit';
 import { testInfo } from '../src/clinic/copy';
 import { tr, qualityName } from '../web/ui';
@@ -48,16 +55,16 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
     ? short(name, 25)
     : identifier.length > 29
       ? identifier
-      : identifier + ' / ' + short(name, 35 - identifier.length);
+      : identifier + ' | ' + short(name, 35 - identifier.length);
   const scope = (s: Result) => {
     const units = resultUnits(lang, s.rows);
     return [
-      s.trial && s.id.slice(-8),
+      tx('Reference ', 'Mã lượt ') + s.id.slice(-8),
       eyeName(lang, s.mode),
       units && tx('Units ', 'Đơn vị ') + units,
     ]
       .filter(Boolean)
-      .join(' / ');
+      .join(' | ');
   };
   const charts = await createReport({
     source: 'browser-camera',
@@ -70,6 +77,7 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       ...s,
       clinicianNote: '',
       cameraScope: scope(s),
+      cameraTime: recordedAt(s.createdAt, lang),
       deviceModel: fpsText(s.evidence.received) + ' FPS',
     })),
   });
@@ -90,7 +98,7 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
   let page = doc.insertPage(0, [W, H]),
     next = 1,
     y = 0;
-  const personLine = [name, person?.externalId, person?.birthDate].filter(Boolean).join(' / ');
+  const personLine = [name, person?.externalId, person?.birthDate].filter(Boolean).join(' | ');
   function header() {
     page.drawRectangle({ x: 0, y: H - 7, width: W, height: 7, color: teal });
     page.drawText('Vestibular Screening Aid', {
@@ -187,7 +195,7 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
     y += 3;
   }
   paragraph(tx('Recording summary', 'Tóm tắt lượt ghi'), 'h1');
-  const author = [owner.workplace, owner.name, owner.specialty].filter(Boolean).join(' / ');
+  const author = [owner.workplace, owner.name, owner.specialty].filter(Boolean).join(' | ');
   if (author) paragraph(author);
   paragraph(personLine, 'h2');
   paragraph(
@@ -206,13 +214,13 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       color: rgb(0.8, 0.88, 0.88),
       thickness: 0.8,
     });
-    paragraph(i + 1 + '. ' + testInfo(lang, s.testId).title + ' / ' + qualityName(lang, s), 'h2');
+    paragraph(i + 1 + '. ' + testInfo(lang, s.testId).title + ' | ' + qualityName(lang, s), 'h2');
     const ev = s.evidence;
     const map =
       s.mapping === 'checked'
         ? tx('Checked mapping', 'Ánh xạ đã kiểm tra')
         : tx('Relative signal', 'Tín hiệu tương đối');
-    paragraph([s.createdAt.slice(0, 19).replace('T', ' ') + ' UTC', scope(s), map].join(' / '));
+    paragraph([recordedAt(s.createdAt, lang), scope(s), map].join(' | '));
     if (s.capture?.invalidReason) paragraph(retryCopy(lang, s));
     if (s.trial && s.testId === 'npc' && s.npcCm !== null)
       paragraph(
@@ -227,11 +235,11 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       tx('FPS requested, configured, received', 'FPS yêu cầu, cấu hình, thực nhận') +
         '   ' +
         ev.requested +
-        ' / ' +
+        ' | ' +
         fpsText(ev.configured) +
-        ' / ' +
+        ' | ' +
         fpsText(ev.received) +
-        ' / ' +
+        ' | ' +
         (s.trial
           ? tx('Trial only. Timing unverified', 'Đo thử. Chưa xác minh thời gian')
           : tx('Frame checks passed', 'Đạt kiểm tra khung hình')),
@@ -246,9 +254,9 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
           s.capture.width +
           ' × ' +
           s.capture.height +
-          ' / ' +
+          ' | ' +
           s.analysedFrames +
-          ' / ' +
+          ' | ' +
           (s.capture.p95LatencyMs?.toFixed(1) ?? '—') +
           ' ms',
       );
@@ -258,13 +266,13 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       ];
       if (entries.length >= 3) timing.unshift(String(s.calibration?.points ?? '—'));
       paragraph(
-        (entries.length >= 3 ? tx('Alignment points / ', 'Điểm căn mắt / ') : '') +
+        (entries.length >= 3 ? tx('Alignment points | ', 'Điểm căn mắt | ') : '') +
           tx(
-            'Analysed per second / max display gap',
-            'Số khung phân tích mỗi giây / khoảng ngắt hiển thị dài nhất',
+            'Analysed per second | max display gap',
+            'Số khung phân tích mỗi giây | khoảng ngắt hiển thị dài nhất',
           ) +
           '   ' +
-          timing.join(' / '),
+          timing.join(' | '),
       );
       if (entries.length >= 3 && ev.path === 'video-presentation')
         paragraph(
@@ -277,11 +285,11 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
     if (entries.length < 3) {
       paragraph(
         tx(
-          'Frames / analysed / repeats / intervals over 12.5 ms',
-          'Khung / đã phân tích / lặp / khoảng trên 12,5 ms',
+          'Frames | analysed | repeats | intervals over 12.5 ms',
+          'Khung | đã phân tích | lặp | khoảng trên 12,5 ms',
         ) +
           '   ' +
-          [ev.frames, s.analysedFrames, ev.duplicates, ev.gaps].join(' / '),
+          [ev.frames, s.analysedFrames, ev.duplicates, ev.gaps].join(' | '),
       );
       paragraph(
         tx('Longest interval', 'Khoảng cách khung lớn nhất') +
@@ -302,10 +310,10 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
       );
       if (s.calibration)
         paragraph(
-          tx('Calibration points / frames', 'Điểm hiệu chỉnh / khung hình') +
+          tx('Calibration points | frames', 'Điểm hiệu chỉnh | khung hình') +
             '   ' +
             s.calibration.points +
-            ' / ' +
+            ' | ' +
             s.calibration.frames,
         );
     }

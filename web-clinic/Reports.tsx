@@ -1,6 +1,7 @@
 import { measured, reviewable } from './capture/measurement';
-import { useState, useEffect, useRef } from 'react';
-import { Check, Download, ExternalLink, Share2, FileText, ListFilter } from 'lucide-react';
+import { useState, useEffect, useRef, useEffectEvent } from 'react';
+import { Check, Download, Eye, ExternalLink, Share2, FileText, ListFilter } from 'lucide-react';
+import type { Lang } from '../src/clinic/types';
 import { testInfo, readingFor } from '../src/clinic/copy';
 import { worstFlag } from '../src/clinic/rules';
 import {
@@ -10,12 +11,13 @@ import {
   resultMetricLabel,
   hasMetricValue,
 } from '../src/clinic/reportValues';
-import { Findings, GoBack, Modal, tr } from '../web/ui';
+import { dialogTrigger, Findings, GoBack, Modal, tr } from '../web/ui';
 import type { Result } from './records';
 import { useClinic } from './context';
 import { retryCopy } from './capture/copy';
 import { PatientIdentifiers } from './Patients';
 import {
+  recordedAt,
   analysisRateText,
   displayGapText,
   fpsText,
@@ -25,22 +27,41 @@ import {
 } from './strings';
 import { playConfirmation } from './services';
 
-export function LabExport({
+// Only render a PDF from the current authorised, saved chart. The subsequent
+// audit write rechecks the account, access and revision after PDF generation.
+function LabExport({
   entries,
-  draftPending = false,
+  autoDownload,
+  onPreparing,
 }: {
   entries: Result[];
-  draftPending?: boolean;
+  autoDownload: boolean;
+  onPreparing: (value: boolean) => void;
 }) {
   const { view, lang, busy, notify, commit } = useClinic(),
     tx = tr(lang);
   const [making, setMaking] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [file, setFile] = useState<{ file: File; url: string } | null>(null);
   const active = useRef(true);
+  const inFlight = useRef(false);
+  const started = useRef(false);
+  const allowed =
+    entries.length > 0 &&
+    entries.every(
+      (entry) =>
+        view.sessions.includes(entry) &&
+        reviewable(entry) &&
+        (entry.testId !== 'npc' || entry.npcCm !== null),
+    );
+  const cancelPreparing = useEffectEvent(() => {
+    if (inFlight.current) onPreparing(false);
+  });
   useEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
+      cancelPreparing();
     };
   }, []);
   useEffect(
@@ -49,67 +70,76 @@ export function LabExport({
     },
     [file],
   );
-  if (
-    !entries.length ||
-    entries.some((entry) => !reviewable(entry) || (entry.testId === 'npc' && entry.npcCm === null))
-  )
-    return (
-      <p role="status" data-testid="export-blocked">
-        {tx(
-          'Complete the recording and any required ruler reading before export.',
-          'Hoàn tất lượt ghi và bổ sung số đo thước nếu cần trước khi xuất PDF.',
-        )}
-      </p>
-    );
-  const onGet = async () => {
-    // A pending autosave can change the chart revision while the PDF is
-    // rendering. Start only after that exact draft has been acknowledged.
-    if (busy || making || draftPending || !entries.length) return;
+  async function onGet(afterSave = false) {
+    if (busy || inFlight.current || !allowed) return;
+    inFlight.current = true;
     setMaking(true);
+    setFailed(false);
+    setFile(null);
+    onPreparing(true);
     try {
       const { clinicalPdf } = await import('./print');
+      if (!active.current) return;
+      const blob = await clinicalPdf(entries, view);
+      if (!active.current) return;
+      const stamp = new Date(entries[0].createdAt).toISOString().slice(0, 19).replace(/:/g, '-');
       const pdf = new File(
-        [await clinicalPdf(entries, view)],
-        (entries[0].trial
-          ? 'vestibular-trial-' + entries[0].id.slice(-8) + '-'
-          : 'vestibular-browser-preview-') +
+        [blob],
+        (entries[0].trial ? 'vestibular-trial-' : 'vestibular-browser-preview-') +
+          stamp +
+          'Z-' +
           lang +
           '.pdf',
         { type: 'application/pdf' },
       );
+      const ok = await commit({
+        type: 'export',
+        test: entries.map((r) => r.testId).join('/'),
+        patientId: entries[0].patientId,
+      });
       if (!active.current) return;
-      if (
-        !(await commit({
-          type: 'export',
-          test: entries.map((r) => r.testId).join('/'),
-          patientId: entries[0].patientId,
-        })) ||
-        !active.current
-      )
+      if (!ok) {
+        setFailed(true);
         return;
+      }
       const url = URL.createObjectURL(pdf);
       setFile({ file: pdf, url });
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = pdf.name;
-      a.rel = 'noopener';
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      if (view.settings.confirmationSound) playConfirmation();
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = pdf.name;
+      anchor.rel = 'noopener';
+      document.body.appendChild(anchor);
+      try {
+        anchor.click();
+      } finally {
+        anchor.remove();
+      }
+      if (!afterSave && view.settings.confirmationSound) playConfirmation();
     } catch {
-      if (active.current)
-        notify(
-          tx(
-            'Could not create the report. Check local storage and retry.',
-            'Chưa tạo được báo cáo. Kiểm tra lưu trữ rồi thử lại.',
-          ),
-          true,
-        );
+      if (active.current) setFailed(true);
     } finally {
-      if (active.current) setMaking(false);
+      inFlight.current = false;
+      if (active.current) {
+        setMaking(false);
+        onPreparing(false);
+      }
     }
-  };
+  }
+  const start = useEffectEvent(() => {
+    void onGet(true);
+  });
+  useEffect(() => {
+    if (autoDownload && allowed && !busy && !started.current) {
+      started.current = true;
+      start();
+    }
+  }, [autoDownload, allowed, busy]);
+  if (!allowed)
+    return (
+      <p role="status" data-testid="export-blocked">
+        {tx('This recording is not available for export.', 'Không thể xuất PDF cho lượt ghi này.')}
+      </p>
+    );
   async function share() {
     if (!file) return;
     try {
@@ -127,15 +157,27 @@ export function LabExport({
   }
   return (
     <div className="stack exports">
+      {failed && (
+        <p className="notice" role="alert" data-testid="pdf-failed">
+          {tx(
+            'The result is saved. The PDF could not be prepared. Try downloading again.',
+            'Đã lưu kết quả. Chưa tạo được PDF. Hãy thử tải lại.',
+          )}
+        </p>
+      )}
       <div className="action-line">
         <button
           data-testid="export"
-          aria-describedby={draftPending ? 'draft-state' : undefined}
-          disabled={busy || making || draftPending}
+          disabled={busy || making}
+          aria-busy={making}
           onClick={() => void onGet()}
         >
           <Download />
-          {making ? tx('Preparing…', 'Đang tạo…') : tx('Download PDF', 'Tải PDF')}
+          {making
+            ? tx('Preparing PDF…', 'Đang tạo PDF…')
+            : failed
+              ? tx('Retry download', 'Thử tải lại')
+              : tx('Download PDF', 'Tải PDF')}
         </button>
         {file && (
           <a className="plain open-pdf" target="_blank" href={file.url} rel="noreferrer">
@@ -152,52 +194,47 @@ export function LabExport({
       </div>
       <small>
         {tx(
-          'The PDF contains the selected details and notes. Downloaded files remain on your device after sign-out.',
-          'PDF có thông tin và ghi chú đã chọn. Tệp đã tải vẫn ở trên máy sau khi đăng xuất.',
+          'The PDF includes notes and stays on this device after sign-out.',
+          'PDF có ghi chú và vẫn ở trên máy sau khi đăng xuất.',
         )}
       </small>
     </div>
   );
 }
 
-export function TechnicalResult({ entry }: { entry: Result }) {
+function ResultDetails({ entry }: { entry: Result }) {
   const { lang } = useClinic(),
     tx = tr(lang);
   const evidence = entry.evidence;
   const verified = reviewable(entry);
   if (!verified)
     return (
-      <section className="stack" data-testid="legacy-result">
-        <h2>{testInfo(lang, entry.testId).title}</h2>
-        <small>{resultDate(entry.createdAt, lang)}</small>
-        {entry.capture?.invalidReason && <p role="alert">{retryCopy(lang, entry)}</p>}
-        <p className="notice" role="status">
+      <div className="stack diagnostics">
+        <p>
           {tx(
-            'Previous recording without verified 120 FPS. Excluded from measurements, comparisons and new reports.',
-            'Lượt cũ chưa xác minh 120 FPS. Không dùng để đo, so sánh hoặc lập báo cáo mới.',
+            'Previous recording. Timing was not verified. Notes only.',
+            'Lượt cũ chưa xác minh thời gian. Chỉ xem ghi chú.',
           )}
         </p>
-        <details className="diagnostics">
-          <summary>{tx('Technical details', 'Thông tin kỹ thuật')}</summary>
-          <p>
-            {tx('Observed rate', 'Tốc độ quan sát')} · {fpsText(evidence.received)} FPS
-          </p>
-          <p>
-            {tx('Analysed frames', 'Khung đã phân tích')} · {entry.analysedFrames}
-          </p>
-        </details>
-      </section>
+        <dl className="record-summary">
+          <div>
+            <dt>{tx('Observed rate', 'Tốc độ quan sát')}</dt>
+            <dd>{fpsText(evidence.received)} FPS</dd>
+          </div>
+          <div>
+            <dt>{tx('Analysed frames', 'Khung đã phân tích')}</dt>
+            <dd>{entry.analysedFrames}</dd>
+          </div>
+        </dl>
+      </div>
     );
   const worst = worstFlag(entry.rows.map((r) => r.flag));
   const units = resultUnits(lang, entry.rows);
   const missing = entry.rows.some((row) => !hasMetricValue(row));
   const fmt = (n: number | null) => (n === null ? '—' : n.toFixed(2));
   return (
-    <div className="stack" data-testid="lab-result">
-      <div className="line">
-        <h2>{testInfo(lang, entry.testId).title}</h2>
-        <small>{resultDate(entry.createdAt, lang)}</small>
-      </div>
+    <div className="stack result-details">
+      <small>{recordedAt(entry.createdAt, lang)}</small>
       <div className="result-facts" data-testid="result-facts">
         <strong>{eyeName(lang, entry.mode)}</strong>
         <span>
@@ -207,7 +244,7 @@ export function TechnicalResult({ entry }: { entry: Result }) {
         </span>
         {units.length > 0 && (
           <span>
-            {tx('Units', 'Đơn vị')} · {units}
+            {tx('Units', 'Đơn vị')} | {units}
           </span>
         )}
       </div>
@@ -215,9 +252,9 @@ export function TechnicalResult({ entry }: { entry: Result }) {
         {entry.trial ? (
           <>
             <strong>
-              {tx('Trial', 'Thử nghiệm')} · {fpsText(evidence.received)} FPS ·{' '}
+              {tx('Trial', 'Thử nghiệm')} | {fpsText(evidence.received)} FPS |{' '}
               {analysisRateText(entry.analysedFrames, entry.durationMs)}{' '}
-              {tx('analysed/s', 'hình phân tích/s')} · {entry.id.slice(-8)}
+              {tx('analysed/s', 'hình phân tích/s')}
             </strong>
             <br />
             {tx(
@@ -276,21 +313,19 @@ export function TechnicalResult({ entry }: { entry: Result }) {
           )}
         </p>
       )}
-      <details className="diagnostics">
-        <summary>
-          {tx('Recording details', 'Thông tin bản ghi')} / {fpsText(evidence.received)} FPS
-        </summary>
+      <section className="diagnostics">
+        <h3>{tx('Recording details', 'Thông tin bản ghi')}</h3>
         <dl className="record-summary">
           {[
             [
-              tx('Requested / configured / received FPS', 'FPS yêu cầu / cấu hình / thực nhận'),
+              tx('Requested | configured | received FPS', 'FPS yêu cầu | cấu hình | thực nhận'),
               [evidence.requested, fpsText(evidence.configured), fpsText(evidence.received)].join(
-                ' / ',
+                ' | ',
               ),
             ],
             [
-              tx('Frames / repeats / intervals over 12.5 ms', 'Khung / lặp / khoảng trên 12,5 ms'),
-              [evidence.frames, evidence.duplicates, evidence.gaps].join(' / '),
+              tx('Frames | repeats | intervals over 12.5 ms', 'Khung | lặp | khoảng trên 12,5 ms'),
+              [evidence.frames, evidence.duplicates, evidence.gaps].join(' | '),
             ],
             [tx('Analysed frames', 'Số khung đã phân tích'), String(entry.analysedFrames)],
             ...(entry.capture
@@ -304,26 +339,26 @@ export function TechnicalResult({ entry }: { entry: Result }) {
                     analysisRateText(entry.analysedFrames, entry.durationMs),
                   ],
                   [
-                    tx('Tracking latency, median / p95', 'Độ trễ theo dõi, trung vị / p95'),
+                    tx('Tracking latency, median | p95', 'Độ trễ theo dõi, trung vị | p95'),
                     fmt(entry.capture.medianLatencyMs) +
-                      ' / ' +
+                      ' | ' +
                       fmt(entry.capture.p95LatencyMs) +
                       ' ms',
                   ],
                   [
                     tx(
-                      'Frames without analysis / repeated images',
-                      'Khung chưa phân tích / ảnh lặp',
+                      'Frames without analysis | repeated images',
+                      'Khung chưa phân tích | ảnh lặp',
                     ),
-                    entry.capture.dropped + ' / ' + entry.capture.sameImages,
+                    entry.capture.dropped + ' | ' + entry.capture.sameImages,
                   ],
                   [
                     tx(
-                      'Drawn frames / longest display gap',
-                      'Khung hiển thị / khoảng ngắt dài nhất',
+                      'Drawn frames | longest display gap',
+                      'Khung hiển thị | khoảng ngắt dài nhất',
                     ),
                     entry.capture.displayFrames +
-                      ' / ' +
+                      ' | ' +
                       displayGapText(entry.capture.maxDisplayGapMs) +
                       ' ms',
                   ],
@@ -355,7 +390,7 @@ export function TechnicalResult({ entry }: { entry: Result }) {
             [
               tx('Target of 120 received FPS', 'Mục tiêu 120 FPS thực nhận'),
               entry.trial
-                ? tx('Unverified · experimental only', 'Chưa xác minh · Chỉ đo thử')
+                ? tx('Unverified | experimental only', 'Chưa xác minh | Chỉ đo thử')
                 : tx('Frame checks passed', 'Đạt kiểm tra khung hình'),
             ],
           ].map(([label, value]) => (
@@ -365,18 +400,170 @@ export function TechnicalResult({ entry }: { entry: Result }) {
             </div>
           ))}
         </dl>
-      </details>
+      </section>
     </div>
   );
 }
+export function needsRetake(entry: Result) {
+  return (
+    entry.testId !== 'npc' &&
+    (entry.quality === 'INVALID' ||
+      !!entry.capture?.invalidReason ||
+      !entry.rows.some(hasMetricValue))
+  );
+}
+
+function outcome(lang: Lang, entry: Result, editingRuler: boolean) {
+  const tx = tr(lang);
+  if (!reviewable(entry))
+    return {
+      title: tx('Notes only', 'Chỉ xem ghi chú'),
+      reason: tx(
+        'The original recording was not verified. It is excluded from measurements, comparisons and new reports.',
+        'Lượt cũ chưa được xác minh. Không dùng để đo, so sánh hoặc lập báo cáo mới.',
+      ),
+    };
+  if (entry.testId === 'npc') {
+    const awaiting = editingRuler || entry.npcCm === null;
+    return {
+      title: awaiting
+        ? tx('Enter the ruler reading', 'Nhập số đo từ thước')
+        : tx('Ruler reading', 'Số đo từ thước') + ' ' + entry.npcCm?.toFixed(1) + ' cm',
+      reason: awaiting
+        ? tx(
+            'Enter 0 to 40 cm and select Apply. The camera cannot measure distance.',
+            'Nhập từ 0 đến 40 cm rồi bấm Áp dụng. Camera không đo khoảng cách.',
+          )
+        : entry.quality === 'INVALID' || entry.capture?.invalidReason
+          ? tx(
+              'Only the manual reading is available. The camera signal was insufficient.',
+              'Chỉ có số đo thủ công. Camera chưa ghi đủ tín hiệu mắt.',
+            )
+          : tx('Measured manually, without a score.', 'Số đo thủ công, không chấm điểm.'),
+    };
+  }
+  if (needsRetake(entry)) {
+    const reason = entry.capture?.invalidReason;
+    return {
+      title: tx('Not enough data to calculate a result', 'Chưa đủ dữ liệu để tính chỉ số'),
+      reason: reason
+        ? {
+            fragmented: tx(
+              'Eye tracking was interrupted. Check the lighting and try again.',
+              'Tín hiệu mắt bị ngắt quãng. Kiểm tra ánh sáng rồi thử lại.',
+            ),
+            signal: tx(
+              'The camera could not track the selected eye reliably. Check the lighting and keep your head still.',
+              'Camera chưa theo dõi rõ mắt đã chọn. Kiểm tra ánh sáng và giữ đầu yên khi thử lại.',
+            ),
+            interruption: tx(
+              'Camera tracking paused. Close other apps and retry.',
+              'Theo dõi mắt bị gián đoạn. Đóng bớt ứng dụng rồi thử lại.',
+            ),
+            slow: tx(
+              'The device could not process the video fast enough. Close other apps and retry.',
+              'Thiết bị xử lý hình ảnh quá chậm. Đóng bớt ứng dụng rồi thử lại.',
+            ),
+            display: tx(
+              'The target was interrupted. Retry without changing tabs.',
+              'Hiển thị mục tiêu bị gián đoạn. Thử lại và giữ nguyên thẻ này.',
+            ),
+            clock: tx(
+              'The camera and target were out of sync. Check the camera and retry.',
+              'Camera và mục tiêu không đồng bộ. Kiểm tra camera rồi thử lại.',
+            ),
+            calibration: tx(
+              'The eye position could not be mapped. Repeat alignment and stay in position.',
+              'Chưa xác định được vị trí mắt. Căn lại mắt rồi giữ nguyên tư thế.',
+            ),
+          }[reason]
+        : tx(
+            'No response met the calculation criteria. Check the instructions and try again.',
+            'Chưa ghi được phản ứng đủ để tính chỉ số. Xem lại hướng dẫn rồi thử lại.',
+          ),
+    };
+  }
+  const partial = entry.quality === 'POOR_DATA' || entry.rows.some((row) => !hasMetricValue(row));
+  return {
+    title: partial
+      ? tx('Partial eye movement recorded', 'Đã ghi được một phần chuyển động mắt')
+      : tx('Eye movement recorded', 'Đã ghi được chuyển động mắt'),
+    reason: partial
+      ? tx(
+          'Only the usable portions are shown. You can repeat the test for a clearer recording.',
+          'Chỉ dùng các đoạn đủ dữ liệu. Bạn có thể làm lại để ghi rõ hơn.',
+        )
+      : entry.trial
+        ? tx(
+            'This trial is unscored. Source timing was not verified.',
+            'Lượt thử không chấm điểm. Chưa xác minh được tốc độ camera.',
+          )
+        : tx(
+            'The recording passed the frame checks. For technical review only.',
+            'Lượt ghi đạt kiểm tra khung hình. Chỉ dùng để xem xét kỹ thuật.',
+          ),
+  };
+}
+
+export function TechnicalResult({
+  entry,
+  saved = false,
+  editingRuler = false,
+}: {
+  entry: Result;
+  saved?: boolean;
+  editingRuler?: boolean;
+}) {
+  const { lang } = useClinic();
+  const tx = tr(lang);
+  const [open, setOpen] = useState(false);
+  const title = testInfo(lang, entry.testId).title;
+  const available = reviewable(entry);
+  const summary = outcome(lang, entry, editingRuler);
+  return (
+    <div className="result-overview" data-testid={available ? 'lab-result' : 'legacy-result'}>
+      <div className="result-heading">
+        <div>
+          <h1>
+            <Eye aria-hidden="true" />
+            {title}
+          </h1>
+          {available && <small>{eyeName(lang, entry.mode)}</small>}
+        </div>
+        <button
+          className="plain"
+          data-testid="result-details"
+          {...dialogTrigger}
+          disabled={editingRuler}
+          onClick={() => setOpen(true)}
+        >
+          {tx('View details', 'Xem chi tiết')}
+        </button>
+      </div>
+      {saved && <small className="result-time">{recordedAt(entry.createdAt, lang)}</small>}
+      <div className="result-outcome" role="status">
+        <h2>{summary.title}</h2>
+        <p>{summary.reason}</p>
+      </div>
+      {open && (
+        <Modal title={title} lang={lang} close={() => setOpen(false)}>
+          <ResultDetails entry={entry} />
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 export function SavedReport({
   item,
   back,
   fromRecord,
+  downloadIds,
 }: {
   item: Result;
   back: () => void;
   fromRecord: boolean;
+  downloadIds?: string[];
 }) {
   const { lang, view, commit, busy } = useClinic(),
     tx = tr(lang);
@@ -384,15 +571,10 @@ export function SavedReport({
     ? tx('Back to record', 'Về hồ sơ')
     : tx('Back to history', 'Về lịch sử');
   const [note, setNote] = useState(item.clinicianNote);
-  const [all, setAll] = useState(false);
+  const [all, setAll] = useState((downloadIds?.length ?? 0) > 1);
+  const [autoDownload, setAutoDownload] = useState(!!downloadIds);
+  const [preparing, setPreparing] = useState(false);
   const person = view.patients.find((p) => p.id === item.patientId && !p.deletedAt);
-  if (item.patientId !== null && !person)
-    return (
-      <section className="narrow stack">
-        <GoBack lang={lang} onClick={back} label={backLabel} />
-        <p role="alert">{tx('Record unavailable.', 'Không thể mở hồ sơ này.')}</p>
-      </section>
-    );
   const battery = item.batteryId
     ? view.sessions
         .filter(
@@ -403,53 +585,99 @@ export function SavedReport({
             r.ownerUid === item.ownerUid,
         )
         .reverse()
-    : [];
+    : [item];
+  // Match the exact selection and preserve the original order after a retake.
+  const ordered = downloadIds
+    ? downloadIds.flatMap((id) => battery.filter((r) => r.id === id))
+    : battery;
+  if (
+    (item.patientId !== null && !person) ||
+    (downloadIds &&
+      (ordered.length !== downloadIds.length ||
+        battery.length !== ordered.length ||
+        ordered[0] !== item ||
+        new Set(downloadIds).size !== ordered.length))
+  )
+    return (
+      <section className="narrow stack">
+        <GoBack lang={lang} onClick={back} label={backLabel} />
+        <p role="alert">
+          {tx(
+            'Record unavailable. Reopen it from history.',
+            'Không thể mở bản ghi. Hãy mở lại từ lịch sử.',
+          )}
+        </p>
+      </section>
+    );
   return (
-    <section className="narrow stack">
+    <section className="narrow stack report-view">
       <GoBack lang={lang} onClick={back} label={backLabel} />
-      <div className="report-person">
-        <h1>{person?.name ?? tx('Anonymous', 'Ẩn danh')}</h1>
-        {person && <PatientIdentifiers patient={person} />}
-      </div>
-      <article className="sheet stack">
-        <TechnicalResult entry={item} />
-      </article>
-      <article className="sheet stack">
-        <label>
+      {person && (
+        <div className="report-person">
+          <strong>{person.name}</strong>
+          <PatientIdentifiers patient={person} />
+        </div>
+      )}
+      <article className="sheet stack result-card">
+        {reviewable(item) && (
+          <small className="result-scope">
+            {item.trial
+              ? tx('Trial | No clinical use', 'Đo thử | Không dùng để chẩn đoán')
+              : tx(
+                  'Technical review only | No clinical use',
+                  'Kiểm tra kỹ thuật | Không dùng để chẩn đoán',
+                )}
+          </small>
+        )}
+        <TechnicalResult entry={item} saved />
+        {note === item.clinicianNote && (
+          <>
+            {battery.length > 1 && (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  data-testid="include-set"
+                  checked={all}
+                  disabled={busy || preparing || autoDownload}
+                  onChange={(e) => setAll(e.target.checked)}
+                />
+                {tx('Include all completed tests', 'Xuất cả bộ đã đo')} ({battery.length})
+              </label>
+            )}
+            <LabExport
+              key={lang + String(all) + item.id + item.clinicianNote}
+              entries={all ? ordered : [item]}
+              autoDownload={autoDownload}
+              onPreparing={(value) => {
+                setAutoDownload(false);
+                setPreparing(value);
+              }}
+            />
+          </>
+        )}
+        <label className="result-note">
           {tx('Clinician note', 'Ghi chú chuyên viên')}
           <textarea
             data-testid="session-note"
-            rows={4}
+            rows={2}
             maxLength={2000}
+            disabled={busy || preparing || autoDownload}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
         </label>
-        {note !== item.clinicianNote ? (
+        {note !== item.clinicianNote && (
           <button
             data-testid="save-note"
             disabled={busy}
             onClick={() =>
               void commit({ type: 'note', id: item.id, note }, true).then((ok) => {
-                if (ok) setNote(note.trim());
+                if (ok) setNote(note.normalize('NFC').trim());
               })
             }
           >
             {tx('Save note', 'Lưu ghi chú')}
           </button>
-        ) : (
-          <>
-            {battery.length > 1 && (
-              <label className="check">
-                <input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} />
-                {tx('Include the entire set', 'Xuất cả bộ bài')}
-              </label>
-            )}
-            <LabExport
-              key={lang + String(all) + item.id + item.clinicianNote}
-              entries={all ? battery : [item]}
-            />
-          </>
         )}
       </article>
     </section>
@@ -492,7 +720,7 @@ export function Trends({ id, back }: { id: string; back: () => void }) {
           r.normGroup === 'older-adult' ? tx('Older adult', 'Cao tuổi') : tx('Adult', 'Người lớn'),
         ]
           .filter(Boolean)
-          .join(' · ');
+          .join(' | ');
         options.set(key, {
           test: testInfo(lang, r.testId).title,
           metric:
@@ -543,7 +771,7 @@ export function Trends({ id, back }: { id: string; back: () => void }) {
             {options.size > 1 && (
               <button
                 className="secondary"
-                aria-haspopup="dialog"
+                {...dialogTrigger}
                 data-testid="trend-series"
                 onClick={() => setSelecting(true)}
               >
@@ -580,7 +808,7 @@ export function Trends({ id, back }: { id: string; back: () => void }) {
                 >
                   <span>
                     <small>
-                      {option.test} · {option.count}{' '}
+                      {option.test} | {option.count}{' '}
                       {tx(option.count === 1 ? 'session' : 'sessions', 'lượt')}
                     </small>
                     <strong>{option.metric}</strong>

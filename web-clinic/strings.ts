@@ -2,7 +2,7 @@ import { tr } from '../web/ui';
 import { TEST_POLICY } from '../src/tests/metrics/quality';
 import { MIN_ANALYSED_PER_SECOND } from './capture/liveStream';
 import { ClinicProblem } from './records';
-import { hasMetricValue } from '../src/clinic/reportValues';
+import { hasMetricValue, resultDate } from '../src/clinic/reportValues';
 import type { Lang, Sex, AuditEvent, MetricRow } from '../src/clinic/types';
 
 export function messageFor(lang: Lang, error: unknown) {
@@ -155,4 +155,20 @@ export function displayGapText(ms: number) {
   if (!Number.isFinite(ms)) return '—';
   const limit = TEST_POLICY.maxPresentationGapMs;
   return ms > limit && Number(ms.toFixed(2)) <= limit ? '>' + limit : ms.toFixed(2);
+}
+
+// Use the offset on the recording date (including daylight saving) in both
+// history and exported notes so two local times can be told apart.
+export function recordedAt(value: string, lang: Lang) {
+  const offset = -new Date(value).getTimezoneOffset();
+  const hours = Math.floor(Math.abs(offset) / 60);
+  const minutes = Math.abs(offset) % 60;
+  const zone =
+    offset === 0
+      ? 'UTC'
+      : 'UTC' +
+        (offset < 0 ? '-' : '+') +
+        hours +
+        (minutes ? ':' + String(minutes).padStart(2, '0') : '');
+  return resultDate(value, lang) + ' ' + zone;
 }

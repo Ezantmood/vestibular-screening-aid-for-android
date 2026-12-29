@@ -50,20 +50,52 @@ async function checkLayout(p, screen, langs = ['vi', 'en']) {
       await p.getByTestId(screen.startsWith('login') ? 'auth-lang' : 'language').click();
       await p.locator('html[lang^=' + lang + ']').waitFor();
     }
+    if (await p.locator('body.clinic').count()) {
+      const visible = await p.locator('body').innerText();
+      assert.doesNotMatch(visible, /[·•●\p{Extended_Pictographic}]|How the 10-second test works/u);
+      if (['empty', 'settings', 'records', 'clinic'].includes(screen)) {
+        if (screen !== 'settings') assert.doesNotMatch(visible, /staff-a@example\.invalid/);
+        assert.equal(await p.locator('details').count(), 0);
+      }
+    }
     for (const [width, height, scale = 100] of sizes) {
       await p.setViewportSize({ width, height });
       const issue = await p.evaluate(async (scale) => {
         document.documentElement.style.fontSize = scale + '%';
         await document.fonts.ready;
+        const split = [];
+        for (const tab of document.querySelectorAll('.clinic-bar nav button')) {
+          for (const node of tab.childNodes) {
+            if (node.nodeType !== Node.TEXT_NODE) continue;
+            for (const match of node.data.matchAll(/\S+/g)) {
+              const range = document.createRange();
+              range.setStart(node, match.index);
+              range.setEnd(node, match.index + match[0].length);
+              if (range.getClientRects().length > 1)
+                split.push(['split navigation label', match[0]]);
+            }
+          }
+        }
+        if (scale === 200) {
+          for (const field of document.querySelectorAll('.record-tools input[type=search]')) {
+            const label = field.closest('label').querySelector('span');
+            if (
+              field.clientWidth &&
+              (!label?.clientHeight || label.innerText !== field.placeholder)
+            )
+              split.push(['missing large-text label', field.placeholder]);
+          }
+        }
         const nodes = document.querySelectorAll(
           'body, .account-shell, .task-page, .record-list, button, .record-detail, .menu-note, .lab-meta, .sample-sheet, .signal-choice, nav',
         );
         return Array.from(nodes)
           .filter((el) => el.clientWidth && el.scrollWidth > el.clientWidth + 1)
-          .map((el) => [el.className || el.tagName, el.clientWidth, el.scrollWidth]);
+          .map((el) => [el.className || el.tagName, el.clientWidth, el.scrollWidth])
+          .concat(split);
       }, scale);
       if (screen === 'empty' && scale === 100 && [390, 1366].includes(width)) {
-        for (const el of [p.locator('.find-record'), p.getByTestId('anonymous')]) {
+        for (const el of [p.getByTestId('search'), p.getByTestId('anonymous')]) {
           assert(
             await el.evaluate((button) => {
               const box = button.getBoundingClientRect();
@@ -104,32 +136,51 @@ async function menuChecks(p, mode) {
   const toggle = p.getByTestId('individual');
   const tiles = p.locator('.individual-tests .test-tile');
   const npc = p.getByTestId('test-npc');
-  await toggle.waitFor();
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
-  assert.equal(await tiles.count(), 6);
-  assert(await tiles.first().isHidden());
-  assert(await npc.isVisible());
-  assert.equal(
-    await toggle.getAttribute('aria-controls'),
-    await p.locator('.individual-tests').getAttribute('id'),
-  );
-  await checkLayout(p, mode);
-  if (t.name === 'webkit') {
-    await p.setViewportSize({ width: 390, height: 844 });
-    await toggle.tap();
-    assert(await tiles.first().isVisible());
-    await toggle.tap();
+  if (mode === 'clinic') {
+    assert.equal(await toggle.count(), 0);
+    assert.equal(await tiles.count(), 6);
+    assert.ok(await tiles.first().isVisible());
+    assert.equal(await p.locator('.individual-tests [data-testid=test-npc]').count(), 0);
+    assert.ok(await npc.isVisible());
+    assert.ok(await p.getByTestId('battery').isVisible());
+    await checkLayout(p, mode);
+    const next = t.name === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+    await p.getByTestId('battery').press(next);
+    assert.ok(await tiles.first().evaluate((el) => el === document.activeElement));
+    if (t.name === 'webkit') {
+      await p.setViewportSize({ width: 390, height: 844 });
+      await tiles.first().tap();
+      await p.getByTestId('start').waitFor();
+      await p.locator('.back').tap();
+    }
+  } else {
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(await tiles.count(), 6);
     assert(await tiles.first().isHidden());
+    assert(await npc.isVisible());
+    assert.equal(
+      await toggle.getAttribute('aria-controls'),
+      await p.locator('.individual-tests').getAttribute('id'),
+    );
+    await checkLayout(p, mode);
+    if (t.name === 'webkit') {
+      await p.setViewportSize({ width: 390, height: 844 });
+      await toggle.tap();
+      assert(await tiles.first().isVisible());
+      await toggle.tap();
+      assert(await tiles.first().isHidden());
+    }
+    // This WebKit build on macOS uses Option+Tab to include buttons in focus traversal.
+    const nextControl = t.name === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+    await toggle.press(nextControl);
+    assert(await npc.evaluate((el) => el === document.activeElement));
+    await toggle.press('Space');
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    await toggle.press(nextControl);
+    assert(await tiles.first().evaluate((el) => el === document.activeElement));
+    await checkLayout(p, mode + '-open');
   }
-  // This WebKit build on macOS uses Option+Tab to include buttons in focus traversal.
-  const nextControl = t.name === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
-  await toggle.press(nextControl);
-  assert(await npc.evaluate((el) => el === document.activeElement));
-  await toggle.press('Space');
-  assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-  await toggle.press(nextControl);
-  assert(await tiles.first().evaluate((el) => el === document.activeElement));
-  await checkLayout(p, mode + '-open');
   const ids = await tiles.evaluateAll((items) => items.map((e) => e.dataset.testid));
   assert.deepEqual(ids, [
     'test-smooth-pursuit',
@@ -154,10 +205,23 @@ async function menuChecks(p, mode) {
         assert(await p.locator('#signal-help').isVisible());
       }
       assert.equal(await p.getByTestId('board').count(), 0);
+    } else {
+      assert.equal(await p.locator('details, summary, video').count(), 0);
+      const instruction = await p.getByTestId('camera-instructions').innerText();
+      assert.match(instruction, /10 (seconds|giây)/);
+      if (id === 'test-anti-saccade') assert.match(instruction, /opposite side|phía đối diện/);
+      if (id === 'test-npc') assert.match(instruction, /ruler|thước/);
+      assert.doesNotMatch(
+        await p.locator('main').innerText(),
+        /Anonymous|Ẩn danh|How the 10-second|[·•●]/,
+      );
+      assert.equal(await p.evaluate(() => window.captureCalls), 0);
+      if (['test-anti-saccade', 'test-npc'].includes(id))
+        await checkLayout(p, 'intro-' + id, ['en']);
     }
     await p.locator('.back').click();
     await p.waitForFunction((id) => document.activeElement?.dataset.testid === id, id);
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+    if (mode === 'simulation') assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   }
   assert.equal(await p.evaluate(() => window.captureCalls), 0);
 }
@@ -327,6 +391,8 @@ try {
   await click('delete-person');
   assert.match(await page.locator('dialog').innerText(), /MA-026/);
   await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.ok(await get('delete-person').evaluate((el) => el === document.activeElement));
   await click('delete-person');
   await click('confirm-delete');
   await get('create').waitFor();
@@ -346,21 +412,47 @@ try {
   assert.match(await page.locator('.profile-details').innerText(), /MA-026/);
   await click('person-tests');
   assert.match(await get('choose').innerText(), /MA-026/);
-  assert.match(await page.locator('.trial-note').innerText(), /120 FPS/);
+  const trialNotice = await page.locator('.trial-note').innerText();
+  assert.match(trialNotice, /unscored|không chấm điểm/i);
+  assert.match(trialNotice, /fictional|hồ sơ giả/i);
+  assert.match(trialNotice, /no clinical use|chẩn đoán/i);
   await menuChecks(page, 'clinic');
-  await click('test-horizontal-saccades');
-  assert.match(await get('visit-patient').innerText(), /MA-026/);
-  assert.equal(await page.evaluate(() => window.captureCalls), 0);
-  await checkLayout(page, 'before-camera', ['en']);
-  await page.locator('.back').click();
+  for (const lang of ['vi', 'en']) {
+    if (!(await page.locator('html[lang^=' + lang + ']').count())) {
+      await click('language');
+      await page.locator('html[lang^=' + lang + ']').waitFor();
+    }
+    await click('test-horizontal-saccades');
+    assert.match(await get('visit-patient').innerText(), /MA-026/);
+    assert.equal(await page.evaluate(() => window.captureCalls), 0);
+    await checkLayout(page, 'before-camera', [lang]);
+    await get('facing-user').focus();
+    await page.keyboard.press('ArrowRight');
+    assert.ok(await get('facing-environment').isChecked());
+    assert.equal(await page.evaluate(() => window.captureCalls), 0);
+    await page.locator('.back').click();
+  }
   await page.locator('.back').click();
   assert.match(await page.locator('.record-profile .task-heading').innerText(), /MA-026/);
   await click('tab-settings');
   await checkLayout(page, 'settings');
-  await click('settings-profile');
+  await click('feedback');
+  await page.locator('dialog').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.ok(await get('feedback').evaluate((el) => el === document.activeElement));
+  assert.equal(await page.locator('details, summary').count(), 0);
+  await get('settings-profile').press('Enter');
   await checkLayout(page, 'account');
+  await fill('staff-name', 'Test staff');
+  await page.keyboard.press('Escape');
+  await get('settings-profile').waitFor();
+  assert.ok(await get('settings-profile').evaluate((el) => el === document.activeElement));
+  await click('settings-profile');
+  assert.equal(await get('staff-name').inputValue(), 'Test staff');
+  await click('settings-back');
   await click('settings-privacy');
-  assert.equal(await page.locator('.setting-section[open]').count(), 1);
+  assert.equal(await page.locator('.setting-controls').count(), 1);
   await checkLayout(page, 'privacy');
   await click('tab-records');
   await target.click();
@@ -369,12 +461,13 @@ try {
     await click('choose');
     await get('person').filter({ hasText: id }).click();
     assert.match(await get('choose').innerText(), new RegExp(id));
-    assert.equal(await get('individual').getAttribute('aria-expanded'), 'false');
+    assert.equal(await get('individual').count(), 0);
     if (id === 'ZZZZ') await checkLayout(page, 'long-profile', ['vi']);
   }
   await click('choose');
   await page.locator('dialog .secondary').first().click();
   assert.doesNotMatch(await get('choose').innerText(), /1992-04-09/);
+  assert.match(await get('choose').innerText(), /optional|nếu cần/);
 
   // A shared browser can have matching record IDs under different clinicians.
   await t.logout();

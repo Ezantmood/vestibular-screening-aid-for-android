@@ -4,7 +4,7 @@ import type { FixedMode } from './fixedModes';
 import type { PreviewRecordingReport } from './livePreview';
 import type { FramePipelineReport } from './framePipeline';
 
-export const SOURCE_BUILD = '0.5.0-25';
+export const SOURCE_BUILD = '0.5.1-26';
 export const NATIVE_TARGET = 240;
 export const PROBE_SECONDS = 10;
 export const FACE_SAMPLES = 10;

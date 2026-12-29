@@ -3,7 +3,7 @@
 Scope: Calibration → Smooth Pursuit → Horizontal Saccade. The owner operates the
 Redmi; no Wireless Debugging, ADB, remote inspection, CLI install or CLI launch.
 
-**0.5.0 allows unscored camera trials.** Use fictional records or anonymous
+**0.5.1 allows unscored camera trials.** Use fictional records or anonymous
 trials on the home screen. A trial is excluded from device qualification.
 For the independent 240 fps check, use [Settings → Camera check](STATUS.md#android-clinician-build).
 The engineering acceptance criteria below remain unchanged.

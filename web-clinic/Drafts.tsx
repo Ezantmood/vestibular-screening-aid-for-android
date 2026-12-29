@@ -3,7 +3,7 @@ import { ChevronRight, Files } from 'lucide-react';
 import { DAY_MS } from '../src/clinic/types';
 import { testInfo } from '../src/clinic/copy';
 import { resultDate } from '../src/clinic/reportValues';
-import { Modal, tr } from '../web/ui';
+import { dialogTrigger, Modal, tr } from '../web/ui';
 import { useClinic } from './context';
 import { PatientIdentifiers } from './Patients';
 import type { TrialDraft } from './records';
@@ -30,13 +30,13 @@ export function Drafts({ resume }: { resume: (draft: TrialDraft) => void }) {
     };
   }, [next]);
   if (!drafts.length && !open) return null;
-  const title = tx('Unfinished sessions', 'Phiên dở');
+  const title = tx('Drafts', 'Bản nháp');
   return (
     <>
       {!!drafts.length && (
         <button
           className="plain draft-toggle"
-          aria-haspopup="dialog"
+          {...dialogTrigger}
           data-testid="drafts"
           onClick={() => {
             setNow(Date.now());
@@ -63,6 +63,8 @@ export function Drafts({ resume }: { resume: (draft: TrialDraft) => void }) {
           <div className="entry-list draft-list">
             {drafts.map((d) => {
               const patient = view.patients.find((p) => p.id === d.patientId && !p.deletedAt);
+              const test =
+                d.plan.length === 1 ? testInfo(lang, d.plan[0]).title : tx('Test set', 'Bộ bài');
               return (
                 <button
                   className="entry"
@@ -79,15 +81,21 @@ export function Drafts({ resume }: { resume: (draft: TrialDraft) => void }) {
                   }}
                 >
                   <span>
-                    <strong>{patient?.name ?? tx('Anonymous', 'Ẩn danh')}</strong>
+                    <strong>{patient?.name ?? test}</strong>
                     {patient && <PatientIdentifiers patient={patient} compact />}
-                    <span className="draft-progress">
-                      {d.plan.length === 1
-                        ? testInfo(lang, d.plan[0]).title
-                        : tx('Test set', 'Bộ bài')}{' '}
-                      · {d.entries.length}/{d.plan.length}
-                      {d.skipped.length > 0 && ' · ' + tx('Skipped ', 'Bỏ qua ') + d.skipped.length}
-                    </span>
+                    {(patient || d.plan.length > 1) && (
+                      <span className="draft-progress">
+                        {patient && test}
+                        {d.plan.length > 1 && (
+                          <>
+                            {patient && ' | '}
+                            {d.entries.length}/{d.plan.length}
+                            {d.skipped.length > 0 &&
+                              ' | ' + tx('Skipped ', 'Bỏ qua ') + d.skipped.length}
+                          </>
+                        )}
+                      </span>
+                    )}
                     <small>
                       {tx('Saved ', 'Đã lưu ')}
                       {resultDate(new Date(d.updatedAt).toISOString(), lang)}

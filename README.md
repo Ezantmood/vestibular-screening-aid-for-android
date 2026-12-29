@@ -12,24 +12,29 @@ quyết định điều trị. Xem [kế hoạch đánh giá trước khi dùng 
 
 ## Đo thử bằng camera thật
 
-1. Chọn **Đo thử ẩn danh** hoặc **Tìm hồ sơ** và chọn một hồ sơ giả.
+1. Chọn **Đo thử ẩn danh** hoặc tìm hồ sơ giả ngay ở màn hình **Hồ sơ**.
 2. Chọn một bài hoặc cả bộ sáu bài. NPC làm riêng, cần hai mắt và khoảng cách đo bằng thước.
 3. Xác nhận đồng ý, mở camera, căn mắt và làm theo hướng dẫn. Dừng nếu thấy khó chịu.
-4. Xem đồ thị và chỉ số đủ dữ liệu, lưu kết quả, mở lại trong **Lịch sử** hoặc xuất PDF.
+4. Trên Web, đọc kết quả hoặc lý do thiếu dữ liệu. Chọn **Xem chi tiết** để xem biểu đồ và thông số.
+5. Chọn **Lưu kết quả** hoặc **Lưu và tải PDF**. Nếu đã lưu nhưng chưa tạo được tệp, chọn **Thử tải lại**.
+
+Trong **Lịch sử**, tìm theo bài, ngày giờ hoặc hồ sơ. Dán đủ tám ký tự từ PDF
+vào ô tìm để đối chiếu. Mã lượt đo chỉ in trong PDF. Nếu nhiều lượt trùng mã,
+hãy đối chiếu thêm bài, thời điểm, bên mắt và hồ sơ trước khi mở.
 
 Web dưới 120 FPS và Android dưới 240 FPS vẫn cho đo thử. Lượt chưa xác minh có
 nhãn **Thử nghiệm** và không chấm điểm. Tốc độ cài đặt, FPS tệp và tốc độ phân tích
 là các số liệu riêng. Không đưa lượt thử vào so sánh chuẩn. Video tạm không thu âm
 và bị xóa khi rời phần xem lại.
 
-Để kiểm tra tốc độ riêng, trên Web mở **Thông tin kỹ thuật** khi căn mắt.
+Để kiểm tra tốc độ riêng, trên Web mở **Thông tin camera** khi căn mắt.
 Trên Android mở **Cài đặt → Kiểm tra camera**. Mẫu camera sau 720p240 chỉ phục vụ
 kiểm tra nguồn. [Nghiệm thu thiết bị thật](docs/ROADMAP.md#camera-acceptance)
 và độ chính xác vẫn cần kiểm chứng.
 
 ## Tải và cập nhật
 
-**[Bản kiểm thử 0.5.0 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.0-beta.1)**
+**[Bản kiểm thử 0.5.1 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.1-beta.1)**
 
 [Toàn bộ Releases](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases)
 
@@ -70,11 +75,12 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home npm run
 | `npm run web:clinic`                       | Mở bản kỹ thuật cục bộ, tải mô hình đã ghim khi dựng lần đầu |
 | `npm run test:android-source`              | Kiểm tra giao diện Android bằng nguồn giả lập                |
 | `npm run test:access`                      | Kiểm tra quyền truy cập mô phỏng                             |
+| `npm run test:results`                     | Kiểm tra kết quả Web, đối chiếu lịch sử và lưu kèm PDF       |
 | `npm run test:preview -- --stale`          | Thử đăng nhập, hết phiên và tệp ngoại tuyến sai bản          |
 | `npm run check`                            | TypeScript + ESLint                                          |
 | `npm test`                                 | Kiểm thử logic và mô phỏng                                   |
 | `npm run format`                           | Kiểm tra Prettier                                            |
-| `npm run release:prepare -- v0.5.0-beta.1` | Chuẩn bị APK/checksum/manifest từ source commit sạch         |
+| `npm run release:prepare -- v0.5.1-beta.1` | Chuẩn bị APK/checksum/manifest từ source commit sạch         |
 
 [Development Build và Metro](docs/DEVELOPMENT_BUILD.md) ·
 [Kiểm chứng calibration và hai bài mắt](docs/BATCH3_VALIDATION.md) ·

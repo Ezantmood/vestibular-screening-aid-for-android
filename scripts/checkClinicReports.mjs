@@ -263,9 +263,17 @@ try {
   await page.reload({ waitUntil: 'domcontentloaded' });
   await click('drafts');
   const draft = await get('resume-draft').innerText();
-  for (const text of ['PersonAlpha', 'LocalCase707-a', '1/1', 'Saved', 'Expires'])
-    assert(draft.includes(text));
+  for (const text of ['PersonAlpha', 'LocalCase707-a', 'Smooth Pursuit', 'Saved', 'Expires'])
+    assert(draft.toLowerCase().includes(text.toLowerCase()), draft);
   await click('resume-draft');
+  assert.equal(await get('trial-note').inputValue(), 'Draft kept here.');
+  assert.equal(await page.locator('.chart, [data-metric], .diagnostics').count(), 0);
+  await get('result-details').focus();
+  await page.keyboard.press('Enter');
+  await page.locator('dialog .chart').waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('dialog').waitFor({ state: 'detached' });
+  assert.ok(await get('result-details').evaluate((el) => el === document.activeElement));
   assert.equal(await get('trial-note').inputValue(), 'Draft kept here.');
   await page.reload({ waitUntil: 'domcontentloaded' });
   await click('drafts');
@@ -282,8 +290,11 @@ try {
   assert.equal(await get('history-item').count(), 5);
   await get('history-item').nth(3).click();
   assert.match(await get('lab-result').innerText(), /No response met the calculation criteria/);
+  assert.equal(await get('result-facts').count(), 0);
+  await click('result-details');
   assert.equal(await page.locator('[data-metric=relative-follow]').innerText(), 'Not enough data');
   assert.doesNotMatch(await get('result-facts').innerText(), /Units/);
+  await page.keyboard.press('Escape');
   await page.locator('.back').click();
   await get('history-item').last().click();
   await get('legacy-result').waitFor();
@@ -309,10 +320,14 @@ try {
   await shot('trends');
   await page.locator('.back').click();
   await get('history-item').nth(2).click();
+  await click('result-details');
   assert.match(await get('result-facts').innerText(), /Left eye/);
   assert.equal(await page.locator('.legend .right').count(), 0);
+  await page.keyboard.press('Escape');
   await page.locator('.back').click();
   await get('history-item').first().click();
+  assert.equal(await page.locator('.chart, [data-metric], .diagnostics').count(), 0);
+  await click('result-details');
   const facts = await get('result-facts').innerText();
   assert.match(facts, /Both eyes/);
   assert.match(facts, /Units.*ratio/);
@@ -333,8 +348,9 @@ try {
       ),
   );
   assert.equal(await page.locator('[data-metric=relative-follow]').innerText(), '0.53');
-  await page.locator('.diagnostics summary').click();
-  assert.match(await page.locator('.diagnostics').innerText(), /600 \/ 16\.67 ms/);
+  await shot('report-details');
+  assert.match(await page.locator('.diagnostics').innerText(), /600 \| 16\.67 ms/);
+  await page.keyboard.press('Escape');
   await fill('session-note', 'Lượt thử nội bộ. Check intervals.');
   await click('save-note');
   await get('export').waitFor();

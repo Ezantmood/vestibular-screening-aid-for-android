@@ -31,7 +31,7 @@ Stop on a signature mismatch or unreadable vault. Never uninstall to retry.
 
 ```bash
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home npm run build:clinic
-npm run release:prepare -- v0.5.0-beta.1
+npm run release:prepare -- v0.5.1-beta.1
 ```
 
 Preparation requires a matching clean source commit and the current verified APK.

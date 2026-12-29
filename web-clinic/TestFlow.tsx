@@ -1,14 +1,14 @@
 import { reviewable } from './capture/measurement';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Check, RotateCcw, Save } from 'lucide-react';
+import { ArrowRight, Check, Download, Play, RotateCcw, Save } from 'lucide-react';
 import type { Patient, ClinicTestId } from '../src/clinic/types';
 import { keepPrevious } from '../src/clinic/battery';
 import { testInfo } from '../src/clinic/copy';
 import { parseNpcCm } from '../src/clinic/protocols';
 import { useClinic } from './context';
-import { tr, GoBack, Details, Modal, qualityName } from '../web/ui';
+import { dialogTrigger, tr, GoBack, Details, Modal, qualityName } from '../web/ui';
 import { recordId, type Result, type TrialDraft } from './records';
-import { LabExport, TechnicalResult } from './Reports';
+import { needsRetake, TechnicalResult } from './Reports';
 import { Replay, type ReplayData } from './capture/Replay';
 import { errorCopy } from './capture/copy';
 import { PatientIdentifiers } from './Patients';
@@ -21,7 +21,7 @@ export type FlowProps = {
   plan: ClinicTestId[];
   patient: Patient | null;
   cancel: () => void;
-  done: () => void;
+  done: (downloadIds?: string[]) => void;
 };
 type Step = 'intro' | 'camera' | 'result' | 'summary';
 
@@ -39,11 +39,13 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
   const [skipped, skip] = useState<ClinicTestId[]>(initial?.skipped ?? []);
   const [problem, error] = useState<LiveFailure>();
   const [exit, askExit] = useState(false);
-  const [kept, setKept] = useState(false);
+  const [kept, setKept] = useState<Partial<Record<ClinicTestId, 'stopped' | 'insufficient'>>>({});
   const [video, setVideo] = useState<ReplayData | null>(null);
+  const [showReplay, setShowReplay] = useState(false);
   const [unavailable, showUnavailable] = useState(false);
   const [ruler, setRuler] = useState(initial?.entries[0]?.npcCm?.toString() ?? '');
   const saving = useRef(false);
+  const [finishing, setFinishing] = useState(false);
   const current = entries.find((r) => r.testId === selected);
   const remaining = plan.find(
     (id) => !skipped.includes(id) && !entries.some((r) => r.testId === id),
@@ -96,7 +98,6 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
     justCaptured,
     step,
   ]);
-  const label = patient?.name ?? tx('Anonymous', 'Ẩn danh');
   useEffect(() => {
     window.scrollTo(0, 0);
     document.querySelector<HTMLElement>('main')?.focus({ preventScroll: true });
@@ -132,9 +133,9 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
   };
   const intro = (id: ClinicTestId) => {
     setAttemptId(recordId());
+    setShowReplay(false);
     setVideo(null);
     setSelected(id);
-    setKept(false);
     error(undefined);
     go('intro');
   };
@@ -148,35 +149,76 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
     else go('summary');
   }
   function summary() {
-    setKept(false);
     setVideo(null);
     go('summary');
   }
   function leave() {
+    if (saving.current) return;
     setVideo(null);
     if (entries.length) askExit(true);
     else cancel();
   }
-  async function save() {
-    if (legacy || busy || missing || saving.current || !entries.length || remaining) return;
+  const retryFirst = current && needsRetake(current) && !battery;
+  const blocked = busy || missing || (justCaptured && pending && !failed);
+  async function save(withPdf: boolean) {
+    if (legacy || blocked || saving.current || !entries.length || remaining) return;
     saving.current = true;
-    setVideo(null);
+    setFinishing(true);
     try {
-      if (await commit({ type: 'results', entries, draftId }, true)) done();
+      if (await commit({ type: 'results', entries, draftId }, true)) {
+        done(withPdf ? entries.map((entry) => entry.id) : undefined);
+      }
     } finally {
       saving.current = false;
+      setFinishing(false);
     }
   }
+  const saveActions = (
+    <>
+      <button
+        className={retryFirst ? 'secondary' : undefined}
+        data-testid="save-live"
+        disabled={blocked}
+        onClick={() => void save(false)}
+      >
+        <Save aria-hidden="true" />
+        {retryFirst ? tx('Save only', 'Chỉ lưu') : tx('Save result', 'Lưu kết quả')}
+        {battery && ' (' + entries.length + '/' + plan.length + ')'}
+      </button>
+      <button
+        className="secondary"
+        data-testid="save-pdf"
+        disabled={blocked}
+        onClick={() => void save(true)}
+      >
+        <Download aria-hidden="true" />
+        {tx('Save and download PDF', 'Lưu và tải PDF')}
+      </button>
+    </>
+  );
+  const retake = (
+    <button
+      className={retryFirst ? undefined : 'secondary'}
+      data-testid="retake-live"
+      onClick={() => intro(selected)}
+      disabled={busy}
+    >
+      <RotateCcw aria-hidden="true" />
+      {tx('Retake', 'Làm lại')}
+    </button>
+  );
+  const identity = patient && (
+    <strong data-testid="visit-patient">
+      {patient.name}
+      <PatientIdentifiers patient={patient} compact />
+    </strong>
+  );
   if (legacy)
     return (
       <main className="wrap workspace exam narrow stack">
         <GoBack lang={lang} onClick={cancel} label={tx('Back', 'Quay lại')} />
         <h1>{tx('Previous draft', 'Bản nháp trước đây')}</h1>
-        <div className="editing-name">
-          {label}
-          {step === 'intro' && ' · ' + attemptId.slice(-8)}
-          {patient && <PatientIdentifiers patient={patient} compact />}
-        </div>
+        {identity}
         <p className="notice" role="status">
           {tx(
             'This draft includes an unverified recording. Keep the original notes here and start a new session for measurement.',
@@ -200,6 +242,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
         batteryId={batteryId}
         facing={facing}
         back={(reason) => {
+          if (current && reason) setKept((old) => ({ ...old, [selected]: 'stopped' }));
           error(reason);
           go('intro');
         }}
@@ -213,6 +256,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
             item.batteryId !== batteryId
           ) {
             setVideo(null);
+            if (current) setKept((old) => ({ ...old, [selected]: 'insufficient' }));
             error('rate');
             go('intro');
             return;
@@ -223,13 +267,14 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
             (keepPrevious(current, item) ||
               (current.quality !== 'POOR_DATA' && item.quality === 'POOR_DATA'))
           ) {
-            setKept(true);
+            setKept((old) => ({ ...old, [selected]: 'insufficient' }));
             setVideo(null);
             showUnavailable(false);
             setRuler(current.npcCm?.toString() ?? '');
             go('result');
             return;
           }
+          setKept((old) => ({ ...old, [selected]: undefined }));
           update({ ...item, clinicianNote: current?.clinicianNote ?? '' });
           setVideo(clip);
           showUnavailable(wanted && !clip);
@@ -244,11 +289,12 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
       className={'wrap workspace exam' + (step === 'intro' ? ' capture-intro' : '')}
     >
       <div className="lab-meta">
-        <span>{tx('Trial · No clinical use', 'Đo thử · Không dùng để chẩn đoán')}</span>
+        <span>{tx('Trial | No clinical use', 'Đo thử | Không dùng để chẩn đoán')}</span>
+        {identity}
         {entries.length > 0 && (
           <span id="draft-state" role="status" data-testid="checkpoint">
             {!pending ? (
-              tx('Draft saved here for 24 hours', 'Đã lưu nháp tại máy trong 24 giờ')
+              tx('Draft saved for 24 hours', 'Đã lưu nháp 24 giờ')
             ) : failed === checkpoint ? (
               <button className="plain" onClick={() => setFailed('')}>
                 {tx('Draft failed. Retry', 'Lưu nháp lỗi. Thử lại')}
@@ -258,11 +304,6 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
             )}
           </span>
         )}
-        <strong data-testid="visit-patient">
-          {label}
-          {step === 'intro' && ' · ' + attemptId.slice(-8)}
-          {patient && <PatientIdentifiers patient={patient} compact />}
-        </strong>
       </div>
       {step === 'intro' && (
         <>
@@ -297,23 +338,30 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
               go('camera');
             }}
           >
-            <label>
-              {tx('Preferred camera', 'Camera ưu tiên')}
-              <select
-                data-testid="facing"
-                value={facing}
-                onChange={(e) =>
-                  setFacing(e.currentTarget.value === 'user' ? 'user' : 'environment')
-                }
-              >
-                <option value="user">{tx('Front or webcam', 'Phía trước hoặc webcam')}</option>
-                <option value="environment">{tx('Rear', 'Phía sau')}</option>
-              </select>
-            </label>
+            <fieldset className="camera-facing">
+              <legend>Camera</legend>
+              <div>
+                {(['user', 'environment'] as const).map((side) => (
+                  <label className="check" key={side}>
+                    <input
+                      type="radio"
+                      name="facing"
+                      data-testid={'facing-' + side}
+                      value={side}
+                      checked={facing === side}
+                      onChange={() => setFacing(side)}
+                    />
+                    {side === 'user'
+                      ? tx('Front or webcam', 'Trước hoặc webcam')
+                      : tx('Rear', 'Sau')}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
             <small id="camera-consent">
               {tx(
-                'Use a fictional record. Confirm the tester agrees before opening the camera. Video stays on this device. No audio. Stop if uncomfortable.',
-                'Dùng hồ sơ giả. Xác nhận người thử đồng ý trước khi mở camera. Hình ảnh xử lý trên máy, không thu âm. Dừng nếu khó chịu.',
+                'Use fictional records only. Confirm the tester agrees. Video stays on this device without sound. Stop if uncomfortable. Stopping discards the unfinished take.',
+                'Chỉ dùng hồ sơ giả. Cần người thử đồng ý. Hình ảnh ở trên máy, không thu âm. Dừng nếu khó chịu. Lượt ghi dở sẽ bị xóa.',
               )}
             </small>
           </Details>
@@ -324,7 +372,7 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
               </button>
             )}
             {(entries.length > 0 || skipped.length > 0) && (
-              <button className="plain" onClick={leave}>
+              <button className="plain" {...(entries.length > 0 && dialogTrigger)} onClick={leave}>
                 {tx('End session', 'Kết thúc lượt')}
               </button>
             )}
@@ -335,24 +383,23 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
         <section className="narrow stack">
           <GoBack
             lang={lang}
+            opensDialog={!battery}
             onClick={battery ? summary : leave}
             label={battery ? tx('Review set', 'Xem bộ bài') : tx('End session', 'Kết thúc lượt')}
           />
-          {kept && (
+          {kept[selected] && (
             <p role="alert" className="notice" data-testid="kept-previous">
+              {kept[selected] === 'stopped'
+                ? tx('The retake stopped early.', 'Lượt đo lại đã dừng giữa chừng.')
+                : tx('The retake lacked usable data.', 'Lượt đo lại không đủ dữ liệu.')}{' '}
               {tx(
-                'The retake lacked usable data. Your earlier result and note are shown below.',
-                'Lượt đo lại không đủ dữ liệu. Kết quả và ghi chú cũ được giữ nguyên bên dưới.',
+                'Your earlier result and note are shown below.',
+                'Bên dưới là kết quả và ghi chú trước đó.',
               )}
             </p>
           )}
-          {video && <Replay data={video} lang={lang} remove={() => setVideo(null)} />}
-          {unavailable && (
-            <p role="alert">
-              {tx('No video was available for replay.', 'Không có video để xem lại.')}
-            </p>
-          )}
-          <section className="sheet stack">
+          <section className="sheet stack result-card">
+            <TechnicalResult entry={current} editingRuler={!!missing && current.npcCm !== null} />
             {npc && (
               <div className="npc-form">
                 <label>
@@ -363,47 +410,23 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
                     autoComplete="off"
                     maxLength={8}
                     value={ruler}
+                    readOnly={finishing}
                     onChange={(e) => setRuler(e.currentTarget.value)}
                   />
                 </label>
                 <button
                   type="button"
                   data-testid="apply-ruler"
-                  disabled={parseNpcCm(ruler) === null || !missing}
+                  disabled={finishing || parseNpcCm(ruler) === null || !missing}
                   onClick={() => update(noteRuler(current, ruler))}
                 >
                   <Check />
                   {tx('Apply', 'Áp dụng')}
                 </button>
-                <small>
-                  {tx(
-                    'Enter the manual reading from 0 to 40 cm. The camera does not measure distance.',
-                    'Nhập số đo thủ công từ 0 đến 40 cm. Camera không đo khoảng cách.',
-                  )}
-                </small>
               </div>
             )}
-            <TechnicalResult entry={current} />
-            <label>
-              {tx('Notes for this test', 'Ghi chú cho bài này')}
-              <textarea
-                maxLength={2000}
-                rows={3}
-                data-testid="trial-note"
-                value={current.clinicianNote}
-                onChange={(e) => update({ ...current, clinicianNote: e.currentTarget.value })}
-              />
-            </label>
-            <div className="action-line">
-              <button
-                className="secondary"
-                data-testid="retake-live"
-                onClick={() => intro(selected)}
-                disabled={busy}
-              >
-                <RotateCcw />
-                {tx('Retake', 'Làm lại')}
-              </button>
+            <div className="result-actions">
+              {retryFirst && retake}
               {battery ? (
                 <button
                   data-testid="next-live"
@@ -411,32 +434,67 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
                   onClick={() => (remaining ? intro(remaining) : summary())}
                 >
                   {remaining ? tx('Next test', 'Bài tiếp theo') : tx('Review set', 'Xem bộ bài')}
-                  <ArrowRight />
+                  <ArrowRight aria-hidden="true" />
                 </button>
               ) : (
-                <button
-                  data-testid="save-live"
-                  disabled={busy || missing}
-                  onClick={() => void save()}
-                >
-                  <Save />
-                  {tx('Save result', 'Lưu kết quả')}
-                </button>
+                !missing && saveActions
               )}
+              {!retryFirst && retake}
             </div>
-            {!battery && !missing && (
-              <LabExport
-                key={current.id + '-' + current.npcCm + '-' + current.clinicianNote}
-                entries={entries}
-                draftPending={pending}
+            <label className="result-note">
+              {tx('Notes for this test', 'Ghi chú cho bài này')}
+              <textarea
+                maxLength={2000}
+                rows={2}
+                data-testid="trial-note"
+                readOnly={finishing}
+                value={current.clinicianNote}
+                onChange={(e) => update({ ...current, clinicianNote: e.currentTarget.value })}
               />
+            </label>
+            {video && (
+              <button
+                className="plain replay-link"
+                data-testid="open-replay"
+                {...dialogTrigger}
+                onClick={() => setShowReplay(true)}
+              >
+                <Play aria-hidden="true" />
+                {tx('Watch temporary video', 'Xem lại video tạm')}
+              </button>
+            )}
+            {unavailable && (
+              <p role="alert">
+                {tx('No video was available for replay.', 'Không có video để xem lại.')}
+              </p>
+            )}
+            {video && showReplay && (
+              <Modal
+                title={tx('Temporary replay', 'Xem chậm tạm thời')}
+                lang={lang}
+                close={() => setShowReplay(false)}
+              >
+                <Replay
+                  data={video}
+                  lang={lang}
+                  remove={() => {
+                    setShowReplay(false);
+                    setVideo(null);
+                  }}
+                />
+              </Modal>
             )}
           </section>
         </section>
       )}
       {step === 'summary' && (
         <section className="narrow stack">
-          <GoBack lang={lang} label={tx('End session', 'Kết thúc lượt')} onClick={leave} />
+          <GoBack
+            lang={lang}
+            label={tx('End session', 'Kết thúc lượt')}
+            opensDialog={entries.length > 0}
+            onClick={leave}
+          />
           <h1>{tx('Session review', 'Xem lại phiên')}</h1>
           <p>
             {tx(
@@ -444,6 +502,14 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
               'Báo cáo chỉ gồm các bài đã thực hiện. Lượt làm lại thay thế bài đã chọn.',
             )}
           </p>
+          {remaining ? (
+            <button data-testid="resume-live" onClick={() => intro(remaining)}>
+              {tx('Continue set', 'Tiếp tục bộ bài')}
+              <ArrowRight />
+            </button>
+          ) : (
+            entries.length > 0 && !missing && <div className="result-actions">{saveActions}</div>
+          )}
           <div className="sheet entry-list">
             {plan.map((id) => {
               const item = entries.find((e) => e.testId === id);
@@ -463,8 +529,11 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
                 >
                   <span>{testInfo(lang, id).title}</span>
                   <small>
+                    {item && kept[id] && tx('Earlier result | ', 'Kết quả trước | ')}
                     {item
-                      ? qualityName(lang, item)
+                      ? needsRetake(item)
+                        ? tx('Not enough data', 'Thiếu dữ liệu')
+                        : qualityName(lang, item)
                       : skipped.includes(id)
                         ? tx('Skipped', 'Bỏ qua')
                         : tx('Not started', 'Chưa thực hiện')}
@@ -474,23 +543,6 @@ export function TestFlow({ plan, patient, cancel, done, initial }: FlowProps) {
               );
             })}
           </div>
-          {remaining ? (
-            <button data-testid="resume-live" onClick={() => intro(remaining)}>
-              {tx('Continue set', 'Tiếp tục bộ bài')}
-              <ArrowRight />
-            </button>
-          ) : (
-            entries.length > 0 &&
-            !missing && (
-              <>
-                <button data-testid="save-live" disabled={busy} onClick={() => void save()}>
-                  <Save />
-                  {tx('Save', 'Lưu')} {entries.length}/{plan.length}
-                </button>
-                <LabExport entries={entries} draftPending={pending} />
-              </>
-            )
-          )}
         </section>
       )}
       {exit && (

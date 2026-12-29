@@ -33,10 +33,12 @@ try {
     await page.evaluate(() => {
       window.fixtureCamera.limitTo30 = true;
     });
-  await click('individual');
   await click('test-horizontal-saccades');
-  assert.equal(await page.locator('video').count(), 0);
-  assert.match(await get('visit-patient').innerText(), /Anonymous|Ẩn danh/);
+  assert.equal(await page.locator('video, details').count(), 0);
+  assert.match(await get('camera-instructions').innerText(), /10 (seconds|giây)/);
+  assert.equal(await page.evaluate(() => window.fixtureCamera.requests.length), 0);
+  assert.equal(await get('visit-patient').count(), 0);
+  assert.doesNotMatch(await page.locator('body').innerText(), /Anonymous|Ẩn danh|[a-f0-9]{8}/i);
   await shot('source-' + (process.argv.includes('--vi') ? 'vi' : 'en'));
   await page.evaluate(() => {
     const log = (window.fixtureCamera.events = []);
@@ -97,12 +99,39 @@ try {
     }
     await get('rate-label')
       .filter({
-        hasText: /Below 120|unverified|Dưới 120|Chưa xác minh|Limited tracking|phân tích thấp/,
+        hasText:
+          /below target|not verified|chưa đủ nhanh|Chưa xác minh|Limited tracking|còn hạn chế/,
       })
       .waitFor();
-    assert.match(await get('capture-patient').innerText(), /Anonymous|Ẩn danh/);
+    assert.equal(await get('capture-patient').count(), 0);
+    assert.doesNotMatch(await page.locator('body').innerText(), /Anonymous|Ẩn danh|[a-f0-9]{8}/i);
     assert.match(await get('camera-source').innerText(), /Both eyes|Hai mắt/);
+    assert.equal(await page.locator('details, .camera-timing').count(), 0);
+    assert.doesNotMatch(await page.locator('main').innerText(), /FPS|[·•●]/);
     await shot('eyes-' + width);
+    if (width === 390) {
+      await click('alignment-options');
+      await get('mirrored-source').check();
+      await get('mirrored-source').uncheck();
+      await page.keyboard.press('Escape');
+      await get('alignment-options').waitFor();
+      assert.ok(await get('alignment-options').evaluate((el) => el === document.activeElement));
+      await click('preview-timing');
+      assert.match(await page.locator('.camera-timing').innerText(), /120 FPS/);
+      await click('run-probe');
+      await get('probe-progress').waitFor();
+      await click('back-to-alignment');
+      await get('eye-confirm').waitFor();
+      assert.ok(!(await get('eye-confirm').isChecked()));
+      await click('preview-timing');
+      assert.equal(await get('probe-progress').count(), 0);
+      assert.equal(await get('probe-result').count(), 0);
+      await page.keyboard.press('Escape');
+      await get('hint')
+        .filter({ hasText: /Tracking|Đang theo dõi/ })
+        .waitFor();
+      assert.ok(await get('preview-timing').evaluate((el) => el === document.activeElement));
+    }
     await get('eye-confirm').check();
     await click('calibrate');
     await get('alignment').waitFor();
@@ -183,7 +212,6 @@ try {
   await click('person-tests');
   const calls = () => page.evaluate(() => window.fixtureCamera.requests.length);
   const before = await calls();
-  await click('individual');
   await click('test-horizontal-saccades');
   assert.equal(before, await calls());
   assert.match(await get('visit-patient').innerText(), /MA-026/);
@@ -210,7 +238,7 @@ try {
   await click('close-camera');
   await get('start').waitFor();
   assert(await stopped(t));
-  await get('facing').selectOption('environment');
+  await get('facing-environment').check();
   await click('start');
   await get('hint')
     .filter({ hasText: /Tracking|Đang theo dõi/ })
@@ -230,7 +258,7 @@ try {
   }
   await get('rate-label')
     .filter({
-      hasText: /Below 120|unverified|Dưới 120|Chưa xác minh|Limited tracking|phân tích thấp/,
+      hasText: /below target|not verified|chưa đủ nhanh|Chưa xác minh|Limited tracking|còn hạn chế/,
     })
     .waitFor();
   await shot('eyes-named');

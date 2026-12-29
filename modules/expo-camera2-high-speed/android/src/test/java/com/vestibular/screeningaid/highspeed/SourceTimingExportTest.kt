@@ -6,7 +6,7 @@ import org.junit.Test
 
 class SourceTimingExportTest {
   private val summary = mapOf<String, Any?>(
-    "format" to "vestibular-source-timing-1", "mode" to "rear-1280x720-240", "build" to "0.5.0-25",
+    "format" to "vestibular-source-timing-1", "mode" to "rear-1280x720-240", "build" to "0.5.1-26",
     "elapsedMs" to 10001.5, "callbackClock" to "realtime", "camera2Reported" to null,
     "callbackArrival" to null, "encoded" to null, "thermalBefore" to null, "thermalAfter" to 1,
     "decoded" to mapOf("count" to 2100, "spanMs" to 9999, "rate" to 210.1,

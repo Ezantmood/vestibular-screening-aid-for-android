@@ -32,6 +32,30 @@ async function setupCamera() {
   await hint('Tracking');
   await get('eye-confirm').check();
 }
+async function interruptLastCountdown() {
+  await get('check-summary').waitFor({ timeout: 65000 });
+  if (await get('allow-relative').count()) await get('allow-relative').check();
+  await tapWhenReady(t, 'begin-live');
+  await setInput(t, 'lost');
+  await get('camera-error').filter({ hasText: 'lost during the countdown' }).waitFor();
+  assert.ok(await stopped(t));
+  assert.equal(await get('lab-result').count(), 0);
+  assert.equal(await get('save-pdf').count(), 0);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await click('drafts');
+  assert.match(await get('resume-draft').innerText(), /5\s*\/\s*6/);
+  await click('resume-draft');
+  assert.match(await get('slot-okn').innerText(), /Not started/);
+  for (const completed of tests.slice(0, -1)) {
+    await click('slot-' + completed);
+    assert.equal(await get('trial-note').inputValue(), 'Trial only ' + completed);
+    await page.locator('.back').click();
+  }
+  await click('resume-live');
+  await get('start').waitFor();
+  assert.match(await page.locator('h1').innerText(), /OKN/);
+  console.log(t.name, 'Lost OKN countdown, restored only five completed trials and their notes.');
+}
 try {
   await installDrawnLandmarks(t);
   await cameraFixture(t);
@@ -132,6 +156,7 @@ try {
     if (id === 'horizontal-saccades') {
       await click('alignment-options');
       await get('full-check').check();
+      await click('confirm-alignment');
     }
     if (id === 'anti-saccade') {
       await setInput(t, 'lost');
@@ -142,6 +167,13 @@ try {
     }
     await tapWhenReady(t, 'calibrate');
     await get('alignment').waitFor();
+    if (id === 'okn' && process.argv.includes('--recover')) {
+      // Exercise a second, intentional interruption without retrying unexpected failures.
+      await interruptLastCountdown();
+      await setupCamera();
+      await tapWhenReady(t, 'calibrate');
+      await get('alignment').waitFor();
+    }
     await expectTrial(t, true);
     console.log(t.name, id, 'low-rate trial completed');
     await t.fill('trial-note', 'Trial only ' + id);
@@ -152,10 +184,11 @@ try {
   assert.match(await get('save-live').innerText(), /6\s*\/\s*6/);
   const [trialDownload] = await Promise.all([
     page.waitForEvent('download', { timeout: 85000 }),
-    click('export'),
+    click('save-pdf'),
   ]);
   await trialDownload.saveAs(t.output + '/trial-battery.pdf');
-  await click('save-live');
+  assert.equal(await get('include-set').isChecked(), true);
+  await page.locator('a.open-pdf').waitFor();
   await get('save-live').waitFor({ state: 'detached' });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await get('create').waitFor();
@@ -176,9 +209,11 @@ try {
     await click('slot-' + id);
     await get('lab-result').waitFor();
     assert.equal(await get('trial-note').inputValue(), 'NoteOnlyOnDevice ' + id);
+    await click('result-details');
     assert.match(await get('rate-result').innerText(), /frame checks passed/i);
     if (id === 'horizontal-saccades')
-      assert.match(await get('lab-result').innerText(), /Checked screen mapping/);
+      assert.match(await get('result-facts').innerText(), /Checked screen mapping/);
+    await page.keyboard.press('Escape');
     await t.fill('trial-note', 'Updated ' + id);
     await get('checkpoint').filter({ hasText: 'Draft saved' }).waitFor({ timeout: 15000 });
     await click('next-live');
@@ -190,7 +225,10 @@ try {
   }
   await shot('series-before');
   await click('slot-smooth-pursuit');
+  await click('result-details');
   const readings = await page.locator('[data-metric]').allInnerTexts();
+  assert.ok(readings.length);
+  await page.keyboard.press('Escape');
   await click('retake-live');
   await setupCamera();
   await tapWhenReady(t, 'calibrate');
@@ -198,19 +236,25 @@ try {
   await interruptClock(t, 2000);
   assert.match(await get('camera-error').innerText(), /prior result and note/);
   await page.locator('.back').click();
+  assert.match(await get('slot-smooth-pursuit').innerText(), /Earlier result/);
+  assert.doesNotMatch(await get('slot-okn').innerText(), /Earlier result/);
   await click('slot-smooth-pursuit');
+  assert.match(await get('kept-previous').innerText(), /earlier result and note/);
   assert.equal(await get('trial-note').inputValue(), 'Updated smooth-pursuit');
+  await click('result-details');
   assert.deepEqual(await page.locator('[data-metric]').allInnerTexts(), readings);
+  await page.keyboard.press('Escape');
   await click('next-live');
   await get('save-live').waitFor();
   assert.match(await get('save-live').innerText(), /6\s*\/\s*6/);
   await shot('series-complete');
   const [download] = await Promise.all([
     page.waitForEvent('download', { timeout: 85000 }),
-    click('export'),
+    click('save-pdf'),
   ]);
   await download.saveAs(t.output + '/set-live.pdf');
-  await click('save-live');
+  assert.equal(await get('include-set').isChecked(), true);
+  await page.locator('a.open-pdf').waitFor();
   await get('save-live').waitFor({ state: 'detached' });
   await page.reload({ waitUntil: 'domcontentloaded' });
   await click('tab-history');
