@@ -37,7 +37,7 @@ native.startPreviewRecording=async seconds=>{
 setInterval(()=>{
  if(lab.signal==='frozen-camera')return;
  const ok=lab.signal==='face';
- window.frame?.({frameSequence:++seq,sampleAgeMs:15,sampleStatus:lab.signal,faceFound:ok,
+ window.frame?.({frameSequence:++seq,sampleAgeMs:lab.age??15,sampleStatus:lab.signal,faceFound:ok,
  faceLeft:.1,faceRight:.9,faceTop:.16,faceBottom:.84,dark:false,leftEyeLandmark:ok,rightEyeLandmark:ok,
  leftPupilX:ok?.61:null,leftPupilY:ok?.42:null,rightPupilX:ok?.39:null,rightPupilY:ok?.42:null,
  leftEyeOpenProb:null,rightEyeOpenProb:null});
@@ -218,9 +218,13 @@ try {
       await set({ signal: 'detector-error' });
       await page.waitForTimeout(7700);
       assert.equal((await read()).closed, 0);
+      // Distinct images with a lagging detector prove camera activity only.
+      await set({ signal: 'face', age: 650 });
+      await page.waitForTimeout(7800);
+      assert.equal((await read()).closed, 0);
       assert.equal((await read()).recorded, 0);
       assert.ok(await get('gaze-target').isVisible());
-      await set({ signal: 'face' });
+      await set({ signal: 'face', age: 15 });
       await page.waitForFunction(() => window.lab.dots.length >= 4, null, { timeout: 22000 });
       const first = await read();
       assert.equal(first.interval, 100);

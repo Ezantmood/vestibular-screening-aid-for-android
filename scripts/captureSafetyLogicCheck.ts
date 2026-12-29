@@ -126,6 +126,22 @@ async function check() {
     leftEyeOpenProb: null,
     rightEyeOpenProb: null,
   });
+  const slow = new LiveAlignment();
+  slow.open(false);
+  for (let i = 1; i <= 4; i++) slow.observe(live(i), i * 100);
+  assert.equal(slow.available(400), 'both');
+  // A result captured before the last good image revokes readiness, even
+  // if the old observation would otherwise still look recent.
+  slow.observe({ ...live(5), sampleAgeMs: 650 }, 500);
+  assert.equal(slow.available(500), null);
+  assert.equal(slow.lastImageTime, 350);
+  for (let i = 6; i < 100; i++) {
+    slow.observe({ ...live(i), sampleAgeMs: 650 }, i * 100);
+    assert.equal(slow.available(i * 100), null);
+  }
+  assert.equal(slow.lastImageTime, 9250);
+  for (let i = 100; i < 104; i++) slow.observe(live(i), i * 100);
+  assert.equal(slow.available(10300), 'both');
   assert.equal(visibleSide(live(1, true, false), true), 'right');
   assert.equal(visibleSide(live(1, true, false), false), 'left');
   assert.equal(visibleSide(live(1, false, true), true), 'left');
@@ -146,6 +162,11 @@ async function check() {
   assert.equal(guide.ready(1401), false);
   guide.observe({ ...live(11), sampleAgeMs: 600 }, 1600);
   assert.equal(guide.available(1600), null);
+  assert.equal(guide.lastImageTime, 1000);
+  assert.equal(guide.hint(1600), 'WAIT');
+  // A delayed duplicate must not move the camera heartbeat to receipt time.
+  guide.observe({ ...live(11), sampleAgeMs: 50 }, 1610);
+  assert.equal(guide.lastImageTime, 1000);
   guide.observe({ ...live(12), dark: true }, 1700);
   assert.equal(guide.hint(1700), 'DARK');
   guide.observe({ ...live(13), faceFound: false, sampleStatus: 'no-face' }, 1800);

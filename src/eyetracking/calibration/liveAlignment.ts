@@ -68,11 +68,15 @@ export class LiveAlignment {
     }
     if (this.blocked || !Number.isSafeInteger(id) || id! <= this.sequence) return;
     this.sequence = id!;
-    if (age === undefined || !Number.isFinite(age) || age < 0 || age > MAX_SAMPLE_MS) {
+    const timestamped =
+      age !== undefined && Number.isFinite(age) && age >= 0 && Number.isFinite(now);
+    const usable = timestamped && age <= MAX_SAMPLE_MS && sample.sampleStatus !== 'detector-error';
+    if (!usable) {
       this.count = 0;
+      this.latestSide = null;
       this.reason = 'WAIT';
-      return;
     }
+    if (!timestamped) return;
     const imageTime = now - age;
     if (imageTime <= this.minimumTime || imageTime <= this.lastImage) return;
     if (
@@ -82,14 +86,9 @@ export class LiveAlignment {
     )
       return;
     this.lastImage = imageTime;
-    if (sample.sampleStatus === 'detector-error') {
-      // A new camera image can arrive without a usable detector result.
-      // It keeps the stream alive but cannot authorize or extend a hold.
-      this.count = 0;
-      this.latestSide = null;
-      this.reason = 'WAIT';
-      return;
-    }
+    // This distinct image is evidence only of camera activity at the
+    // original image time. Slow or failed detections cannot start a hold.
+    if (!usable) return;
     const side = visibleSide(sample, this.mirrored);
     const framing = classifyFramingState(sample, CALIBRATION_FRAMING_GATES, false);
     const box =
