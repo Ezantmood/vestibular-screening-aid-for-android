@@ -333,7 +333,7 @@ export default function PupilValidationScreen() {
         <CameraImageGallery
           key={run.detectorId}
           paths={run.batch?.overlayPaths ?? []}
-          title={'Ảnh kiểm tra · ' + run.detectorId}
+          title={'Ảnh kiểm tra | ' + run.detectorId}
         />
       ))}
       {(capture !== null || runs.length > 0) && (

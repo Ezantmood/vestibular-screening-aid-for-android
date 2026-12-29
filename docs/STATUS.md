@@ -2,14 +2,14 @@
 
 ## Android and browser review
 
-The 0.5.1 trial build retains a browser target of 120 received
+The 0.5.2 trial build retains a browser target of 120 received
 frames per second. Keep the original Android FR-17 target (240 fps) separate.
 Neither configured frame rates nor simulation prove camera performance.
 Use fictional records or anonymous camera trials only.
 Phases 09 and 10 remain open. See the [hospital evaluation plan](ROADMAP.md#hospital-evaluation)
 for the evidence and review needed before any patient use.
 
-Version 0.5.1 keeps independent capture checks and enables unscored, real-camera
+Version 0.5.2 keeps independent capture checks and enables unscored, real-camera
 trials on Web and Android when FPS is low or the source is unverified. Both use
 teal controls and Be Vietnam Pro. Web places record lookup and anonymous trials
 first. Live and replay eye markers share a light teal outline. Trial results
@@ -29,7 +29,7 @@ sites and their PDF charts. Custom clinic logos are preserved.
 Android UI phase 4 and B + C revisions 1–5 are approved. Find records
 lists permitted active records, filters by name or ID and opens history inline.
 New records start with name and birth date. Detail and review retain identity.
-Six collapsed guides and a separate NPC have playback and manual steps.
+All six guides and the separate NPC open directly with playback and manual steps.
 Front alignment and a separately started 10 s rear sample stay outside records
 and PDF. Unconfirmed deletion blocks retry and export.
 
@@ -38,7 +38,10 @@ reduced motion, data controls, permissions, activity and feedback. Navigation
 and save sounds are independent per account and default to off. Camera entry,
 controls, timing export and exit stay silent.
 
-Browse visits inline and filter history by trial ID, record type or notes. Legacy unverified visits retain their original notes without metrics or PDF.
+Android shows the outcome and limitations first. View details opens metrics
+and charts. Search history by test, record, date, time or a PDF reference.
+Trial IDs appear only in the PDF. Print and share use saved records and notes.
+Legacy unverified visits retain their original notes without metrics or PDF.
 The editor checks duplicate records, keeps drafts on failure and refuses stale
 writes. Deletion offers an immediate undo and the existing 30-day recovery.
 
@@ -270,7 +273,7 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 
 ## Android clinician build
 
-**0.5.1, code 26.** Android 13+ ARM64 only. The clinician build uses the
+**0.5.2, code 27.** Android 13+ ARM64 only. The clinician build uses the
 0.4.2 signing lineage with a proof of rotation from 0.4.1. A physical, data-preserving
 upgrade still needs owner confirmation. Use only fictional records. From Settings open
 **Camera check**. The front camera may align eyes. To test a Redmi Note 13 Pro
@@ -345,7 +348,7 @@ full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
 On the Redmi, the owner must first verify a data-preserving upgrade of the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.1-beta.1).
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.2-beta.1).
 Do not uninstall to resolve a signature or vault error. Stop on any evidence
 of record loss. Confirm the technical camera behavior, local cleanup after
 backgrounding, large text and TalkBack. The independent source, Web reception,

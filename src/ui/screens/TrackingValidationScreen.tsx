@@ -384,7 +384,7 @@ export default function TrackingValidationScreen() {
         <CameraImageGallery
           key={run.condition}
           paths={run.overlayPaths}
-          title={'Ảnh kiểm tra · ' + cameraConditionName(run.condition)}
+          title={'Ảnh kiểm tra | ' + cameraConditionName(run.condition)}
         />
       ))}
       {runs.length > 0 && (

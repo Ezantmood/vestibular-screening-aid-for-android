@@ -15,13 +15,13 @@ export function modeName(mode: FixedMode, lang: 'en' | 'vi' = 'vi'): string {
           ? 'Camera sau'
           : 'Rear camera'
         : 'Camera ' + mode.cameraId) +
-    ' · ' +
+    ' | ' +
     (mode.height === 1080
       ? '1080p'
       : mode.height === 720
         ? '720p'
         : mode.width + '×' + mode.height) +
-    ' · ' +
+    ' | ' +
     (mode.fpsMin !== mode.fpsMax ? mode.fpsMin + '–' : '') +
     mode.fpsMax +
     ' fps'
@@ -95,8 +95,8 @@ export default function CameraModePicker({
                 >
                   <Text style={styles.title}>{modeName(entry, lang)}</Text>
                   <Text style={styles.note}>
-                    {selectedIndex === index ? (vi ? 'Đang chọn · ' : 'Selected · ') : ''}
-                    {entry.width}×{entry.height} · Camera {entry.cameraId}
+                    {selectedIndex === index ? (vi ? 'Đang chọn | ' : 'Selected | ') : ''}
+                    {entry.width}×{entry.height} | Camera {entry.cameraId}
                   </Text>
                 </Pressable>
               ))}

@@ -111,9 +111,7 @@ async function check(browser, lang, scale) {
     await click('session-row');
     await ready('visit-note-empty');
     assert.doesNotMatch(await text(), /98491|do-not-display|Example note|Ghi chú mẫu/);
-    await click('visit-lock-info');
-    await ready('visit-explanation');
-    assert.match(await get('visit-explanation').innerText(), /240/);
+    assert.match(await get('native-legacy').innerText(), /240/);
     assert.equal(await page.getByRole('button', { name: /PDF|Share|Chia sẻ/ }).count(), 0);
     await layout('visit');
     await keyBack();

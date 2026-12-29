@@ -6,6 +6,8 @@ import {
   nativeTrialSource,
   trialLegend,
   trialEvidence,
+  trialEyes,
+  trialReason,
   requiresNativeMeasurement,
 } from '../../clinic/nativeMeasurement';
 import SourceCheck from './SourceCheck';
@@ -30,7 +32,13 @@ import { Guide, GuideDetail } from './Guide';
 import { Records, patientDescription } from './Records';
 import { RecordEditor } from './RecordEditor';
 import { RecordDetails, DeletedRecords, RecordNotice } from './RecordDetails';
-import { RecordHistory, InlineHistory, EarlierVisit, initialHistory } from './RecordHistory';
+import {
+  RecordHistory,
+  InlineHistory,
+  EarlierVisit,
+  initialHistory,
+  dateText,
+} from './RecordHistory';
 import { Note } from './SettingControls';
 import {
   displayBirthDate,
@@ -217,8 +225,7 @@ export default function ClinicApp() {
   const { reset: resetScreen } = navigation;
   const { width, height, fontScale } = useWindowDimensions();
   const compact = width / fontScale < 285 || height / fontScale < 485;
-  const [expandedGuide, setExpandedGuide] = useState(false);
-  const [searchTrialId, setSearchTrialId] = useState('');
+  const [historyQuery, setHistoryQuery] = useState('');
   const [trialFilter, setTrialFilter] = useState<'anonymous' | 'profile' | 'all'>('anonymous');
   const [historyView, setHistoryView] = useState(initialHistory);
   const [changedId, setChangedId] = useState<string | null>(null);
@@ -240,7 +247,7 @@ export default function ClinicApp() {
   const [picked, setPicked] = useState<ClinicTestId[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [outcomes, setOutcomes] = useState<BatteryOutcomes>({});
-  const [savingBattery, setSavingBattery] = useState(false);
+  const [savingResult, setSavingResult] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [npcInput, setNpcInput] = useState('');
   const [note, setNote] = useState('');
@@ -345,7 +352,7 @@ export default function ClinicApp() {
     if (writingRecord.current) return;
     setBanner(null);
     setChangedId(null);
-    if (next.id === 'history') setSearchTrialId('');
+    if (next.id === 'history') setHistoryQuery('');
     if (next.id === 'history' || next.id === 'patient') setHistoryView(initialHistory);
     if (next.id === 'source-check' || requiresNativeMeasurement(next.id)) sounds.stop();
     else sounds.play('navigationSound');
@@ -786,8 +793,8 @@ export default function ClinicApp() {
   }
 
   async function storeAttempts(attempts: ExamSession[]) {
-    if (!canMeasure || !attempts.length || !attempts.every(canReviewNative)) return false;
-    await commit((data) => {
+    if (!canMeasure || !attempts.length || !attempts.every(canReviewNative)) return null;
+    const saved = await commit((data) => {
       if (!signedIn.current || !uid || !data.profiles.some((p) => p.uid === uid))
         throw new Error('Signed out');
       const items = attempts.map((entry) => {
@@ -797,10 +804,14 @@ export default function ClinicApp() {
       });
       data.sessions = mergeRecordedSessions(data.sessions, items);
     });
-    return true;
+    return attempts.map((attempt) => {
+      const entry = saved.sessions.find((s) => s.id === attempt.id);
+      if (!entry || entry.clinicianNote !== attempt.clinicianNote) throw new RecordChanged();
+      return entry;
+    });
   }
 
-  async function saveResult() {
+  async function saveResult(print = false) {
     if (!uid || !draft || !pending || settings.demoMode || pending.savedId || writingResult.current)
       return;
     writingResult.current = true;
@@ -811,18 +822,22 @@ export default function ClinicApp() {
       return;
     }
     const id = session.id;
+    setSavingResult(true);
     try {
-      if (!(await storeAttempts([session]))) {
+      const saved = await storeAttempts([session]);
+      if (!saved) {
         setBanner(t(lang, 'failed'));
         return;
       }
       setPending({ ...measured, savedId: id });
       setBanner(t(lang, 'saved'));
       confirmSave();
+      if (print && signedIn.current) await exportPdf('print', saved);
     } catch {
       setBanner(t(lang, 'failed'));
     } finally {
       writingResult.current = false;
+      setSavingResult(false);
     }
   }
 
@@ -839,6 +854,7 @@ export default function ClinicApp() {
       return;
     }
     writingResult.current = true;
+    setSavingResult(true);
     try {
       await commit((data) => {
         const target = noteTarget(data, uid, original);
@@ -852,6 +868,7 @@ export default function ClinicApp() {
       setBanner(t(lang, 'failed'));
     } finally {
       writingResult.current = false;
+      setSavingResult(false);
     }
   }
 
@@ -890,15 +907,14 @@ export default function ClinicApp() {
     };
   }
 
-  async function exportPdf(action: 'print' | 'share', reportSessions?: readonly ExamSession[]) {
-    const session = reportSessions?.[0] ?? buildPreview();
+  async function exportPdf(action: 'print' | 'share', reportSessions: readonly ExamSession[]) {
+    const session = reportSessions[0];
     if (
       !session ||
       !uid ||
       settings.demoMode ||
       pdfBusy ||
-      !canReviewNative(session) ||
-      reportSessions?.some((entry) => !canReviewNative(entry))
+      reportSessions.some((entry) => !canReviewNative(entry))
     )
       return;
     setPdfBusy(true);
@@ -916,25 +932,27 @@ export default function ClinicApp() {
         (session.patientId === null && session.ownerUid !== uid)
       )
         throw new RecordChanged();
-      for (const entry of reportSessions ?? [session]) {
+      const confirmed = reportSessions.map((entry) => {
         const saved = data.sessions.find((s) => s.id === entry.id);
         if (
-          (screen.id === 'replay' || saved) &&
-          (!saved ||
-            !canReviewNative(saved) ||
-            saved.testId !== entry.testId ||
-            saved.patientId !== entry.patientId ||
-            saved.ownerUid !== entry.ownerUid ||
-            saved.clinicianNote !== entry.clinicianNote)
+          !saved ||
+          !canReviewNative(saved) ||
+          saved.testId !== entry.testId ||
+          saved.patientId !== entry.patientId ||
+          saved.ownerUid !== entry.ownerUid ||
+          saved.batteryId !== entry.batteryId ||
+          saved.createdAt !== entry.createdAt ||
+          saved.clinicianNote !== entry.clinicianNote
         )
           throw new RecordChanged();
-      }
+        return saved;
+      });
       const html = reportHtml({
         profile: actor,
         patient,
-        session,
+        session: confirmed[0],
         lang,
-        additionalSessions: reportSessions?.slice(1),
+        additionalSessions: confirmed.slice(1),
         disclaimer: `${t(lang, 'screening')} ${t(lang, 'normLegend')}`,
         logoDataUri: await clinicLogoDataUri(uid),
       });
@@ -1048,7 +1066,7 @@ export default function ClinicApp() {
     repeatTest();
   }
 
-  async function saveBattery() {
+  async function saveBattery(print = false) {
     const battery = currentBattery();
     if (
       settings.demoMode ||
@@ -1058,19 +1076,21 @@ export default function ClinicApp() {
     )
       return;
     writingResult.current = true;
-    setSavingBattery(true);
+    setSavingResult(true);
     try {
-      if (!(await storeAttempts(battery))) {
+      const saved = await storeAttempts(battery);
+      if (!saved) {
         setBanner(t(lang, 'failed'));
         return;
       }
       setBanner(t(lang, 'saved'));
       confirmSave();
+      if (print && signedIn.current) await exportPdf('print', saved);
     } catch {
       setBanner(t(lang, 'failed'));
     } finally {
       writingResult.current = false;
-      setSavingBattery(false);
+      setSavingResult(false);
     }
   }
 
@@ -1136,7 +1156,24 @@ export default function ClinicApp() {
   function openVisit(session: ExamSession) {
     go({ id: 'replay', sessionId: session.id, patientId: session.patientId }, session.id);
   }
+  function identity(patient?: Patient) {
+    return patient
+      ? [patient.name, patient.externalId || displayBirthDate(patient.birthDate, lang)]
+          .filter(Boolean)
+          .join(' | ')
+      : t(lang, 'anonymousPatient');
+  }
+  function visitIdentity(item: ExamSession) {
+    return identity(patients.find((p) => p.id === item.patientId));
+  }
   function visitList(history: ExamSession[], anonymous = false) {
+    if (screen.id === 'history' && historyQuery.trim() && !history.length) {
+      return (
+        <Text style={styles.body} accessibilityLiveRegion="polite">
+          {vi ? 'Không tìm thấy lượt phù hợp.' : 'No matching visits.'}
+        </Text>
+      );
+    }
     return (
       <RecordHistory
         history={history}
@@ -1145,16 +1182,7 @@ export default function ClinicApp() {
         view={historyView}
         change={setHistoryView}
         anonymous={anonymous}
-        identify={
-          screen.id === 'history'
-            ? (item) => {
-                const p = patients.find((x) => x.id === item.patientId);
-                return p
-                  ? [p.name, p.externalId || p.birthDate].filter(Boolean).join(' · ')
-                  : t(lang, 'anonymousPatient');
-              }
-            : undefined
-        }
+        identify={screen.id === 'history' ? visitIdentity : undefined}
       />
     );
   }
@@ -1174,12 +1202,6 @@ export default function ClinicApp() {
       <Guide
         lang={lang}
         notice={measurementNotice}
-        expanded={expandedGuide}
-        reveal={navigation.reveal}
-        toggle={() => {
-          sounds.play('navigationSound');
-          setExpandedGuide(!expandedGuide);
-        }}
         illustrate={(testId) => go({ id: 'guide-detail', testId }, 'guide-' + testId)}
       />
     );
@@ -1251,10 +1273,7 @@ export default function ClinicApp() {
           <Shortcut
             title={t(lang, 'instructions')}
             testID="home-guide"
-            onPress={() => {
-              setExpandedGuide(false);
-              go({ id: 'tutorial' }, 'home-guide');
-            }}
+            onPress={() => go({ id: 'tutorial' }, 'home-guide')}
           />
           {!settings.demoMode && (
             <Shortcut
@@ -1273,7 +1292,12 @@ export default function ClinicApp() {
     );
   } else if (screen.id === 'history' && !settings.demoMode) {
     title = historyTitle;
-    const term = searchTrialId.trim().toLowerCase();
+    const term = historyQuery.trim().toLowerCase();
+    const matchesCode = (item: ExamSession, code: string) =>
+      !!item.trial && item.id.slice(-8).toLowerCase() === code;
+    const isReference = (code: string) =>
+      code.length === 8 && sessions.some((item) => matchesCode(item, code));
+    const pdfFilter = isReference(term);
     const withRecords = sessions.filter((s) => s.patientId !== null && canReviewNative(s));
     const history =
       trialFilter === 'profile'
@@ -1309,26 +1333,44 @@ export default function ClinicApp() {
             }}
           />
         </View>
-        {canMeasure && settings.lastCalibration && (
-          <Text style={styles.body}>
-            {t(lang, 'calibrationRecorded')} {resultDate(settings.lastCalibration.recordedAt, lang)}
-          </Text>
-        )}
         {sessions.some((s) => s.trial) && (
           <Field
-            label={vi ? 'Tìm theo mã lượt thử' : 'Find by trial ID'}
-            testID="history-id"
-            maxLength={8}
-            value={searchTrialId}
+            label={vi ? 'Tìm trong lịch sử' : 'Search history'}
+            placeholder={
+              vi ? 'Tên bài, hồ sơ, ngày giờ hoặc mã PDF' : 'Test, record, date, time or PDF code'
+            }
+            testID="history-search"
+            value={pdfFilter ? '' : historyQuery}
             onChangeText={(value) => {
-              setSearchTrialId(value);
+              const code = value.trim().toLowerCase();
+              if (isReference(code)) setTrialFilter('all');
+              setHistoryQuery(value);
+              setHistoryView(initialHistory);
+            }}
+          />
+        )}
+        {pdfFilter && (
+          <CameraButton
+            tone="secondary"
+            testID="clear-reference"
+            title={vi ? 'Bỏ lọc theo PDF' : 'Clear PDF filter'}
+            onPress={() => {
+              setHistoryQuery('');
               setHistoryView(initialHistory);
             }}
           />
         )}
         {visitList(
           term
-            ? history.filter((item) => item.trial && item.id.slice(-8).toLowerCase().includes(term))
+            ? history.filter((item) =>
+                pdfFilter
+                  ? matchesCode(item, term)
+                  : [
+                      testInfo(lang, item.testId).title,
+                      visitIdentity(item),
+                      dateText(item, lang, true),
+                    ].some((value) => value.toLowerCase().includes(term)),
+              )
             : history,
           trialFilter === 'anonymous',
         )}
@@ -1443,13 +1485,7 @@ export default function ClinicApp() {
         <Text style={styles.title} testID="trial-setup">
           {t(lang, 'tests')}
         </Text>
-        <Text style={styles.body}>
-          {screen.anonymous
-            ? t(lang, 'anonymousPatient')
-            : patients
-                .filter((p) => p.id === screen.patientId)
-                .map((p) => [p.name, p.externalId || p.birthDate].join(' · '))}
-        </Text>
+        <Text style={styles.body}>{identity(patients.find((p) => p.id === screen.patientId))}</Text>
         <Text style={styles.body}>{t(lang, 'durationNote')}</Text>
         <Text style={styles.body}>{measurementNotice}</Text>
         {settings.demoMode && <Text style={styles.warn}>{t(lang, 'demoOn')}</Text>}
@@ -1487,14 +1523,15 @@ export default function ClinicApp() {
     body = (
       <View style={styles.stack}>
         <Text style={styles.title}>{info.title}</Text>
-        <TargetSketch key={currentTest} test={currentTest} lang={lang} label={info.look} />
         {draft && draft.tests.length > 1 && (
           <Text style={styles.body}>
             {draft.index + 1}/{draft.tests.length}
           </Text>
         )}
-        <Text style={styles.body}>{info.steps}</Text>
-        <Text style={styles.body}>{info.look}</Text>
+        <Text style={styles.body}>
+          {currentTest === 'npc' ? info.steps + ' ' + info.look : info.look}
+        </Text>
+        <TargetSketch key={currentTest} test={currentTest} lang={lang} label={info.look} />
         <Text style={styles.body}>
           {vi
             ? 'Chỉ dùng hồ sơ giả. Tiếp tục là đồng ý ghi hình trên máy, không thu âm. Video tự xóa khi rời kết quả, chuyển ứng dụng hoặc sau 2 phút. Dừng nếu khó chịu.'
@@ -1565,8 +1602,8 @@ export default function ClinicApp() {
               ? t(lang, 'anonymousPatient')
               : patients.find((p) => p.id === draft.patientId)?.externalId ||
                 patients.find((p) => p.id === draft.patientId)?.name) +
-              ' · ' +
-              attemptId.slice(-8)}
+              ' | ' +
+              (vi ? 'Đo thử' : 'Trial')}
           </Text>
         )}
         <CalibrationScreen
@@ -1598,7 +1635,6 @@ export default function ClinicApp() {
           keepReview={!settings.demoMode}
           testCalibration={testCalibration}
           trialMode={trialMode}
-          trialId={attemptId}
           lang={lang}
           onComplete={onEyeComplete}
           onAnalysisFailure={onAnalysisFailure}
@@ -1614,7 +1650,6 @@ export default function ClinicApp() {
         group={settings.normGroup}
         testCalibration={testCalibration}
         trialMode={trialMode}
-        trialId={attemptId}
         keepReview={!settings.demoMode}
         onDone={onExtended}
         diagnostics={role === 'admin'}
@@ -1623,6 +1658,7 @@ export default function ClinicApp() {
     );
   } else if (screen.id === 'report' && pending) {
     const session = buildPreview();
+    const dirtyNote = !!pending.savedId && note !== session?.clinicianNote;
     const retained = !!(session?.batteryId && keepPrevious(outcomes[session.testId], session));
     const rulerRequired =
       pending.testId === 'npc' &&
@@ -1632,19 +1668,29 @@ export default function ClinicApp() {
     const patient = patients.find((item) => item.id === session?.patientId);
     body = (
       <View style={styles.stack}>
-        {session && <ResultDetails session={session} lang={lang} patientName={patient?.name} />}
+        {session && (
+          <ResultDetails
+            session={session}
+            lang={lang}
+            key={session.id}
+            patientName={identity(patient)}
+            diagnostics={
+              role === 'admin' && pending?.attemptId === session.id
+                ? pending.eyeDiagnostics
+                : undefined
+            }
+          />
+        )}
         {pending.notice && <Text style={styles.warn}>{pending.notice}</Text>}
         {retained && <Text style={styles.warn}>{previousKept}</Text>}
         {recordingReview()}
-        {role === 'admin' && pending.eyeDiagnostics && (
-          <EyeSignalDetails audit={pending.eyeDiagnostics} lang={lang} />
-        )}
         {!settings.demoMode && (
           <>
             {pending.testId === 'npc' && pending.quality !== 'INVALID' && !pending.savedId && (
               <Field
                 label={t(lang, 'npcCm')}
                 value={npcInput}
+                editable={!savingResult}
                 onChangeText={setNpcInput}
                 keyboardType="decimal-pad"
               />
@@ -1657,48 +1703,71 @@ export default function ClinicApp() {
               </Text>
             )}
             {!retained && (
-              <Field label={t(lang, 'note')} value={note} multiline onChangeText={setNote} />
-            )}
-            {!pending.savedId ? (
-              <CameraButton
-                title={t(lang, 'saveResult')}
-                disabled={rulerRequired || retained}
-                onPress={() => void saveResult()}
+              <Field
+                label={t(lang, 'note')}
+                value={note}
+                multiline
+                editable={!savingResult && !pdfBusy}
+                onChangeText={(value) => {
+                  setNote(value);
+                  setBanner(null);
+                }}
               />
-            ) : (
+            )}
+            {!pending.savedId && !retained ? (
+              <>
+                <CameraButton
+                  title={t(lang, 'saveResult')}
+                  disabled={rulerRequired || savingResult}
+                  onPress={() => void saveResult()}
+                />
+                <CameraButton
+                  title={vi ? 'Lưu và xuất PDF' : 'Save and export PDF'}
+                  tone="secondary"
+                  disabled={rulerRequired || savingResult}
+                  onPress={() => void saveResult(true)}
+                />
+              </>
+            ) : dirtyNote ? (
               <CameraButton
                 title={t(lang, 'updateNote')}
-                tone="secondary"
+                disabled={savingResult}
                 onPress={() => void updateNote()}
               />
-            )}
-            <Text style={styles.body}>{t(lang, pending.savedId ? 'saved' : 'notSaved')}</Text>
-            <CameraButton
-              title={pdfBusy ? t(lang, 'makingPdf') : t(lang, 'pdf')}
-              tone="secondary"
-              disabled={pdfBusy || rulerRequired || retained}
-              onPress={() => void exportPdf('print')}
-            />
-            <CameraButton
-              title={t(lang, 'share')}
-              tone="secondary"
-              disabled={pdfBusy || rulerRequired || retained}
-              onPress={() => void exportPdf('share')}
-            />
+            ) : pending.savedId && session ? (
+              <PdfActions
+                lang={lang}
+                busy={pdfBusy || savingResult}
+                onExport={(action) => void exportPdf(action, [session])}
+              />
+            ) : null}
           </>
         )}
         {settings.demoMode && <Text style={styles.body}>{t(lang, 'demoOn')}</Text>}
-        <CameraButton title={t(lang, 'repeat')} tone="secondary" onPress={repeatTest} />
-        <CameraButton
-          title={
-            draft && !draft.retaking && draft.index + 1 < draft.tests.length
-              ? t(lang, 'nextTest')
-              : draft?.batteryId
-                ? t(lang, 'finishBattery')
-                : t(lang, 'done')
-          }
-          onPress={() => nextTest()}
-        />
+        <View style={styles.row}>
+          <View style={styles.half}>
+            <CameraButton
+              title={t(lang, 'repeat')}
+              disabled={savingResult || pdfBusy}
+              tone="secondary"
+              onPress={repeatTest}
+            />
+          </View>
+          <View style={styles.half}>
+            <CameraButton
+              title={
+                draft && !draft.retaking && draft.index + 1 < draft.tests.length
+                  ? t(lang, 'nextTest')
+                  : draft?.batteryId
+                    ? t(lang, 'finishBattery')
+                    : t(lang, 'done')
+              }
+              disabled={savingResult || pdfBusy}
+              tone={!pending.savedId && !draft?.batteryId ? 'secondary' : 'primary'}
+              onPress={() => nextTest()}
+            />
+          </View>
+        </View>
       </View>
     );
   } else if (screen.id === 'battery-summary' && draft) {
@@ -1710,50 +1779,57 @@ export default function ClinicApp() {
         <Text style={styles.title}>{t(lang, 'finishBattery')}</Text>
         <Text style={styles.trial}>{measurementNotice}</Text>
         {settings.demoMode && <Text style={styles.body}>{t(lang, 'demoOn')}</Text>}
+        <Text style={styles.body}>{identity(patients.find((p) => p.id === draft.patientId))}</Text>
+        {!settings.demoMode &&
+          hasCompleted &&
+          (allSaved ? (
+            <PdfActions
+              lang={lang}
+              busy={pdfBusy || savingResult}
+              onExport={(action) => void exportPdf(action, battery)}
+            />
+          ) : (
+            <>
+              <CameraButton
+                title={vi ? 'Lưu bộ đo' : 'Save test set'}
+                disabled={savingResult}
+                onPress={() => void saveBattery()}
+              />
+              <CameraButton
+                title={vi ? 'Lưu và xuất PDF' : 'Save and export PDF'}
+                tone="secondary"
+                disabled={savingResult}
+                onPress={() => void saveBattery(true)}
+              />
+            </>
+          ))}
         {battery.map((session) => (
           <View key={session.testId} style={styles.card}>
             <Pressable
               android_disableSound
               accessibilityRole="button"
+              disabled={savingResult || pdfBusy}
               onPress={() => setScreen({ id: 'battery-item', testId: session.testId })}
             >
               <Text style={styles.cardTitle}>{testInfo(lang, session.testId).title}</Text>
               <Text style={styles.body}>{batteryItemSummary(lang, session)}</Text>
+              {trialReason(session, lang) && (
+                <Text style={styles.caption}>{trialReason(session, lang)}</Text>
+              )}
+              <Text style={styles.detailLink}>{vi ? 'Xem bài' : 'Review test'}</Text>
             </Pressable>
             <CameraButton
               title={t(lang, 'repeat')}
               tone="secondary"
-              disabled={savingBattery || pdfBusy}
+              disabled={savingResult || pdfBusy}
               onPress={() => retakeBatteryItem(session.testId)}
             />
           </View>
         ))}
-        {!settings.demoMode && hasCompleted && (
-          <>
-            {!allSaved && (
-              <CameraButton
-                title={lang === 'vi' ? 'Lưu bộ đo' : 'Save test set'}
-                disabled={savingBattery}
-                onPress={() => void saveBattery()}
-              />
-            )}
-            <CameraButton
-              title={t(lang, 'pdf')}
-              disabled={pdfBusy}
-              onPress={() => void exportPdf('print', battery)}
-            />
-            <CameraButton
-              title={t(lang, 'share')}
-              tone="secondary"
-              disabled={pdfBusy}
-              onPress={() => void exportPdf('share', battery)}
-            />
-          </>
-        )}
         <CameraButton
           title={t(lang, 'done')}
           tone="secondary"
-          disabled={savingBattery || pdfBusy}
+          disabled={savingResult || pdfBusy}
           onPress={() => {
             setPending(null);
             setOutcomes({});
@@ -1770,11 +1846,25 @@ export default function ClinicApp() {
     const patient = patients.find((item) => item.id === session?.patientId);
     body = (
       <View style={styles.stack}>
-        {session && <ResultDetails session={session} lang={lang} patientName={patient?.name} />}
-        {pending?.testId === screen.testId && recordingReview()}
-        {role === 'admin' && pending?.testId === screen.testId && pending.eyeDiagnostics && (
-          <EyeSignalDetails audit={pending.eyeDiagnostics} lang={lang} />
+        {session && (
+          <ResultDetails
+            session={session}
+            lang={lang}
+            key={session.id}
+            patientName={identity(patient)}
+            diagnostics={
+              role === 'admin' && pending?.attemptId === session.id
+                ? pending.eyeDiagnostics
+                : undefined
+            }
+          />
         )}
+        {pending?.testId === screen.testId && recordingReview()}
+        {session?.clinicianNote && sessions.some((entry) => entry.id === session.id) ? (
+          <Text style={styles.body}>
+            {t(lang, 'note')}: {session.clinicianNote}
+          </Text>
+        ) : null}
         {session &&
           !settings.demoMode &&
           session.issue !== 'skipped' &&
@@ -1880,27 +1970,25 @@ export default function ClinicApp() {
           />
         ) : session ? (
           <>
-            <ResultDetails session={session} patientName={patient?.name} lang={lang} />
+            <ResultDetails
+              session={session}
+              key={session.id}
+              patientName={identity(patient)}
+              lang={lang}
+            />
             {session.clinicianNote.length > 0 && (
               <Text style={styles.body}>
                 {t(lang, 'note')}: {session.clinicianNote}
               </Text>
             )}
-            <CameraButton
-              title={t(lang, 'pdf')}
-              tone="secondary"
-              disabled={pdfBusy}
-              onPress={() => void exportPdf('print', [session])}
-            />
-            <CameraButton
-              title={t(lang, 'share')}
-              tone="secondary"
-              disabled={pdfBusy}
-              onPress={() => void exportPdf('share', [session])}
+            <PdfActions
+              lang={lang}
+              busy={pdfBusy || savingResult}
+              onExport={(action) => void exportPdf(action, [session])}
             />
             {battery.length > 1 && battery.every(canReviewNative) && (
               <CameraButton
-                title={t(lang, 'finishBattery') + ' PDF'}
+                title={vi ? 'Chia sẻ PDF cả bộ' : 'Share test set PDF'}
                 tone="secondary"
                 disabled={pdfBusy}
                 onPress={() => void exportPdf('share', battery)}
@@ -2175,81 +2263,180 @@ function Shortcut({
   );
 }
 
+function PdfActions({
+  lang,
+  busy,
+  onExport,
+}: {
+  lang: ClinicSettings['language'];
+  busy: boolean;
+  onExport: (action: 'print' | 'share') => void;
+}) {
+  return (
+    <View style={styles.row}>
+      <View style={styles.half}>
+        <CameraButton
+          title={busy ? t(lang, 'makingPdf') : t(lang, 'pdf')}
+          tone="secondary"
+          disabled={busy}
+          onPress={() => onExport('print')}
+        />
+      </View>
+      <View style={styles.half}>
+        <CameraButton
+          title={t(lang, 'share')}
+          tone="secondary"
+          disabled={busy}
+          onPress={() => onExport('share')}
+        />
+      </View>
+    </View>
+  );
+}
+
 function ResultDetails({
   session,
   lang,
   patientName,
+  diagnostics,
 }: {
   session: ExamSession;
   lang: ClinicSettings['language'];
-  patientName?: string;
+  patientName: string;
+  diagnostics?: EyeDiagnostics;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const vi = lang === 'vi';
   const flag = worstFlag(session.rows.map((row) => row.flag));
+  const rows = session.rows.filter((row) => row.id !== 'npc' && hasMetricValue(row));
+  const reason = trialReason(session, lang);
+  const eyes = trialEyes(session, lang);
   const signal = signalLabel(lang, session);
-  const rows = session.rows.filter(hasMetricValue);
+  const invalid = session.quality === 'INVALID';
+  const skipped = session.issue === 'skipped';
   return (
     <View style={styles.stack}>
-      <Text style={styles.title}>{testInfo(lang, session.testId).title}</Text>
       {session.trial && <Text style={styles.trial}>{trialLegend(lang)}</Text>}
-      <Text style={styles.body}>
-        {patientName ?? t(lang, 'anonymousPatient')} · {session.id.slice(-8)}
-      </Text>
-      {session.trial && <Text style={styles.body}>{trialEvidence(session, lang)}</Text>}
-      <Text style={styles.body}>{resultDate(session.createdAt, lang)}</Text>
-      <Text
-        style={[
-          styles.body,
-          { color: session.trial ? clinicColors.muted : flagColor[qualityRank(session)] },
-        ]}
-      >
-        {signal ?? resultQuality(lang, session.quality)}
-      </Text>
-      <Text style={styles.body}>
-        {[
-          session.deviceModel,
-          session.durationMs === null ? null : (session.durationMs / 1000).toFixed(1) + ' s',
-          session.trial || session.fps === null ? null : fileRateText(session.fps) + ' fps',
-        ]
-          .filter(Boolean)
-          .join(', ')}
-      </Text>
-      {session.quality === 'INVALID' && !session.issue && (
-        <Text style={styles.warn}>
-          {lang === 'vi'
-            ? 'Kiểm tra ánh sáng, căn mắt và làm lại trước khi xem chỉ số.'
-            : 'Check lighting and eye alignment, then repeat the test.'}
+      <View style={styles.card}>
+        <Text style={styles.cardTitle}>
+          {[
+            testInfo(lang, session.testId).title,
+            eyes.length
+              ? eyes.length === 2
+                ? vi
+                  ? 'Hai mắt'
+                  : 'Both eyes'
+                : vi
+                  ? 'Mắt ' + eyes[0].toLowerCase()
+                  : eyes[0] + ' eye'
+              : null,
+          ]
+            .filter(Boolean)
+            .join(' | ')}
         </Text>
-      )}
-      {rows.map((row) => (
-        <View key={row.id} style={styles.card}>
-          <Text style={styles.cardTitle}>{resultMetricLabel(lang, row)}</Text>
-          <Text style={{ color: flagColor[row.flag], fontFamily: faces.bold, fontSize: 19 }}>
-            {metricText(lang, row)}
-            {row.flag === 'unscored' ? '' : ', ' + flagLabel(lang, row.flag)}
+        <Text style={styles.caption}>
+          {patientName} | {dateText(session, lang, true)}
+        </Text>
+        <Text
+          testID="result-outcome"
+          accessibilityRole="header"
+          style={[styles.outcome, !session.trial && { color: flagColor[qualityRank(session)] }]}
+        >
+          {batteryItemSummary(lang, session)}
+        </Text>
+        {reason && <Text style={styles.body}>{reason}</Text>}
+        {invalid && !session.issue && (
+          <Text style={styles.body}>
+            {vi
+              ? 'Kiểm tra ánh sáng, căn mắt rồi làm lại.'
+              : 'Check lighting and eye alignment, then repeat the test.'}
           </Text>
+        )}
+        {!skipped && (
+          <Pressable
+            android_disableSound
+            testID="result-toggle"
+            accessibilityRole="button"
+            accessibilityState={{ expanded }}
+            aria-expanded={expanded}
+            onPress={() => setExpanded((value) => !value)}
+            style={({ pressed }) => [
+              styles.detailAction,
+              pressed && { backgroundColor: clinicColors.soft },
+            ]}
+          >
+            <Text style={styles.detailLink}>
+              {expanded
+                ? vi
+                  ? 'Ẩn chi tiết'
+                  : 'Hide details'
+                : vi
+                  ? 'Xem chi tiết'
+                  : 'View details'}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+      {expanded && (
+        <View style={styles.stack} testID="result-details">
+          {session.trial && <Text style={styles.body}>{trialEvidence(session, lang)}</Text>}
+          <Text style={styles.body}>
+            {[
+              session.deviceModel,
+              session.durationMs === null ? null : (session.durationMs / 1000).toFixed(1) + ' s',
+              session.trial || session.fps === null ? null : fileRateText(session.fps) + ' fps',
+            ]
+              .filter(Boolean)
+              .join(' | ')}
+          </Text>
+          {signal && !session.issue && <Text style={styles.body}>{signal}</Text>}
+          {rows.map((row) => (
+            <View key={row.id} style={styles.card}>
+              <Text style={styles.cardTitle}>{resultMetricLabel(lang, row)}</Text>
+              <Text style={{ color: flagColor[row.flag], fontFamily: faces.bold, fontSize: 19 }}>
+                {metricText(lang, row)}
+                {row.flag === 'unscored' ? '' : ' | ' + flagLabel(lang, row.flag)}
+              </Text>
+            </View>
+          ))}
+          <TraceChart traces={session.trace} testId={session.testId} lang={lang} />
+          {flag !== 'unscored' && <Text style={styles.body}>{readingFor(lang, flag)}</Text>}
+          {diagnostics && <EyeSignalDetails audit={diagnostics} lang={lang} />}
         </View>
-      ))}
-      <TraceChart traces={session.trace} testId={session.testId} lang={lang} />
-      {Boolean(session.signal?.observedFrames) && rows.length === 0 ? (
-        <Text style={styles.body}>
-          {lang === 'vi'
-            ? 'Đã có tín hiệu. Có thể ghi lại để lấy chỉ số của bài này.'
-            : 'Eye signal was recorded. Repeat to obtain the test metrics.'}
-        </Text>
-      ) : null}
-      {flag !== 'unscored' && <Text style={styles.body}>{readingFor(lang, flag)}</Text>}
+      )}
     </View>
   );
 }
 
 function batteryItemSummary(lang: ClinicSettings['language'], session: ExamSession) {
-  const metric = session.rows.find(hasMetricValue);
-  return metric
-    ? resultMetricLabel(lang, metric) + ': ' + metricText(lang, metric)
-    : (signalLabel(lang, session) ?? resultQuality(lang, session.quality));
+  if (session.issue) return signalLabel(lang, session);
+  const ruler = session.rows.find((row) => row.id === 'npc' && hasMetricValue(row));
+  if (ruler) return resultMetricLabel(lang, ruler) + ' | ' + metricText(lang, ruler);
+  return resultQuality(lang, session.quality);
 }
 
 const styles = StyleSheet.create({
+  half: { flex: 1, minWidth: 140 },
+  outcome: {
+    fontFamily: faces.bold,
+    fontSize: 22,
+    lineHeight: 31,
+    color: clinicColors.ink,
+    marginTop: 5,
+  },
+  detailAction: {
+    minHeight: 48,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+    borderRadius: 8,
+  },
+  detailLink: {
+    color: clinicColors.primary,
+    fontFamily: faces.semi,
+    fontSize: 15,
+    lineHeight: 22,
+    textDecorationLine: 'underline',
+  },
   bottomActions: {
     flexDirection: 'row',
     flexWrap: 'wrap',

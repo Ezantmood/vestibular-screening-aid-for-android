@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import {
   CalendarDays,
@@ -8,7 +7,6 @@ import {
   LockKeyhole,
   NotebookPen,
   ChevronDown,
-  ChevronUp,
 } from 'lucide-react-native';
 import { t, testInfo } from '../../clinic/copy';
 import { nativeTrial, eligibleNativeResult } from '../../clinic/nativeMeasurement';
@@ -18,7 +16,6 @@ import { RowGroup, faces } from './Visual';
 import { Choice, Note, Action, s } from './SettingControls';
 import { clinicColors as c } from './clinicTheme';
 import { useReturnRow } from './navigation';
-import { Reveal } from './motion';
 
 type ItemProps = { session: ExamSession; lang: Lang };
 type ListProps = {
@@ -30,7 +27,7 @@ type ListProps = {
 export const initialHistory = { notesOnly: false, limit: 5 };
 export type HistoryView = typeof initialHistory;
 
-function dateText(session: ExamSession, lang: Lang, full = false) {
+export function dateText(session: ExamSession, lang: Lang, full = false) {
   const date = new Date(session.createdAt);
   if (!Number.isFinite(date.valueOf()))
     return lang === 'vi' ? 'Chưa rõ thời gian' : 'Time unavailable';
@@ -46,14 +43,17 @@ function Entry({
   lang,
   open,
   inline = false,
-}: ItemProps & { open: ListProps['open']; inline?: boolean }) {
+  identity,
+}: ItemProps & { open: ListProps['open']; inline?: boolean; identity?: string }) {
   const row = useReturnRow(session.id);
   const vi = lang === 'vi';
   const { width, fontScale } = useWindowDimensions();
   const verified = eligibleNativeResult(session);
   const trial = nativeTrial(session);
   const label = trial
-    ? (vi ? 'Thử nghiệm' : 'Experimental') + ' · ' + session.id.slice(-8)
+    ? vi
+      ? 'Đo thử | Không chấm điểm'
+      : 'Trial | Unscored'
     : verified
       ? resultQuality(lang, session.quality)
       : vi
@@ -68,6 +68,7 @@ function Entry({
       testID="session-row"
       accessibilityRole="button"
       accessibilityLabel={[
+        identity,
         title,
         dateText(session, lang, true),
         label,
@@ -85,8 +86,9 @@ function Entry({
           </View>
         )}
         <View style={[s.flex, styles.title]}>
+          {identity && <Text style={s.link}>{identity}</Text>}
           <Text style={s.label}>{title}</Text>
-          <Text style={s.detail}>{dateText(session, lang)}</Text>
+          <Text style={s.detail}>{dateText(session, lang, trial)}</Text>
         </View>
         <ChevronRight size={19} color={c.primary} />
       </View>
@@ -235,10 +237,13 @@ export function RecordHistory({
       )}
       <RowGroup>
         {visible.slice(0, view.limit).map((session, index) => (
-          <View key={session.id + '-' + index}>
-            {identify && session.trial && <Text style={s.detail}>{identify(session)}</Text>}
-            <Entry session={session} open={open} lang={lang} />
-          </View>
+          <Entry
+            key={session.id + '-' + index}
+            session={session}
+            open={open}
+            lang={lang}
+            identity={session.trial ? identify?.(session) : undefined}
+          />
         ))}
       </RowGroup>
       {visible.length > view.limit && (
@@ -256,7 +261,6 @@ export function RecordHistory({
 
 export function EarlierVisit({ session, lang, identity }: ItemProps & { identity?: string }) {
   const vi = lang === 'vi';
-  const [why, setWhy] = useState(false);
   return (
     <View style={s.stack} testID="prior-visit">
       <View style={s.sheet}>
@@ -272,8 +276,8 @@ export function EarlierVisit({ session, lang, identity }: ItemProps & { identity
         </View>
         <Note testID="native-legacy" kind="warning" icon={LockKeyhole}>
           {vi
-            ? 'Thiếu dữ liệu xác minh từng khung hình. Đã ẩn chỉ số, biểu đồ và PDF.'
-            : 'Frame verification is missing. Metrics, charts and PDF are unavailable.'}
+            ? 'Chưa xác minh được 240 khung hình gốc mỗi giây. Đã ẩn chỉ số, biểu đồ và PDF.'
+            : 'Could not verify 240 original frames per second. Metrics, charts and PDF are unavailable.'}
         </Note>
       </View>
       <View style={s.sheet}>
@@ -291,37 +295,6 @@ export function EarlierVisit({ session, lang, identity }: ItemProps & { identity
           <Text style={s.detail} testID="visit-note-empty">
             {vi ? 'Lượt này không có ghi chú.' : 'No note on this visit.'}
           </Text>
-        )}
-      </View>
-      <View style={s.section}>
-        <Pressable
-          android_disableSound
-          accessibilityRole="button"
-          accessibilityState={{ expanded: why }}
-          aria-expanded={why}
-          testID="visit-lock-info"
-          onPress={() => setWhy(!why)}
-          style={({ pressed }) => [styles.why, pressed && s.pressed]}
-        >
-          <Text style={[s.link, s.flex]}>
-            {vi ? 'Vì sao chưa có kết quả?' : 'Why are results unavailable?'}
-          </Text>
-          {why ? (
-            <ChevronUp color={c.primary} size={20} />
-          ) : (
-            <ChevronDown color={c.primary} size={20} />
-          )}
-        </Pressable>
-        {why && (
-          <Reveal scrollIntoView>
-            <View style={s.sheet} testID="visit-explanation">
-              <Text style={s.detail}>
-                {vi
-                  ? 'Lượt cũ không đủ bằng chứng để xác nhận 240 khung hình gốc mỗi giây. Ứng dụng giữ nguyên ghi chú và không điền thay số liệu thiếu.'
-                  : 'The earlier visit cannot verify 240 original frames per second. Notes stay intact and missing values are left blank.'}
-              </Text>
-            </View>
-          </Reveal>
         )}
       </View>
     </View>
@@ -380,5 +353,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
   },
   fullNote: { fontSize: 16, fontFamily: faces.regular, lineHeight: 25, color: c.ink },
-  why: { flexDirection: 'row', alignItems: 'center', minHeight: 48, gap: 8, paddingHorizontal: 4 },
 });

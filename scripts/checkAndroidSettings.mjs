@@ -141,7 +141,6 @@ for (const engine of [chromium, webkit]) {
     await back();
     await back();
     await click('home-guide');
-    await click('guide-toggle');
     await click('guide-smooth-pursuit');
     await get('guide-step').waitFor();
     assert.equal(await get('guide-step-mode').count(), 0);

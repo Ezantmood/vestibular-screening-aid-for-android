@@ -1,4 +1,4 @@
-import { nativeTrial, trialLegend, trialEvidence } from './nativeMeasurement';
+import { nativeTrial, trialLegend, trialEvidence, trialReason } from './nativeMeasurement';
 import { fileRateText } from '../camera/fileRate';
 import { flagLabel, readingFor, t, testInfo } from './copy';
 import { logoMarkup } from './logo';
@@ -114,8 +114,8 @@ export function reportHtml(args: {
       ${
         trial
           ? `<p><strong>${escapeHtml(trialLegend(lang))}</strong></p>
-        <p>${escapeHtml((patient?.externalId || patient?.name || t(lang, 'anonymousPatient')) + ' · ' + entry.id.slice(-8))}</p>
-        <p>${escapeHtml(trialEvidence(entry, lang))}</p>`
+        <p>${escapeHtml((patient?.externalId || patient?.name || t(lang, 'anonymousPatient')) + (lang === 'vi' ? ' | Mã lượt ' : ' | Trial ID ') + entry.id.slice(-8))}</p>
+        <p>${escapeHtml([trialEvidence(entry, lang), trialReason(entry, lang)].filter(Boolean).join(' | '))}</p>`
           : ''
       }
       <p class="muted">${escapeHtml(resultDate(entry.createdAt, lang))}, ${escapeHtml(entry.deviceModel)}${entry.durationMs === null ? '' : ', ' + (entry.durationMs / 1000).toFixed(1) + ' s'}${trial || entry.fps === null ? '' : ', ' + escapeHtml(fileRateText(entry.fps)) + ' fps'}</p>

@@ -142,8 +142,35 @@ export function canReviewNative(session: ExamSession) {
 
 export function trialLegend(lang: Lang) {
   return lang === 'vi'
-    ? 'Thử nghiệm · Chưa xác minh 240 FPS · Không dùng để chẩn đoán'
-    : 'Experimental · 240 FPS unverified · Not for diagnosis';
+    ? 'Thử nghiệm | Không chấm điểm | Chưa xác minh 240 FPS | Không dùng để chẩn đoán'
+    : 'Experimental | Unscored | 240 FPS unverified | Not for diagnosis';
+}
+
+export function trialReason(session: ExamSession, lang: Lang) {
+  const vi = lang === 'vi';
+  const limitation = session.nativeSource?.limitation;
+  return (
+    limitation &&
+    {
+      timing: vi
+        ? 'Thời gian hoặc nhịp khung hình chưa tin cậy. Đã ẩn chỉ số tự động.'
+        : 'Timing uncertain. Automatic metrics withheld.',
+      signal: vi ? 'Thiếu tín hiệu mắt ổn định.' : 'Insufficient stable eye signal.',
+      'two-eyes': vi
+        ? 'NPC cần tín hiệu đồng thời từ cả hai mắt.'
+        : 'NPC requires both eyes simultaneously.',
+      alignment: vi
+        ? 'Chưa đủ dữ liệu để tính chỉ số. Thử hiệu chỉnh đầy đủ.'
+        : 'Insufficient data for metrics. Try full calibration.',
+    }[limitation]
+  );
+}
+
+export function trialEyes(session: ExamSession, lang: Lang) {
+  const vi = lang === 'vi';
+  return session.trace
+    .filter((e) => e.points.some((p) => p.x !== null && p.y !== null))
+    .map((e) => (e.eyeSide === 'left' ? (vi ? 'Trái' : 'Left') : vi ? 'Phải' : 'Right'));
 }
 
 export function trialEvidence(session: ExamSession, lang: Lang) {
@@ -162,23 +189,7 @@ export function trialEvidence(session: ExamSession, lang: Lang) {
     source.requestedMin === source.requestedMax
       ? String(source.requestedMax)
       : source.requestedMin + '–' + source.requestedMax;
-  const reason =
-    source.limitation &&
-    {
-      timing: vi
-        ? 'Thời gian hoặc nhịp khung hình chưa tin cậy. Đã ẩn chỉ số tự động.'
-        : 'Timing uncertain. Automatic metrics withheld.',
-      signal: vi ? 'Thiếu tín hiệu mắt ổn định.' : 'Insufficient stable eye signal.',
-      'two-eyes': vi
-        ? 'NPC cần tín hiệu đồng thời từ cả hai mắt.'
-        : 'NPC requires both eyes simultaneously.',
-      alignment: vi
-        ? 'Chưa đủ dữ liệu để tính chỉ số. Thử hiệu chỉnh đầy đủ.'
-        : 'Insufficient data for metrics. Try full calibration.',
-    }[source.limitation];
-  const eyes = session.trace
-    .filter((e) => e.points.some((p) => p.x !== null && p.y !== null))
-    .map((e) => (e.eyeSide === 'left' ? (vi ? 'Trái' : 'Left') : vi ? 'Phải' : 'Right'));
+  const eyes = trialEyes(session, lang);
   const unit = {
     relative: vi ? 'tương đối theo bề rộng mắt' : 'relative to eye width',
     screen: vi ? 'theo màn hình' : 'screen coordinates',
@@ -193,8 +204,7 @@ export function trialEvidence(session: ExamSession, lang: Lang) {
       (vi ? ' hình/s' : ' frames/s'),
     source.analysedFrames + (vi ? ' mẫu' : ' samples'),
     eyes.length ? eyes.join(' / ') + ' (' + unit + ')' : null,
-    reason,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(' | ');
 }

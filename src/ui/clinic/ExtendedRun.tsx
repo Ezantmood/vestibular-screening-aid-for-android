@@ -14,7 +14,7 @@ import { alignedTrialModes, portraitFaceRotation, type FixedMode } from '../../c
 import { isLivePreviewAvailable } from '../../camera/livePreview';
 import { assertCurrentPupilDetector } from '../../camera/pupilDetector';
 import { recordingStats, reviewClip, type ReviewClip } from '../../camera/temporaryRecording';
-import { pupilStatusLabel, t, testInfo } from '../../clinic/copy';
+import { t, testInfo } from '../../clinic/copy';
 import {
   extendedQuality,
   extendedRows,
@@ -53,7 +53,7 @@ import { sampleStimulusClock } from '../../tests/stimulus/sessionAnalysis';
 import type { ClockBridge } from '../../tests/stimulus/synchronization';
 import CameraCapturePanel from '../components/CameraCapturePanel';
 import { CameraButton, cameraColors } from '../components/CameraUI';
-import TargetStage from '../components/TargetStage';
+import TargetStage, { trialStatus } from '../components/TargetStage';
 import {
   CaptureCancelled,
   EyeTrackingNotReady,
@@ -87,7 +87,6 @@ export default function ExtendedRun({
   onBack,
   testCalibration,
   trialMode,
-  trialId,
   keepReview,
   diagnostics = false,
 }: {
@@ -96,7 +95,6 @@ export default function ExtendedRun({
   group: NormGroup;
   onDone: (draft: ExtendedDraft) => void;
   onBack: () => void;
-  trialId?: string;
   trialMode?: FixedMode;
   testCalibration: CalibrationResult | null;
   keepReview: boolean;
@@ -388,7 +386,6 @@ export default function ExtendedRun({
   }
 
   const info = testInfo(lang, testId);
-  const running = camera.stage === 'recording';
   let instruction = info.look;
   if (testId === 'npc') {
     instruction =
@@ -400,14 +397,6 @@ export default function ExtendedRun({
           ? 'Từ từ đưa mục tiêu ra xa.'
           : 'Move the target slowly away.';
   }
-  const status = [
-    camera.stage === 'countdown' ? String(camera.countdown) : null,
-    trialId && (lang === 'vi' ? 'Thử nghiệm ' : 'Trial ') + trialId.slice(-8),
-    pupilStatusLabel(lang, camera.eyeStatus),
-    running ? Math.floor(camera.elapsed) + ' s' : null,
-  ]
-    .filter(Boolean)
-    .join(', ');
   return (
     <>
       <TargetStage
@@ -425,7 +414,7 @@ export default function ExtendedRun({
           setSize(layout);
         }}
         lang={lang}
-        message={status}
+        message={trialStatus(lang, camera)}
         onCancel={() => stop(false)}
         onPause={() => stop(true)}
       >

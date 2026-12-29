@@ -540,7 +540,10 @@ export default function CalibrationScreen({
         boundsRef={bounds}
         target={target}
         size={size}
-        message={camera.stage === 'countdown' ? String(camera.countdown) : message}
+        message={
+          (clinical ? (lang === 'en' ? 'Trial | ' : 'Đo thử | ') : '') +
+          (camera.stage === 'countdown' ? String(camera.countdown) : message)
+        }
         onCancel={cancel}
         lang={lang}
         onLayout={(layout) => {

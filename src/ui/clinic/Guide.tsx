@@ -1,22 +1,12 @@
-import { useRef } from 'react';
 import { Pressable, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import Svg, { Circle, G, Path } from 'react-native-svg';
-import {
-  ArrowLeft,
-  ArrowRight,
-  ChevronDown,
-  ChevronUp,
-  Layers,
-  ScanFace,
-  Sun,
-} from 'lucide-react-native';
-import { t, testInfo } from '../../clinic/copy';
+import { ArrowLeft, ArrowRight, ScanFace, Sun } from 'lucide-react-native';
+import { testInfo } from '../../clinic/copy';
 import { BATTERY, type ClinicTestId, type Lang } from '../../clinic/types';
 import { clinicColors as c } from './clinicTheme';
 import { TargetSketch } from './GuidePlayer';
 import { Note } from './SettingControls';
 import { faces, TestTile } from './Visual';
-import { useReturnRow, type RevealSection } from './navigation';
 
 function SetupArt() {
   return (
@@ -62,33 +52,16 @@ function SetupArt() {
 
 export function Guide({
   lang,
-  expanded,
-  reveal,
-  toggle,
   illustrate,
   notice,
 }: {
   lang: Lang;
-  expanded: boolean;
-  reveal: RevealSection;
-  toggle: () => void;
   illustrate: (test: ClinicTestId) => void;
   notice: string;
 }) {
   const vi = lang === 'vi';
   const { width, fontScale } = useWindowDimensions();
   const compact = width / fontScale < 335;
-  const focus = useReturnRow('guide-toggle');
-  const list = useRef<View>(null);
-  const opening = useRef(false);
-  const action = expanded
-    ? vi
-      ? 'Thu gọn 6 bài vận nhãn'
-      : 'Hide 6 eye movement guides'
-    : vi
-      ? 'Xem 6 bài vận nhãn'
-      : 'View 6 eye movement guides';
-  const Arrow = expanded ? ChevronUp : ChevronDown;
   return (
     <View style={s.stack}>
       <View style={s.card}>
@@ -127,47 +100,17 @@ export function Guide({
       <Text style={s.section} accessibilityRole="header">
         {vi ? 'Xem minh họa' : 'Illustrations'}
       </Text>
-      <View
-        ref={list}
-        style={s.card}
-        onLayout={() => {
-          if (!opening.current) return;
-          opening.current = false;
-          reveal(list);
-        }}
-      >
-        <Pressable
-          android_disableSound
-          ref={focus}
-          testID="guide-toggle"
-          accessibilityRole="button"
-          accessibilityLabel={action}
-          accessibilityState={{ expanded }}
-          aria-expanded={expanded}
-          onPress={() => {
-            opening.current = !expanded;
-            toggle();
-          }}
-          style={({ pressed }) => [s.toggle, expanded && s.open, pressed && s.pressed]}
-        >
-          <View style={s.tileIcon}>
-            <Layers size={22} color={c.primary} />
+      <View style={s.card}>
+        {BATTERY.map((id, index) => (
+          <View key={id} style={index > 0 && s.listEntry}>
+            <TestTile test={id} lang={lang} onPress={() => illustrate(id)} />
           </View>
-          <Text style={[s.toggleText, s.flex]}>{action}</Text>
-          <Arrow size={21} color={c.primary} />
-        </Pressable>
-        {expanded &&
-          BATTERY.map((id) => (
-            <View key={id} style={s.listEntry}>
-              <TestTile test={id} lang={lang} onPress={() => illustrate(id)} />
-            </View>
-          ))}
+        ))}
       </View>
       <View style={s.card}>
         <TestTile test="npc" lang={lang} onPress={() => illustrate('npc')} />
       </View>
       <Note>{notice}</Note>
-      <Text style={s.disclaimer}>{t(lang, 'screening')}</Text>
     </View>
   );
 }
@@ -300,25 +243,7 @@ const s = StyleSheet.create({
   copy: { color: c.muted, fontSize: 14, lineHeight: 21, fontFamily: faces.regular },
   tips: { paddingHorizontal: 15, paddingVertical: 14, gap: 11 },
   tip: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
-  toggle: {
-    paddingVertical: 13,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 70,
-  },
-  toggleText: { fontFamily: faces.bold, fontSize: 16, lineHeight: 23, color: c.primary },
-  open: { backgroundColor: '#F5F8FF' },
   listEntry: { borderTopWidth: 1, borderColor: c.border },
-  tileIcon: {
-    width: 44,
-    height: 44,
-    backgroundColor: c.soft,
-    borderRadius: 14,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   navigator: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -344,8 +269,8 @@ const s = StyleSheet.create({
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
-  lesson: { padding: 16, gap: 10 },
   pressed: { backgroundColor: c.soft },
+  lesson: { padding: 16, gap: 10 },
   title: { fontFamily: faces.bold, fontSize: 23, lineHeight: 32, color: c.ink },
   instruction: { fontFamily: faces.regular, fontSize: 16, lineHeight: 24, color: c.ink },
   disclaimer: {

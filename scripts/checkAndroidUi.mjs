@@ -268,20 +268,9 @@ async function check(browser, engine, options) {
   }
   async function guides() {
     await click('home-guide');
-    assert.equal(await get('guide-toggle').getAttribute('aria-expanded'), 'false');
-    assert.equal(await get('guide-npc').count(), 1);
-    for (const test of exercises) assert.equal(await get('guide-' + test).count(), 0);
-    await get('guide-toggle').focus();
-    await page.keyboard.press('Enter');
-    await get('guide-okn').waitFor();
-    await page.waitForFunction(
-      (last) => {
-        const rect = document.querySelector('[data-testid="' + last + '"]').getBoundingClientRect();
-        return rect.bottom <= innerHeight + 1;
-      },
-      big ? 'guide-smooth-pursuit' : 'guide-okn',
-    );
-    await shape('expanded guide', ['guide-toggle', 'guide-smooth-pursuit']);
+    assert.equal(await get('guide-toggle').count(), 0);
+    for (const test of [...exercises, 'npc']) assert.equal(await get('guide-' + test).count(), 1);
+    await shape('guide', big ? [] : ['guide-smooth-pursuit']);
     await widths('guide', ['clinic-header']);
     await auditScreen('guide');
     for (const test of [...exercises, 'npc']) {
@@ -388,13 +377,10 @@ async function check(browser, engine, options) {
       await hardware();
       await active(row);
       await settle();
-      assert.equal(await get('guide-toggle').getAttribute('aria-expanded'), 'true');
+      assert.equal(await get(row).count(), 1);
       const after = await position();
       assert.ok(Math.abs(after - old) < 3, JSON.stringify({ test, old, after }));
     }
-    await get('guide-toggle').focus();
-    await page.keyboard.press('Space');
-    await get('guide-okn').waitFor({ state: 'detached' });
     await back();
     await active('home-guide');
     assert.equal(await page.evaluate(() => window.lab.permissions), 0);
@@ -677,7 +663,7 @@ async function check(browser, engine, options) {
     );
     if (options.firstRun) {
       await get('home-records').waitFor();
-      assert.equal(await get('guide-toggle').count(), 0);
+      assert.equal(await get('guide-smooth-pursuit').count(), 0);
       assert.equal(await get('tutorial-done').count(), 0);
     }
     if (options.signedOut) {

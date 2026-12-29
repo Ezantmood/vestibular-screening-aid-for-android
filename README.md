@@ -15,8 +15,8 @@ quyết định điều trị. Xem [kế hoạch đánh giá trước khi dùng 
 1. Chọn **Đo thử ẩn danh** hoặc tìm hồ sơ giả ngay ở màn hình **Hồ sơ**.
 2. Chọn một bài hoặc cả bộ sáu bài. NPC làm riêng, cần hai mắt và khoảng cách đo bằng thước.
 3. Xác nhận đồng ý, mở camera, căn mắt và làm theo hướng dẫn. Dừng nếu thấy khó chịu.
-4. Trên Web, đọc kết quả hoặc lý do thiếu dữ liệu. Chọn **Xem chi tiết** để xem biểu đồ và thông số.
-5. Chọn **Lưu kết quả** hoặc **Lưu và tải PDF**. Nếu đã lưu nhưng chưa tạo được tệp, chọn **Thử tải lại**.
+4. Đọc kết quả hoặc lý do thiếu dữ liệu. Chọn **Xem chi tiết** để xem biểu đồ và thông số.
+5. Chọn **Lưu kết quả** hoặc lưu kèm PDF. Trên Android, chọn **Lưu và xuất PDF** để mở hộp thoại in. Sau khi lưu, có thể xuất lại hoặc chia sẻ PDF. Trên Web, chọn **Lưu và tải PDF** và **Thử tải lại** nếu cần.
 
 Trong **Lịch sử**, tìm theo bài, ngày giờ hoặc hồ sơ. Dán đủ tám ký tự từ PDF
 vào ô tìm để đối chiếu. Mã lượt đo chỉ in trong PDF. Nếu nhiều lượt trùng mã,
@@ -34,7 +34,7 @@ và độ chính xác vẫn cần kiểm chứng.
 
 ## Tải và cập nhật
 
-**[Bản kiểm thử 0.5.1 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.1-beta.1)**
+**[Bản kiểm thử 0.5.2 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.2-beta.1)**
 
 [Toàn bộ Releases](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases)
 
@@ -80,7 +80,7 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home npm run
 | `npm run check`                            | TypeScript + ESLint                                          |
 | `npm test`                                 | Kiểm thử logic và mô phỏng                                   |
 | `npm run format`                           | Kiểm tra Prettier                                            |
-| `npm run release:prepare -- v0.5.1-beta.1` | Chuẩn bị APK/checksum/manifest từ source commit sạch         |
+| `npm run release:prepare -- v0.5.2-beta.1` | Chuẩn bị APK/checksum/manifest từ source commit sạch         |
 
 [Development Build và Metro](docs/DEVELOPMENT_BUILD.md) ·
 [Kiểm chứng calibration và hai bài mắt](docs/BATCH3_VALIDATION.md) ·

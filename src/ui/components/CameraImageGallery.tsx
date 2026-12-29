@@ -41,8 +41,8 @@ export default function CameraImageGallery({
             <Image source={{ uri: uri(path) }} style={styles.thumbnail} resizeMode="contain" />
             <Text style={styles.caption}>
               {/_raw\.png$/.test(path) ? 'Ảnh mắt gốc' : 'Ảnh đánh dấu'}
-              {` · ${/_(left|right)_f/.exec(path)?.[1] === 'left' ? 'trái' : /_(left|right)_f/.test(path) ? 'phải' : index + 1}`}
-              {/_f(\d+)/.test(path) ? ` · khung ${/_f(\d+)/.exec(path)![1]}` : ''}
+              {` | ${/_(left|right)_f/.exec(path)?.[1] === 'left' ? 'trái' : /_(left|right)_f/.test(path) ? 'phải' : index + 1}`}
+              {/_f(\d+)/.test(path) ? ` | khung ${/_f(\d+)/.exec(path)![1]}` : ''}
             </Text>
           </Pressable>
         ))}
@@ -56,8 +56,8 @@ export default function CameraImageGallery({
         <View style={styles.backdrop}>
           <Text style={styles.previewTitle}>
             {selected && /_raw\.png$/.test(selected)
-              ? 'Ảnh mắt gốc · chưa vẽ dấu'
-              : 'Ảnh kiểm tra · dấu của detector'}
+              ? 'Ảnh mắt gốc | chưa vẽ dấu'
+              : 'Ảnh kiểm tra | dấu của detector'}
           </Text>
           {selected && !failed && (
             <Image

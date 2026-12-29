@@ -46,7 +46,7 @@ import {
   type CalibrationResult,
 } from '../../eyetracking/calibration/types';
 import type { EyeSignalSummary, EyeTrace, Lang, MetricRow } from '../../clinic/types';
-import { pupilStatusLabel, t, testInfo } from '../../clinic/copy';
+import { t, testInfo } from '../../clinic/copy';
 import { recordingStats, reviewClip, type ReviewClip } from '../../camera/temporaryRecording';
 import { deleteRecordingFile } from '../../clinic/vault';
 import type { EyeTestResult } from '../../tests/metrics/types';
@@ -58,7 +58,7 @@ import {
   CALIBRATION_PREVIEW_ASPECT,
   calibrationFramingHint,
 } from '../../eyetracking/calibration/geometry';
-import TargetStage from '../components/TargetStage';
+import TargetStage, { trialStatus } from '../components/TargetStage';
 import { CameraButton, CameraDetails } from '../components/CameraUI';
 import {
   CaptureCancelled,
@@ -79,7 +79,6 @@ export default function StimulusScreen({
   discardRecording = false,
   testCalibration,
   trialMode,
-  trialId,
   keepReview = false,
   lang = 'vi',
 }: {
@@ -103,7 +102,6 @@ export default function StimulusScreen({
   diagnostics?: boolean;
   clinicMode?: boolean;
   discardRecording?: boolean;
-  trialId?: string;
   trialMode?: FixedMode;
   testCalibration?: CalibrationResult | null;
   keepReview?: boolean;
@@ -418,14 +416,7 @@ export default function StimulusScreen({
         size={size}
         message={
           clinicMode
-            ? [
-                camera.stage === 'countdown' ? String(camera.countdown) : null,
-                trialId && (lang === 'vi' ? 'Thử nghiệm ' : 'Trial ') + trialId.slice(-8),
-                pupilStatusLabel(lang, camera.eyeStatus),
-                camera.stage === 'recording' ? Math.floor(camera.elapsed) + ' s' : null,
-              ]
-                .filter(Boolean)
-                .join(', ')
+            ? trialStatus(lang, camera)
             : camera.stage === 'countdown'
               ? String(camera.countdown)
               : 'Giữ đầu yên, nhìn theo chấm vàng.'

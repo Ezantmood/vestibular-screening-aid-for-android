@@ -372,7 +372,7 @@ export default function CameraCapturePanel({
       )}
       {lang && mode && modes.length === 1 && (
         <Text style={styles.hint}>
-          {modeName(mode, lang)} · {vi ? 'Cấu hình' : 'Requested'}
+          {modeName(mode, lang)} | {vi ? 'Cấu hình' : 'Requested'}
         </Text>
       )}
       {preview}
