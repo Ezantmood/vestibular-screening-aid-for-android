@@ -50,8 +50,8 @@ export function Feedback({ open, close }: { open: boolean; close: () => void }) 
     >
       <p className="notice">
         {tx(
-          'Only the text below and your account ID go to the project team. Leave out names, health details, passwords and access codes.',
-          'Nhóm dự án nhận nội dung bên dưới cùng mã tài khoản. Không ghi tên, thông tin sức khỏe, mật khẩu hoặc mã truy cập.',
+          'Only the text below and your account ID go to the project team. Leave out names, health details, passwords and verification codes.',
+          'Nhóm dự án nhận nội dung bên dưới cùng mã tài khoản. Không ghi tên, thông tin sức khỏe, mật khẩu hoặc mã xác minh.',
         )}
       </p>
       <form

@@ -1,24 +1,21 @@
-// Only build assets are allowed. Firebase, charts, video, access pages and
+// Only build assets are allowed. Firebase, charts, video and
 // account requests are outside this manifest.
 const version = 'BUILD_ID';
-const gated = 'GATED';
+const hosted = 'HOSTED';
 const digests = new Map(Object.entries('STATIC_PATHS'));
 const prefix = 'vsa-static-';
 const cacheId = prefix + version;
-async function clean(all) {
+async function clean() {
   const existing = await caches.keys();
   await Promise.all(
-    existing
-      .filter((id) => id.startsWith(prefix) && (all || id !== cacheId))
-      .map((id) => caches.delete(id)),
+    existing.filter((id) => id.startsWith(prefix) && id !== cacheId).map((id) => caches.delete(id)),
   );
 }
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(cacheId);
-      // An expired session returns a challenge or 401. Neither this response
-      // nor an asset from a rolling upgrade may enter a working offline set.
+      // Reject errors and mixed builds during a rolling deployment.
       await cache.addAll(
         Array.from(
           digests,
@@ -37,17 +34,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      await clean(false);
+      await clean();
       await self.clients.claim();
-    })(),
-  );
-});
-self.addEventListener('message', (event) => {
-  if (!gated || event.data !== 'close-preview') return;
-  event.waitUntil(
-    (async () => {
-      await clean(true);
-      await self.registration.unregister();
     })(),
   );
 });
@@ -60,9 +48,8 @@ self.addEventListener('fetch', (event) => {
   if (!digests.has(file) || (url.search && !language)) return;
   event.respondWith(
     (async () => {
-      if (gated) {
-        // Always honour a server challenge. A disconnected window can use
-        // previously verified assets, with the gate and Firebase timeouts intact.
+      if (hosted) {
+        // Prefer the live release. Fall back to verified assets only when offline.
         try {
           return await fetch(r);
         } catch {

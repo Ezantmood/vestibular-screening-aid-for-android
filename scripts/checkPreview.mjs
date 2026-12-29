@@ -1,18 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { Buffer } from 'node:buffer';
 import { strict as assert } from 'node:assert';
-import { randomBytes, createHash } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { clinicWorker } from './clinicWorker.mjs';
 import { setup } from './clinicHarness.mjs';
 import { listen } from './site.mjs';
 
 const origin = 'https://preview.example';
-const code = 'TEST-CODE-TEST-CODE';
 const hash = (value) => createHash('sha256').update(value).digest('hex');
-let shorten = false;
 let block = false;
 const sent = [];
-let privatePaths = [];
+let assetPaths = [];
 let wrongAsset = false;
 let previousWorker = false;
 let replacing = false;
@@ -28,23 +26,19 @@ async function prepare(root, config) {
     paths,
     assets: { manifest, files },
   } = pack;
-  privatePaths = paths;
+  assetPaths = paths;
   assert(paths.includes('/eye.jpg'));
   const worker = (
     await import('data:text/javascript;base64,' + Buffer.from(main).toString('base64'))
   ).default;
   const env = {
-    ACCESS_CODE: code,
-    SESSION_KEY: randomBytes(32).toString('hex'),
-    ACCESS_LIMIT: {
-      async limit() {
-        return { success: true };
-      },
-    },
     ASSETS: {
       async fetch(req) {
         const file = new URL(req.url).pathname;
         assert(!req.headers.has('cookie'));
+        assert(!req.headers.has('range'));
+        assert.equal(new URL(req.url).search, '');
+        assert.equal(req.method, 'GET');
         sent.push(file);
         // Loopback only. Give the tab an active previous service worker.
         // Its ready promise resolves before the replacement has all files.
@@ -62,84 +56,56 @@ async function prepare(root, config) {
   };
   const run = (path, init = {}, bindings = env) =>
     worker.fetch(new Request(origin + path, init), bindings);
-  const grant = async (password, language = 'en') =>
-    run('/access', {
-      method: 'POST',
-      headers: { origin },
-      body: new URLSearchParams({ code: password, lang: language }),
-    });
-  for (const path of ['/', ...paths, '/session']) {
-    const page = ['/', '/index.html'].includes(path);
-    for (const method of ['HEAD', 'GET']) {
-      const challenge = await run(path, { method });
-      assert.equal(challenge.status, page ? 200 : 401);
-      assert.match(challenge.headers.get('permissions-policy'), /camera=\(\)/);
-      if (page && method === 'GET') {
-        assert.equal(challenge.headers.get('x-preview-gate'), 'required');
-        const text = await challenge.text();
-        assert.match(text, /technical access code/);
-        assert(!text.includes('/app.js'));
-      }
+  for (const path of ['/', '/?lang=vi', '/?lang=en', ...paths]) {
+    const file = path.startsWith('/?') || path === '/' ? '/index.html' : path;
+    for (const method of ['GET', 'HEAD']) {
+      const res = await run(path, { method });
+      assert.equal(res.status, 200, path);
+      assert.equal(res.headers.get('x-clinic-build'), version);
+      assert.equal(res.headers.get('set-cookie'), null);
+      assert.equal(res.headers.get('x-review-remaining'), null);
+      assert.match(res.headers.get('cache-control'), /no-store/);
+      assert.match(res.headers.get('permissions-policy'), /camera=\(self\), microphone=\(\)/);
+      assert.match(res.headers.get('content-security-policy'), /frame-ancestors 'none'/);
+      if (method === 'HEAD') assert.equal(res.body, null);
+      else
+        assert.equal(
+          hash(Buffer.from(await res.arrayBuffer())),
+          hash(files.get(manifest[file].hash).data),
+        );
     }
   }
-  assert.equal(sent.length, 0);
-  assert.equal((await grant('wrong')).status, 401);
-  const response = await grant(code, 'vi');
-  assert.equal(response.status, 303);
-  assert.equal(response.headers.get('location'), '/?lang=vi');
-  const raw = response.headers.getSetCookie().find((v) => v.startsWith('__Host-review='));
-  assert.match(raw, /; Secure; HttpOnly; SameSite=Strict; Max-Age=1800/);
-  const cookie = raw.split(';')[0];
-  const auth = { headers: { cookie } };
-  for (const path of paths) {
-    const asset = await run(path, auth);
-    assert.equal(asset.status, 200);
-    if (path === '/eye.jpg') assert.equal(asset.headers.get('content-type'), 'image/jpeg');
-    assert.equal(asset.headers.get('x-clinic-build'), version);
-    assert.match(asset.headers.get('cache-control'), /no-store/);
-    assert.match(asset.headers.get('permissions-policy'), /camera=\(self\), microphone=\(\)/);
-    assert.equal(
-      hash(new Uint8Array(await asset.arrayBuffer())),
-      hash(files.get(manifest[path].hash).data),
-    );
-  }
-  assert.equal((await run('/unlisted', auth)).status, 404);
-  assert.equal(
-    (await run('/app.js', auth, { ...env, ACCESS_CODE: 'TEST-CODE-ROTATED-XX' })).status,
-    401,
-  );
-  assert.equal(
-    (await run('/session', { headers: { cookie: cookie + '; __Host-preview-closed=1' } })).status,
-    401,
-  );
-  assert.equal((await run('/session', auth)).status, 204);
-  const out = await run('/logout', { method: 'POST', headers: { origin, cookie } });
-  assert.equal(out.status, 204);
-  assert.equal(out.headers.get('clear-site-data'), null);
-  assert.match(out.headers.get('set-cookie'), /Max-Age=0/);
-  assert.equal(
-    (
-      await run('/logout', {
-        method: 'POST',
-        headers: { origin: 'https://foreign.example', cookie },
-      })
-    ).status,
-    403,
-  );
+  const redirect = await worker.fetch(new Request('http://preview.example/?lang=vi'), env);
+  assert.equal(redirect.status, 308);
+  assert.equal(redirect.headers.get('location'), origin + '/?lang=vi');
+  const legacy = await run('/?lang=vi', {
+    headers: { cookie: '__Host-preview-closed=1; __Host-review=expired', range: 'bytes=0-15' },
+  });
+  assert.equal(legacy.status, 200);
+  assert.doesNotMatch(await legacy.text(), /name="code"|private-preview/);
+  assert.equal((await run('/', {}, {})).status, 503);
+  const before = sent.length;
+  for (const path of ['/session', '/logout', '/.env', '/records', '/app.js.map'])
+    assert.equal((await run(path)).status, 404);
+  assert.equal((await run('/app.js', { method: 'POST' })).status, 405);
+  assert.equal((await run('/access', { method: 'POST' })).status, 405);
+  const oldForm = await run('/access?next=https://invalid.test', {
+    method: 'POST',
+    headers: { origin },
+  });
+  assert.equal(oldForm.status, 303);
+  assert.equal(oldForm.headers.get('location'), '/?lang=vi');
+  assert.equal(oldForm.headers.get('set-cookie'), null);
+  assert.equal(sent.length, before);
   console.log(
-    'Verified signed sessions and headers on',
+    'Direct access to',
     paths.length,
-    'private assets, closing, rotation and separate origin.',
+    'allowlisted files. Legacy cookies do not block sign-in.',
   );
-
-  // HTTP loopback only. Test the production cookie attributes above and
-  // map just the host cookie here for browsers requiring TLS for Secure.
   const host = await listen(async (req) => {
     const u = new URL(req.url);
     const headers = new Headers(req.headers);
     if (headers.get('origin') === url) headers.set('origin', origin);
-    if (headers.get('cookie'))
-      headers.set('cookie', headers.get('cookie').replace('test_session=', '__Host-review='));
     if (block) return new Response(null, { status: 401 });
     const res = await run(u.pathname + u.search, {
       method: req.method,
@@ -151,20 +117,6 @@ async function prepare(root, config) {
       res.status >= 400
     )
       console.log(req.method, u.pathname, res.status);
-    const set = res.headers.getSetCookie();
-    if (set.length) {
-      res.headers.delete('set-cookie');
-      for (const value of set) {
-        res.headers.append(
-          'set-cookie',
-          value.startsWith('__Host-review=')
-            ? value.replace('__Host-review=', 'test_session=').replace('; Secure;', ';')
-            : value,
-        );
-      }
-    }
-    if (shorten && u.pathname === '/session' && res.status === 204)
-      res.headers.set('X-Review-Remaining', '3');
     const policy = res.headers.get('content-security-policy');
     if (policy)
       res.headers.set(
@@ -179,14 +131,11 @@ async function prepare(root, config) {
 
 const t = await setup({ prepare });
 const { page, server, context, get, login, click, enter, add } = t;
-const gate = page.locator('input[name=code]');
-const grant = async () => {
-  await gate.fill(code);
-  assert.ok(await gate.evaluate((node) => node.checkValidity()));
-  await page.locator('button[type=submit]').click();
-  await get('email').waitFor({ timeout: 15000 });
-  console.log(t.name, 'Preview passed, verified account still required.');
-};
+const retiredRequests = [];
+page.on('request', (r) => {
+  const path = new URL(r.url()).pathname;
+  if (['/session', '/access', '/logout'].includes(path)) retiredRequests.push(path);
+});
 const cachesEmpty = () =>
   page.waitForFunction(async () =>
     (await caches.keys()).every((v) => !v.startsWith('vsa-static-')),
@@ -196,8 +145,10 @@ const offlineReady = () =>
 try {
   t.fixture.verified = true;
   await page.goto(server.url + '/?lang=vi');
-  await gate.waitFor();
-  assert.match(await page.locator('h1').innerText(), /Kiểm tra vận nhãn/);
+  await get('email').waitFor();
+  assert.equal(await page.locator('input[name=code], .account-step').count(), 0);
+  assert.equal(await get('create').count(), 0);
+  assert.equal(await page.locator('html').getAttribute('lang'), 'vi');
   const android = page.getByRole('link', { name: 'Tải APK Android' });
   const version = JSON.parse(readFileSync('app.json', 'utf8')).expo.version;
   assert.equal(
@@ -208,24 +159,11 @@ try {
   );
   assert.match(await android.getAttribute('rel'), /noreferrer/);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  assert.match(await page.locator('.step').innerText(), /Bước 1\/2/);
-  assert.equal(await get('email').count(), 0);
-  await gate.fill('incorrect');
-  await page.locator('button[type=submit]').click();
-  await page.getByRole('alert').waitFor();
-  assert.equal(await gate.getAttribute('aria-invalid'), 'true');
-  assert.equal(await gate.inputValue(), '');
-  await grant();
-  assert.match(await page.locator('.account-step').innerText(), /Bước 2\/2/);
-  assert.equal(await gate.count(), 0);
-  assert.equal(await page.locator('html').getAttribute('lang'), 'vi');
-  const exit = page.waitForResponse((r) => r.url().endsWith('/logout'), { timeout: 10000 });
-  await get('exit-preview').click();
-  assert.equal((await exit).status(), 204);
-  await get('preview-closed').waitFor();
-  await page.waitForFunction(() => !sessionStorage.getItem('vsa-preview-expiry'));
+  await page.evaluate(() => sessionStorage.setItem('vsa-preview-expiry', '1'));
   await page.goto(server.url);
-  await grant();
+  await get('email').waitFor();
+  assert.equal(await page.locator('input[name=code]').count(), 0);
+  console.log(t.name, 'Direct Vietnamese and English sign-in with no code.');
   await cachesEmpty();
   assert.equal(await page.evaluate(() => navigator.serviceWorker.controller), null);
   wrongAsset = process.argv.includes('--stale');
@@ -306,7 +244,7 @@ try {
     );
     return lists.flat().sort();
   });
-  assert.deepEqual(files, privatePaths.filter((p) => p !== '/offline.js').sort());
+  assert.deepEqual(files, assetPaths.filter((p) => p !== '/offline.js').sort());
   await context.setOffline(true);
   await page.reload({ waitUntil: 'domcontentloaded' });
   await get('create').waitFor();
@@ -316,14 +254,11 @@ try {
   await get('offline-status').filter({ hasText: 'Offline files ready' }).waitFor({ timeout: 7000 });
   await context.setOffline(false);
   await click('exit');
-  const loggedOut = page.waitForResponse((r) => r.url().endsWith('/logout'), { timeout: 10000 });
   await click('confirm-exit');
-  assert.equal((await loggedOut).status(), 204);
-  await get('preview-closed').waitFor();
+  await get('email').waitFor();
   await cachesEmpty();
-  assert.ok(!(await context.cookies()).some((c) => c.name === 'test_session'));
-  await page.goto(server.url);
-  await grant();
+  assert.equal(await get('create').count(), 0);
+  assert.equal(await page.locator('input[name=code]').count(), 0);
   await login('a');
   await get('create').waitFor();
   await page.getByText('PersonAlpha', { exact: true }).first().waitFor();
@@ -336,19 +271,52 @@ try {
   block = false;
   await page.goto(server.url);
   await get('create').waitFor();
-  shorten = true;
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await page.locator('.preview-expiry').waitFor();
+  // Advance past the retired half-hour limit, with trusted user input
+  // inside each idle window. The account still expires after inactivity.
+  for (let i = 0; i < 3; i++) {
+    await page.evaluate(() => {
+      const now = Date.now();
+      Date.now = () => now + 11 * 60 * 1000;
+    });
+    await page.keyboard.press('Tab');
+    await page.evaluate(() => window.dispatchEvent(new Event('pageshow')));
+    await get('create').waitFor({ timeout: 5000 });
+  }
+  console.log('Active account remained open beyond 30 minutes.');
   await context.setOffline(true);
-  await get('preview-closed').waitFor({ timeout: 7500 });
+  await page.evaluate(() => {
+    const now = Date.now();
+    Date.now = () => now + 16 * 60 * 1000;
+    window.dispatchEvent(new Event('pageshow'));
+  });
+  await get('email').waitFor({ timeout: 7500 });
   await cachesEmpty();
   assert.equal(await get('create').count(), 0);
   await context.setOffline(false);
-  await context.clearCookies();
   await page.goto(server.url);
-  await gate.waitFor();
+  await get('email').waitFor();
+  assert.equal(await page.locator('input[name=code]').count(), 0);
+  if (!upgrade && !lookupFailure && !process.argv.includes('--stale')) {
+    await login('a');
+    await get('create').waitFor();
+    const second = await context.newPage();
+    await second.goto(server.url);
+    const other = (id) => second.getByTestId(id);
+    await other('email').fill('staff-a@example.invalid');
+    await other('password').fill('TestAccount90');
+    await other('authenticate').click();
+    await other('create').waitFor();
+    await other('exit').click();
+    await other('confirm-exit').click();
+    await other('email').waitFor();
+    await get('email').waitFor({ timeout: 6000 });
+    await second.close();
+    await cachesEmpty();
+    console.log('Signing out also closed the same account in another tab.');
+  }
+  assert.deepEqual(retiredRequests, []);
   console.log(
-    'Network denials take precedence over cache. Deadline locks offline. No chart UI remains.',
+    'Network denials take precedence over cache. Idle logout returns directly to sign-in.',
   );
   t.assertClean();
 } catch (e) {

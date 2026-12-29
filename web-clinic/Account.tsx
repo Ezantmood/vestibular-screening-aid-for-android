@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowRight,
+  Download,
   Fingerprint,
   Languages,
   LockKeyhole,
@@ -19,7 +20,6 @@ import {
 import { normalizeEmail, emailError, passwordError } from '../src/auth/policy';
 import type { Lang } from '../src/clinic/types';
 import { Mark, tr } from '../web/ui';
-import { gated, closePreview } from './PreviewGate';
 import { messageFor } from './strings';
 import { identity, setAccountLanguage } from './services';
 import type { Identity } from './records';
@@ -80,15 +80,18 @@ export function AccessFrame({
         </div>
         <div className="account-card stack">{children}</div>
       </section>
-      {gated && change && (
-        <button
-          type="button"
-          className="plain exit-preview"
-          data-testid="exit-preview"
-          onClick={() => closePreview()}
-        >
-          {tx('Close technical preview', 'Đóng bản thử kỹ thuật')}
-        </button>
+      {photo && (
+        <div className="android-download">
+          <a
+            href="https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.0-beta.1"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <Download size={18} aria-hidden="true" />
+            {tx('Download Android APK', 'Tải APK Android')}
+          </a>
+          <span>Android 13+ · ARM64</span>
+        </div>
       )}
     </main>
   );
@@ -248,11 +251,6 @@ export function Account({
   }
   return (
     <AccessFrame lang={lang} change={change} photo={page === 'login'}>
-      {gated && (
-        <span className="account-step">
-          {tx('Step 2 of 2 · Verified account', 'Bước 2/2 · Tài khoản đã xác minh')}
-        </span>
-      )}
       <h1>{heading[page]}</h1>
       {!auth ? (
         <p role="alert">

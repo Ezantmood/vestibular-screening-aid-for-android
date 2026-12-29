@@ -2,8 +2,8 @@
 
 [Mở Vestibular Screening Aid trên Web](https://vestibular-clinic-preview.little-crater.workers.dev/?lang=vi)
 
-Nhập mã do nhóm gửi riêng để mở phiên 30 phút, rồi đăng nhập hoặc đăng ký
-và xác minh email. Chỉ cho phép dùng camera khi người thử đồng ý.
+Mở liên kết để đăng nhập trực tiếp hoặc đăng ký và xác minh email.
+Chỉ cho phép dùng camera khi người thử đồng ý.
 Hồ sơ lưu trên trình duyệt đang dùng, không tự đồng bộ với Android.
 Xóa dữ liệu trang có thể làm mất hồ sơ.
 
@@ -70,7 +70,7 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home npm run
 | `npm run web:clinic`                       | Mở bản kỹ thuật cục bộ, tải mô hình đã ghim khi dựng lần đầu |
 | `npm run test:android-source`              | Kiểm tra giao diện Android bằng nguồn giả lập                |
 | `npm run test:access`                      | Kiểm tra quyền truy cập mô phỏng                             |
-| `npm run test:preview -- --stale`          | Thử quyền truy cập, hết phiên và tệp ngoại tuyến sai bản     |
+| `npm run test:preview -- --stale`          | Thử đăng nhập, hết phiên và tệp ngoại tuyến sai bản          |
 | `npm run check`                            | TypeScript + ESLint                                          |
 | `npm test`                                 | Kiểm thử logic và mô phỏng                                   |
 | `npm run format`                           | Kiểm tra Prettier                                            |

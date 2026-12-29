@@ -32,9 +32,9 @@ async function publicConfig() {
     }),
   );
 }
-export async function buildClinic(target = clinicOutput, config = undefined, gated = false) {
+export async function buildClinic(target = clinicOutput, config = undefined, hosted = false) {
   const values = config ?? (await publicConfig());
-  if (gated && !config && keys.some((k) => !values['EXPO_PUBLIC_FIREBASE_' + k]?.trim()))
+  if (hosted && !config && keys.some((k) => !values['EXPO_PUBLIC_FIREBASE_' + k]?.trim()))
     throw Error('Complete public Firebase configuration required.');
   if (config && target === clinicOutput)
     throw Error('Test builds require a separate output directory.');
@@ -71,14 +71,11 @@ export async function buildClinic(target = clinicOutput, config = undefined, gat
   await copyCommon(target);
   for (const path of ['index.html', 'clinic.css', 'eye.jpg'])
     await copyFile('web-clinic/' + path, target + '/' + path);
-  if (gated) {
+  if (hosted) {
     const file = target + '/index.html';
     const site = await readFile(file, 'utf8');
-    if (!site.includes('<head>')) throw Error('Preview marker missing');
-    await writeFile(
-      file,
-      site.replace('<head>', '<head><meta name="private-preview" content="1">'),
-    );
+    if (!site.includes('<head>')) throw Error('Missing clinic HTML head');
+    await writeFile(file, site.replace('<head>', '<head><meta name="hosted-clinic" content="1">'));
   }
   await appendFile(
     target + '/licences.txt',
@@ -115,7 +112,7 @@ export async function buildClinic(target = clinicOutput, config = undefined, gat
   digests['/index.html'] = 'sha256-' + createHash('sha256').update(index).digest('base64');
   const worker = handler
     .replace("'BUILD_ID'", JSON.stringify(version))
-    .replace("'GATED'", JSON.stringify(gated))
+    .replace("'HOSTED'", JSON.stringify(hosted))
     .replace("'STATIC_PATHS'", JSON.stringify(digests));
   if (!worker.includes(JSON.stringify(version)) || !worker.includes('"/index.html"'))
     throw Error('Offline manifest missing');

@@ -80,23 +80,22 @@ and gaps. Test with `test:web-ui`, `test:camera-layout`, `test:clinic` and
 `test:records` using synthetic data on Chromium and WebKit.
 
 Save work, close old tabs and reopen online. Confirm the build in Settings
-against the version listed in the release notes. The access page links to the
-Android release without passing an access code or session to GitHub.
-
-A code opens a 30-minute session followed by verified account sign-in.
-All private assets pass through the server gate. The code, signed cookie and
-session key stay out of the URL and offline files. Only a verified login
-installs the hosted offline cache. Settings shows its availability. A mismatched
-asset blocks installation. Explicit logout clears the preview files and locks
-the account. Only a confirmed local wipe is allowed to delete the charts.
+against the version listed in the release notes. The Web opens directly at
+account sign-in with a link to the Android release. Only the build's static files
+are public. Records require a verified account. Sessions expire after 15 minutes
+of inactivity. The browser installs offline files after verified sign-in.
+Settings shows their availability. A mismatched asset blocks installation.
+Signing out clears these files and locks the account across open tabs.
+Only a confirmed local wipe is allowed to delete the charts.
 
 Use `npm run test:preview -- --stale` with Chromium and add `--webkit` for WebKit.
 Run separately with `--upgrade` to check that the previous offline worker
 cannot signal readiness while new camera files are waiting for activation.
 Use `--failed-lookup` to interrupt the initial offline status lookup.
 For a deployed build, `node scripts/verifyHosted.mjs preview` checks every file
-with and without a session. Supply the code on stdin. The `review` and `stage`
-checks compare with the latest local `npm run build:web` output. Never log stdin.
+without a code. Only the separate simulation checks (`review` and `stage`)
+require a code on stdin. They compare with the latest local `npm run build:web` output.
+Never log stdin.
 
 `npm run web:clinic` serves the separate clinician preview on localhost.
 It reads only the six public Firebase fields from the Android setup. Use test

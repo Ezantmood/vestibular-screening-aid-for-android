@@ -81,7 +81,6 @@ const html = { 'Content-Type': 'text/html; charset=utf-8' };
 const locationFor = (vi) => (vi ? '/?lang=vi' : '/');
 
 export async function handle(request, env, files, now = Math.floor(Date.now() / 1000)) {
-  const preview = files.preview === true;
   const url = new URL(request.url);
   const { pathname: path, origin } = url;
   const { method, headers } = request;
@@ -97,7 +96,6 @@ export async function handle(request, env, files, now = Math.floor(Date.now() / 
   if (method === 'POST') {
     if (headers.get('origin') !== origin) return reply(403);
     if (path === '/logout') {
-      if (preview) return reply(204, null, { 'Set-Cookie': cookie('', 0) });
       return reply(303, null, {
         Location: '/',
         'Set-Cookie': cookie('', 0),
@@ -114,14 +112,10 @@ export async function handle(request, env, files, now = Math.floor(Date.now() / 
       key: headers.get('cf-connecting-ip') || 'unknown',
     });
     if (!success)
-      return reply(
-        429,
-        signInPage(headers.get('accept-language')?.startsWith('vi'), 429, preview),
-        {
-          ...html,
-          'Retry-After': '60',
-        },
-      );
+      return reply(429, signInPage(headers.get('accept-language')?.startsWith('vi'), 429), {
+        ...html,
+        'Retry-After': '60',
+      });
     const form = await formData(request);
     if (!form) return reply(413);
     const vi = form.get('lang') === 'vi';
@@ -133,36 +127,24 @@ export async function handle(request, env, files, now = Math.floor(Date.now() / 
     const key = await keyFor(env);
     const expected = await sign(key, 'code:' + env.ACCESS_CODE.replace(/-/g, ''));
     const match = await verify(key, expected, 'code:' + candidate);
-    if (!match) return reply(401, signInPage(vi, 401, preview), html);
-    const result = reply(303, null, {
+    if (!match) return reply(401, signInPage(vi, 401), html);
+    return reply(303, null, {
       Location: locationFor(vi),
       'Set-Cookie': await issue(env, origin, now),
     });
-    if (preview)
-      result.headers.append(
-        'Set-Cookie',
-        '__Host-preview-closed=; Path=/; Secure; SameSite=Strict; Max-Age=0',
-      );
-    return result;
   }
   if (method !== 'GET' && method !== 'HEAD') return reply(405, null, { Allow: 'GET, HEAD, POST' });
   const page = path === '/' || path === '/index.html';
-  // An explicit sign-out while offline cannot clear an HTTP-only cookie.
-  // This deny-only flag also works until the next successful access request.
-  const closing =
-    preview &&
-    (headers.get('cookie') ?? '').split(';').some((v) => v.trim() === '__Host-preview-closed=1');
-  const remaining = closing ? 0 : await authorised(request, env, origin, now);
+  const remaining = await authorised(request, env, origin, now);
   if (!remaining) {
     if (!page) return reply(401);
     return reply(
       200,
-      method === 'HEAD' ? null : signInPage(url.searchParams.get('lang') === 'vi', 200, preview),
-      preview ? { ...html, 'X-Preview-Gate': 'required' } : html,
+      method === 'HEAD' ? null : signInPage(url.searchParams.get('lang') === 'vi', 200),
+      html,
     );
   }
   if (path === '/session') return reply(204, null, { 'X-Review-Remaining': String(remaining) });
-  if (preview) return files.serve(page ? '/index.html' : path, request, env, remaining);
   const item = files.get(page ? '/index.html' : path);
   if (!item) return reply(404);
   const content = page

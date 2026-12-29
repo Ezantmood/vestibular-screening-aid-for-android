@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { buildClinic, clinicOutput } from './clinicSite.mjs';
 import { mime } from './site.mjs';
-import { deployWorker, credentials } from './workerService.mjs';
+import { deployWorker } from './workerService.mjs';
 
 const required = [
   '/app.js',
@@ -33,7 +33,7 @@ const required = [
 export async function clinicWorker(target = clinicOutput, config) {
   const pack = await buildClinic(target, config, true);
   const paths = [...pack.files, '/offline.js'];
-  if (required.some((p) => !paths.includes(p))) throw Error('Incomplete private preview');
+  if (required.some((p) => !paths.includes(p))) throw Error('Incomplete camera Web build');
   const types = {},
     manifest = {},
     files = new Map();
@@ -53,7 +53,6 @@ export async function clinicWorker(target = clinicOutput, config) {
   const bundle = await build({
     bundle: true,
     entryPoints: ['web-server/preview.mjs'],
-    loader: { '.html': 'text', '.svg': 'text' },
     platform: 'browser',
     format: 'esm',
     target: 'es2022',
@@ -75,7 +74,7 @@ export async function clinicWorker(target = clinicOutput, config) {
     JSON.stringify(types) +
     ');';
   if (gzipSync(main).length > 3 * 1024 * 1024) throw Error('Worker over free size limit');
-  console.log('Packed technical preview', version, paths.length, 'private assets,', bytes, 'bytes');
+  console.log('Packed technical preview', version, paths.length, 'Web assets,', bytes, 'bytes');
   return { main, version, assets: { manifest, files }, paths };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -83,13 +82,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (!['build', 'preview'].includes(action)) throw Error('Choose build or preview');
   const site = await clinicWorker();
   if (action === 'preview') {
-    const secret = await credentials(process.env.CLINIC_PREVIOUS_BUILD);
     await deployWorker({
-      ...secret,
+      account: process.env.CLOUDFLARE_ACCOUNT_ID,
+      token: process.env.CLOUDFLARE_API_TOKEN,
+      replace: process.env.CLINIC_PREVIOUS_BUILD,
       ...site,
       app: 'vestibular-clinic-preview',
       marker: 'vestibular-technical-preview',
-      namespaceId: '3819063',
     });
   }
 }

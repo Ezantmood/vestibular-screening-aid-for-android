@@ -22,18 +22,8 @@ import { ClinicProblem, type Change, type ChartView, type Identity } from './rec
 import { messageFor } from './strings';
 import { reopen } from './unlock';
 import { Workspace } from './Workspace';
-import { registerAssets } from './OfflineFiles';
-import { closePreview, gated, PreviewGate } from './PreviewGate';
+import { clearOfflineAssets, hosted, registerAssets } from './OfflineFiles';
 
-let activeAccount: Auth | null = null;
-function lockPreview() {
-  try {
-    sessionStorage.removeItem(clockKey);
-  } catch {
-    /* No persistent session to restore. */
-  }
-  if (activeAccount) void signOut(activeAccount).catch(() => undefined);
-}
 function activeSince() {
   try {
     return Number(sessionStorage.getItem(clockKey));
@@ -55,10 +45,7 @@ function keepClock() {
   return stamp;
 }
 function Root() {
-  const [auth] = useState(() => {
-    activeAccount = openAccount();
-    return activeAccount;
-  });
+  const [auth] = useState(openAccount);
   const [lang, setLang] = useState<Lang>(() =>
     new URLSearchParams(location.search).get('lang') === 'vi' ? 'vi' : 'en',
   );
@@ -102,7 +89,7 @@ function Root() {
     };
   }, [auth]);
   useEffect(() => {
-    if (gated && session) registerAssets();
+    if (hosted && session) void registerAssets();
   }, [session]);
   useEffect(() => {
     document.documentElement.lang = lang === 'vi' ? 'vi' : 'en-AU';
@@ -169,13 +156,13 @@ function SignedIn({
   const initialLanguage = useRef(language);
   const notify = useCallback((message: string, error = false) => setNotice({ message, error }), []);
   const logout = useCallback(
-    async (expired = false, wipe = false) => {
+    async (expired = false, wipe = false, fromAnotherTab = false) => {
       if (leaving.current) return;
       leaving.current = true;
       setClosing(true);
       let warning = '';
       try {
-        if (isCurrent(auth, who)) {
+        if (!fromAnotherTab && isCurrent(auth, who)) {
           try {
             const updated = await chartCommand(dbName, who, () => isCurrent(auth, who), {
               type: 'logout',
@@ -203,8 +190,11 @@ function SignedIn({
           (expired
             ? tr(lang)('Session expired. Sign in again.', 'Phiên hết hạn. Đăng nhập lại.')
             : '');
+        if (hosted && !fromAnotherTab) {
+          broadcast.current?.postMessage({ signedOut: who.uid });
+          await clearOfflineAssets();
+        }
         exit(message);
-        if (gated) closePreview(message);
       }
     },
     [auth, who, lang, exit],
@@ -303,7 +293,11 @@ function SignedIn({
     if (typeof BroadcastChannel !== 'function') return;
     const channel = new BroadcastChannel(dbName);
     broadcast.current = channel;
-    channel.onmessage = () => {
+    channel.onmessage = (event) => {
+      if (hosted && event.data?.signedOut === who.uid) {
+        void logout(false, false, true);
+        return;
+      }
       if (!view || !authorised()) return;
       void chartCommand(dbName, who, authorised, null)
         .then((latest) => {
@@ -323,7 +317,7 @@ function SignedIn({
       channel.close();
       broadcast.current = null;
     };
-  }, [view, who, authorised]);
+  }, [view, who, authorised, logout]);
   const commit = useCallback(
     async (change: Change, confirm = false) => {
       if (!authorised()) {
@@ -446,10 +440,6 @@ function SignedIn({
   );
 }
 
-createRoot(document.getElementById('root')!).render(
-  <PreviewGate lock={lockPreview}>
-    <Root />
-  </PreviewGate>,
-);
+createRoot(document.getElementById('root')!).render(<Root />);
 
-if (!gated) registerAssets();
+if (!hosted) void registerAssets();

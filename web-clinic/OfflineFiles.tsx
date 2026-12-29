@@ -5,6 +5,7 @@ import type { Lang } from '../src/clinic/types';
 type Status = 'loading' | 'ready' | 'missing' | 'upgrade' | 'unsupported';
 const version = document.querySelector<HTMLMetaElement>('meta[name=clinic-build]')?.content;
 const count = Number(document.querySelector<HTMLMetaElement>('meta[name=file-count]')?.content);
+export const hosted = !!document.querySelector('meta[name=hosted-clinic]');
 const available = 'caches' in window && 'serviceWorker' in navigator && !!version && count > 0;
 let state: Status = available ? 'loading' : 'unsupported';
 const subscribers = new Set<() => void>();
@@ -39,6 +40,28 @@ async function storedStatus(): Promise<Status> {
     ? 'ready'
     : 'missing';
 }
+// End a hosted session without touching the encrypted chart database.
+export async function clearOfflineAssets() {
+  ++current;
+  update(available ? 'missing' : 'unsupported');
+  if ('serviceWorker' in navigator) {
+    await navigator.serviceWorker
+      .getRegistration()
+      .then((registration) => registration?.unregister())
+      .catch(() => undefined);
+  }
+  if ('caches' in window) {
+    await caches
+      .keys()
+      .then((ids) =>
+        Promise.all(
+          ids.filter((id) => id.startsWith('vsa-static-')).map((id) => caches.delete(id)),
+        ),
+      )
+      .catch(() => undefined);
+  }
+}
+
 export async function registerAssets() {
   if (!available) return;
   const job = ++current;
@@ -53,6 +76,7 @@ export async function registerAssets() {
     // Only the verified manifest and active controller can establish readiness.
     const previous = worker.controller;
     const cached = await storedStatus().catch(() => 'missing' as const);
+    if (job !== current) return;
     if (cached === 'ready' || cached === 'upgrade') set(cached);
     const reg = await worker.register('/offline.js', { scope: '/', updateViaCache: 'none' });
     // register() can return the old registration before the browser's

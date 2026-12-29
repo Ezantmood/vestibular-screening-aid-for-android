@@ -1,4 +1,4 @@
-// The operator supplies credentials on stdin. Never log a request body,
+// Only the simulation takes access credentials on stdin. Never log a request body,
 // an upstream error message, a key or a signed upload token.
 export async function deployWorker({
   account,
@@ -16,10 +16,9 @@ export async function deployWorker({
 }) {
   if (!/^[a-f0-9]{32}$/.test(account) || !token)
     throw Error('Cloudflare account and Worker permissions required');
-  // Retain the existing server-only secrets for a versioned camera Web update.
-  // This also preserves active 30-minute sessions without exposing the session key.
-  const retain = app === 'vestibular-clinic-preview' && replace && !code && !key;
-  if (!retain && (!/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}$/.test(code) || !/^[a-f0-9]{64}$/.test(key)))
+  const camera = app === 'vestibular-clinic-preview';
+  if (camera && (!assets || code || key)) throw Error('Unexpected camera Web configuration');
+  if (!camera && (!/^[A-Z2-9]{4}(?:-[A-Z2-9]{4}){3}$/.test(code) || !/^[a-f0-9]{64}$/.test(key)))
     throw Error('Invalid access credentials');
   if (!['vestibular-review', 'vestibular-review-stage', 'vestibular-clinic-preview'].includes(app))
     throw Error('Unexpected site');
@@ -60,34 +59,26 @@ export async function deployWorker({
   if (!replace && prior !== null) throw Error('Worker already exists. Refusing to overwrite.');
   if (replace && (!prior?.tags?.includes(marker) || !prior.tags.includes('build-' + replace)))
     throw Error('Previous build mismatch. Check the deployment before replacing.');
-  const hasAccessSecrets = (settings) =>
-    ['ACCESS_CODE', 'SESSION_KEY'].every((name) =>
-      settings?.bindings?.some(
-        (binding) => binding.name === name && binding.type === 'secret_text',
-      ),
-    );
-  if (retain && !hasAccessSecrets(prior))
-    throw Error('Cannot retain missing camera access secrets.');
   const metadata = {
     main_module: 'worker.mjs',
     compatibility_date: '2026-12-01',
     tags: [marker, 'build-' + version],
     observability: { enabled: false },
-    ...(retain ? { keep_bindings: ['secret_text'] } : {}),
-    bindings: [
-      ...(retain
-        ? []
-        : [
-            { type: 'secret_text', name: 'ACCESS_CODE', text: code },
-            { type: 'secret_text', name: 'SESSION_KEY', text: key },
-          ]),
-      {
-        type: 'ratelimit',
-        name: 'ACCESS_LIMIT',
-        namespace_id: namespaceId,
-        simple: { limit: 8, period: 60 },
-      },
-    ],
+    // Preserve existing secrets for rollback only. The public camera
+    // Worker neither reads them nor requires them on a fresh deployment.
+    ...(camera ? { keep_bindings: ['secret_text'] } : {}),
+    bindings: camera
+      ? []
+      : [
+          { type: 'secret_text', name: 'ACCESS_CODE', text: code },
+          { type: 'secret_text', name: 'SESSION_KEY', text: key },
+          {
+            type: 'ratelimit',
+            name: 'ACCESS_LIMIT',
+            namespace_id: namespaceId,
+            simple: { limit: 8, period: 60 },
+          },
+        ],
   };
   if (assets) {
     const { manifest, files } = assets;
@@ -123,7 +114,6 @@ export async function deployWorker({
   await api(path, 'PUT', form);
   const settings = await api(path + '/settings');
   if (
-    (retain && !hasAccessSecrets(settings)) ||
     !settings?.tags?.includes('build-' + version) ||
     !settings.tags.includes(marker) ||
     settings.observability?.enabled
