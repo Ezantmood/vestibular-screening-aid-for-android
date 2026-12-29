@@ -1,3 +1,4 @@
+import { permitsSessionTake } from '../../eyetracking/calibration/session';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AppState,
@@ -85,6 +86,8 @@ export default function ExtendedRun({
   group,
   onDone,
   onBack,
+  alignmentContext,
+  alignmentStart,
   testCalibration,
   trialMode,
   keepReview,
@@ -95,13 +98,17 @@ export default function ExtendedRun({
   group: NormGroup;
   onDone: (draft: ExtendedDraft) => void;
   onBack: () => void;
+  alignmentContext?: CalibrationContext;
+  alignmentStart?: number;
   trialMode?: FixedMode;
   testCalibration: CalibrationResult | null;
   keepReview: boolean;
   diagnostics?: boolean;
 }) {
   const camera = usePreviewCapture(true, diagnostics);
-  const [modes, setModes] = useState<FixedMode[]>([]);
+  const [modes, setModes] = useState<FixedMode[]>(() =>
+    camera.hosted && trialMode && camera.isActive(trialMode) ? [trialMode] : [],
+  );
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -132,28 +139,31 @@ export default function ExtendedRun({
         setFullscreen(false);
       }
     });
-    void (async () => {
-      try {
-        assertCurrentPupilDetector();
-        if (Platform.OS !== 'android' || !isLivePreviewAvailable()) throw new Error();
-        const permission = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.CAMERA);
-        if (permission !== PermissionsAndroid.RESULTS.GRANTED) throw new Error();
-        const probe = await getCamera2Capabilities();
-        if (!mounted.current) return;
-        const options = alignedTrialModes(probe, trialMode);
-        setModes(options);
-        if (!options.length) setError(t(lang, 'cameraModeChanged'));
-      } catch {
-        if (mounted.current) setError(t(lang, 'cameraUnavailable'));
-      }
-    })();
+    if (!camera.hosted)
+      void (async () => {
+        try {
+          assertCurrentPupilDetector();
+          if (Platform.OS !== 'android' || !isLivePreviewAvailable()) throw new Error();
+          const permission = await PermissionsAndroid.request(
+            PermissionsAndroid.PERMISSIONS.CAMERA,
+          );
+          if (permission !== PermissionsAndroid.RESULTS.GRANTED) throw new Error();
+          const probe = await getCamera2Capabilities();
+          if (!mounted.current) return;
+          const options = alignedTrialModes(probe, trialMode);
+          setModes(options);
+          if (!options.length) setError(t(lang, 'cameraModeChanged'));
+        } catch {
+          if (mounted.current) setError(t(lang, 'cameraUnavailable'));
+        }
+      })();
     return () => {
       mounted.current = false;
       interrupted.current = true;
       subscription.remove();
       if (frame.current !== null) cancelAnimationFrame(frame.current);
     };
-  }, [lang, trialMode]);
+  }, [lang, trialMode, camera.hosted]);
 
   useLayoutEffect(() => {
     const run = timing.current;
@@ -174,7 +184,8 @@ export default function ExtendedRun({
     if (frame.current !== null) cancelAnimationFrame(frame.current);
     setPaused(pausing);
     setFullscreen(false);
-    void camera.pause();
+    if (!pausing) void camera.close();
+    else void camera.pause();
   }
 
   async function capture(eyes?: EyeMinimum) {
@@ -213,6 +224,18 @@ export default function ExtendedRun({
         viewportTop: display.top,
       };
       const calibration = testCalibration;
+      const ensureAlignment = async (now: number) => {
+        if (
+          !camera.isActive(mode) ||
+          !permitsSessionTake(alignmentContext, context, alignmentStart, calibration, now)
+        ) {
+          await camera.close();
+          throw new CaptureCancelled();
+        }
+      };
+      await ensureAlignment(Date.now());
+      const selected = camera.alignment.selection;
+      if (!selected || (testId === 'npc' && selected !== 'both')) throw new EyeTrackingNotReady();
       let recordedAt = Date.now();
       const report = await camera.capture(
         mode,
@@ -232,6 +255,7 @@ export default function ExtendedRun({
           const clock = await sampleStimulusClock();
           if (cancelled() || interrupted.current) throw new CaptureCancelled();
           recordedAt = Date.now();
+          await ensureAlignment(recordedAt);
           const startMs = performance.now();
           timing.current = {
             clock,
@@ -256,7 +280,7 @@ export default function ExtendedRun({
       if (frame.current !== null) cancelAnimationFrame(frame.current);
       setFullscreen(false);
       if (report.manualStop || interrupted.current || !filePath || !run) return;
-      await camera.close();
+      if (!camera.hosted) await camera.close();
       const aligned = calibration !== null && calibrationUsable(calibration, context, recordedAt);
       const eye = await analyzeEyeRecording(
         filePath,
@@ -267,7 +291,8 @@ export default function ExtendedRun({
         false,
       );
       if (interrupted.current || !mounted.current) return;
-      const raw = eye.signals.map((signal) => ({
+      const signals = eye.signals.filter((s) => selected === 'both' || selected === s.eyeSide);
+      const raw = signals.map((signal) => ({
         eyeSide: signal.eyeSide,
         samples: signal.pupil.samples,
       }));
@@ -276,7 +301,7 @@ export default function ExtendedRun({
         tracesFromProcessed(raw, Number.POSITIVE_INFINITY, originPtsUs),
       );
       const measured = (mapped: boolean) =>
-        eye.signals.map((signal) => ({
+        signals.map((signal) => ({
           eyeSide: signal.eyeSide,
           samples:
             testId === 'npc'
@@ -291,8 +316,8 @@ export default function ExtendedRun({
             }))
           : [];
       const npc = { cm: null, breakMs: null, recoveryMs: null };
-      let usesMapping = aligned;
-      let inputs = measured(usesMapping);
+      const usesMapping = aligned;
+      const inputs = measured(usesMapping);
       let rows = extendedRows(
         testId,
         tracesFromProcessed(inputs, Number.POSITIVE_INFINITY, originPtsUs),
@@ -302,19 +327,6 @@ export default function ExtendedRun({
         presented,
         display.width,
       );
-      if (usesMapping && testId !== 'npc' && !rows.some((row) => row.value !== '—')) {
-        usesMapping = false;
-        inputs = measured(false);
-        rows = extendedRows(
-          testId,
-          tracesFromProcessed(inputs, Number.POSITIVE_INFINITY, originPtsUs),
-          group,
-          npc,
-          false,
-          presented,
-          display.width,
-        );
-      }
       if (!usesMapping && testId !== 'npc') {
         rows = rows.map((row) => ({
           ...row,
@@ -327,7 +339,12 @@ export default function ExtendedRun({
         tracesFromProcessed(raw, Number.POSITIVE_INFINITY, originPtsUs),
       );
       const clip = keepReview
-        ? reviewClip(filePath, mode.width, mode.height, eye.replay.tracked)
+        ? reviewClip(
+            filePath,
+            mode.width,
+            mode.height,
+            eye.replay.tracked.filter((t) => selected === 'both' || selected === t.eyeSide),
+          )
         : undefined;
       onDone({
         testId,
@@ -349,6 +366,7 @@ export default function ExtendedRun({
       if (clip) filePath = null;
     } catch (cause) {
       if (!mounted.current || interrupted.current) return;
+      if (camera.rejectUnsafeRecording?.(cause)) return;
       if (cause instanceof EyeTrackingNotReady) setError(t(lang, 'trackingRecheck'));
       if (cause instanceof CaptureCancelled) return;
       if (filePath) {
@@ -414,7 +432,7 @@ export default function ExtendedRun({
           setSize(layout);
         }}
         lang={lang}
-        message={trialStatus(lang, camera)}
+        message={trialStatus(lang, camera, !testCalibration && testId !== 'npc')}
         onCancel={() => stop(false)}
         onPause={() => stop(true)}
       >
@@ -473,7 +491,7 @@ export default function ExtendedRun({
             framingGates={CALIBRATION_FRAMING_GATES}
             previewAspect={CALIBRATION_PREVIEW_ASPECT}
             confirmSingleEye={testId !== 'npc'}
-            requireBothEyes={testId === 'npc'}
+            requireBothEyes={!!testCalibration || testId === 'npc'}
             diagnostics={diagnostics}
           />
         )}

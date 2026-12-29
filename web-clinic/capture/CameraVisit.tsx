@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,8 +11,10 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import type { Lang, ClinicTestId, Patient } from '../../src/clinic/types';
+import { canReuse } from '../../src/eyetracking/calibration/session';
 import { testInfo } from '../../src/clinic/copy';
-import { marker, type EyeMode } from '../../src/camera/landmarkFrame';
+import { EyeMarkers } from './EyeMarkers';
+import { type EyeMode } from '../../src/camera/landmarkFrame';
 import type { DisplaySample } from '../../src/clinic/assessment';
 import type { CalibrationMapper } from '../../src/eyetracking/calibration/calibration';
 import { sameCalibrationContext } from '../../src/eyetracking/calibration/calibration';
@@ -29,7 +31,7 @@ import { signalHint, signalMessages, checkCopy } from './copy';
 import { Fixations } from './Fixations';
 import { Timing } from './Timing';
 
-type Page = 'align' | 'fixations' | 'confirm' | 'test' | 'processing';
+type Page = 'parked' | 'align' | 'fixations' | 'confirm' | 'test' | 'processing';
 type Props = {
   test: ClinicTestId;
   attemptId: string;
@@ -37,7 +39,13 @@ type Props = {
   batteryId?: string;
   facing: 'user' | 'environment';
   back: (reason?: LiveFailure) => void;
-  done: (result: Result, replay: ReplayData | null, wantedVideo: boolean) => void;
+  parked: boolean;
+  done: (
+    result: Result,
+    replay: ReplayData | null,
+    wantedVideo: boolean,
+    keepCamera: boolean,
+  ) => void;
 };
 function tracking(lang: Lang, status: Status | null) {
   if (!status) return tr(lang)('Loading eye tracker…', 'Đang tải bộ theo dõi mắt…');
@@ -92,7 +100,16 @@ function Rate({
     </div>
   );
 }
-export function CameraVisit({ test, attemptId, patient, batteryId, back, done, facing }: Props) {
+export function CameraVisit({
+  test,
+  attemptId,
+  patient,
+  batteryId,
+  back,
+  done,
+  facing,
+  parked,
+}: Props) {
   const patientId = patient?.id ?? null;
   const { lang, who, view } = useClinic(),
     tx = tr(lang);
@@ -138,7 +155,17 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
   const [selection, setSelection] = useState<Selection>({ mode: 'both', inputMirrored: false });
   const [confirmed, confirm] = useState(false);
   const [oneOnly, acceptOne] = useState(false);
-  const [full, setFull] = useState(false);
+  const [fullRequest, setFull] = useState(!!batteryId);
+  const configuredRate = status?.source.stream?.getVideoTracks()[0]?.getSettings().frameRate;
+  const canMap = Number.isFinite(configuredRate) && (configuredRate ?? 0) > 0;
+  // A missing camera mode cannot support a checked map. Offer the short
+  // explicit trial before alignment, never substitute a guessed frame rate.
+  const full = fullRequest && (page !== 'align' || canMap);
+  const [quick, setQuick] = useState(false);
+  const [drift, setDrift] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
+  const firstTest = useRef(test);
+  const [scope] = useState(() => ({ patientId, owner: who.uid, batteryId, facing }));
   const [replay, setReplay] = useState(false);
   const [check, setCheck] = useState<Check | null>(null);
   const [relative, setRelative] = useState(false);
@@ -147,7 +174,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
   const [trialAtTap, setTrialAtTap] = useState(false);
   const preview = page === 'align' || page === 'confirm';
   const onBack = useRef(back);
-  useEffect(() => {
+  useLayoutEffect(() => {
     onBack.current = back;
   }, [back]);
   const leave = (reason?: LiveFailure) => {
@@ -159,7 +186,10 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
   };
   useEffect(() => {
     active.current = true;
-    const source = new LiveStream((reason) => leave(reason), test === 'smooth-pursuit');
+    const source = new LiveStream(
+      (reason) => leave(reason),
+      firstTest.current === 'smooth-pursuit',
+    );
     live.current = source;
     void source.open(video.current!, facing);
     const hidden = () => {
@@ -175,14 +205,56 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
       clip.current?.discard();
       source.close();
     };
-  }, [facing, test]);
+  }, [facing]);
+  useLayoutEffect(() => {
+    if (
+      scope.patientId !== patientId ||
+      scope.owner !== who.uid ||
+      scope.batteryId !== batteryId ||
+      scope.facing !== facing
+    ) {
+      leave('identity');
+      return;
+    }
+    if (page !== 'parked' || parked || !active.current) return;
+    const session = live.current;
+    if (
+      !session ||
+      !check ||
+      !check.valid ||
+      !check.result ||
+      !canReuse(check.result, check.context, Date.now())
+    ) {
+      leave('geometry');
+      return;
+    }
+    try {
+      session.nextAttempt(test === 'smooth-pursuit');
+      setStatus({ ...session.status(), source: session });
+      setTrialAtTap(false);
+      setReplay(false);
+      setRetryStart(false);
+      setDrift(false);
+      setQuick(true);
+      setPage('fixations');
+    } catch {
+      leave('interrupted');
+    }
+  }, [parked, page, test, check, who.uid, patientId, batteryId, facing, scope]);
   useEffect(() => {
+    if (!parked || !check?.result) return;
+    const remaining = check.result.createdAtMs + check.result.policy.maxAgeMs - Date.now();
+    const timer = setTimeout(() => leave('alignment'), Math.max(0, remaining));
+    return () => clearTimeout(timer);
+  }, [parked, check]);
+  useEffect(() => {
+    if (parked) return;
     // While the stimulus is on screen only the tracking cue is visible.
     // Keep sampling the camera independently of React and its preview UI.
     const refresh = () => {
       const source = live.current;
       if (!active.current || !source?.stream) return;
-      if (preview) setStatus({ ...source.status(), source });
+      if (preview) setStatus({ ...source.status(panel === 'timing'), source });
       else {
         const cue = source.tracking();
         setStatus((current) =>
@@ -195,7 +267,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
     refresh();
     const tick = setInterval(refresh, 120);
     return () => clearInterval(tick);
-  }, [preview, facing]);
+  }, [preview, facing, parked, panel]);
   useEffect(() => {
     if (page !== 'fixations' && page !== 'test') return;
     // Ask only while the participant follows a stimulus. Denial, revocation
@@ -214,6 +286,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
     };
   }, [page]);
   useEffect(() => {
+    if (page === 'parked') return;
     window.scrollTo(0, 0);
     document.querySelector<HTMLElement>('.camera-visit main')?.focus({ preventScroll: true });
   }, [page]);
@@ -226,6 +299,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
     setStatus({ ...source.status(), source });
     setCheck(null);
     setSelection(next);
+    setQuick(false);
     setRetryStart(false);
     if (next.mode !== 'both') setFull(false);
   };
@@ -235,7 +309,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
   const { mode } = selection;
   const comparing = !!status?.diagnostic && status.diagnostic.phase !== 'complete';
   const wrongLens = !!activeFacing && activeFacing !== facing;
-  const verifiable = status?.readiness === 'verified' && !wrongLens;
+  const verifiable = status?.readiness === 'verified' && !wrongLens && !!check?.valid && !relative;
   const canStart =
     !wrongLens &&
     !comparing &&
@@ -248,18 +322,16 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
   const readyToRecord = (cue: Pick<Status, 'analysisReady' | 'pursuitReady'>) =>
     cue.analysisReady && (!needsContinuity || cue.pursuitReady);
   const waitingForPace =
-    page === 'confirm' &&
-    !check?.failedPoints &&
-    status?.readiness === 'verified' &&
-    !readyToRecord(status);
+    page === 'confirm' && !check?.failedPoints && verifiable && !readyToRecord(status);
   const allowedToRecord =
     canStart &&
     (!verifiable || readyToRecord(status)) &&
     !!check &&
     !check.failedPoints &&
-    (!full || check.valid || relative);
+    !correcting &&
+    (!full || check.valid || (relative && check.reason !== 'context'));
   function begin(next: 'test' | 'fixations') {
-    // The preview repaints at 120 ms intervals. Recheck the latest capture at the tap.
+    // The text cue updates independently of the eye markers. Recheck at the tap.
     const current = source?.status();
     if (
       !source ||
@@ -275,7 +347,13 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
       return;
     }
     setRetryStart(false);
-    if (next === 'fixations') setRelative(false);
+    if (next === 'fixations') {
+      setFull(full);
+      setQuick(false);
+      setCheck(null);
+      setRelative(false);
+      setDrift(false);
+    }
     if (next === 'test') setTrialAtTap(!verifiable);
     if (next === 'test' && replay && source.stream) {
       // Prepare the optional silent replay outside the presentation loop.
@@ -295,18 +373,23 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
   }
   function start(clock: number, width: number) {
     try {
-      const cue = source?.status();
-      if (!source?.stream || !check || !cue?.stable) {
-        leave('countdown');
+      if (!source?.stream || !check) {
+        leave('interrupted');
         return false;
       }
       const context = geometry();
       if (context.viewportWidth !== width) throw Error('Width changed');
       const mapper = mapperFor(check, context, check.valid && !relative);
       const activeLens = source.stream.getVideoTracks()[0]?.getSettings().facingMode;
+      if (activeLens && activeLens !== facing) {
+        leave('geometry');
+        return false;
+      }
+      const cue = source.status();
       if (
-        (activeLens && activeLens !== facing) ||
-        (!trialAtTap && (cue.readiness !== 'verified' || !readyToRecord(cue)))
+        !cue.stable ||
+        (!trialAtTap && (cue.readiness !== 'verified' || !readyToRecord(cue))) ||
+        !source.begin(clock, trialAtTap ? 'trial' : 'test')
       ) {
         // The detector slowed during the countdown. Do not begin a take,
         // draw a target or record a clip. A new explicit tap is required.
@@ -317,7 +400,6 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
         setPage('confirm');
         return false;
       }
-      source.begin(clock, trialAtTap ? 'trial' : 'test');
       if (clip.current) {
         try {
           clip.current.start();
@@ -353,7 +435,13 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
         leave('interrupted');
         return;
       }
-      source.close();
+      const keepCamera =
+        check.valid &&
+        !!check.result &&
+        !relative &&
+        canReuse(check.result, check.context, Date.now());
+      if (!keepCamera) source.close();
+      else source.nextAttempt(false);
       const time = performance.now();
       const analyse = take.current.trial ? analyseTrial : analyseRecording;
       const result = analyse({
@@ -382,12 +470,30 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
       const playback = file ? replayData(file, tape, size.width, size.height, mirror) : null;
       result.processingMs = performance.now() - time;
       clip.current = null;
-      active.current = false;
-      done({ ...result, id: attemptId }, playback, replay);
+      take.current = null;
+      active.current = keepCamera;
+      if (keepCamera) setPage('parked');
+      done({ ...result, id: attemptId }, playback, replay, keepCamera);
     } catch {
       leave('interrupted');
     }
   }
+  useEffect(() => {
+    if (!correcting || page !== 'confirm' || !source) return;
+    // A failed fit is final. Reacquire a fresh, stable signal for relative
+    // use, never retry a held-out target until the model happens to pass.
+    const began = performance.now();
+    const timer = setInterval(() => {
+      const cue = source.tracking();
+      if (cue.hint === 'MULTIPLE' || cue.hint === 'ORDER')
+        return leave(cue.hint === 'MULTIPLE' ? 'multiple' : 'identity');
+      if (cue.stable && performance.now() - began >= 1000) {
+        clearInterval(timer);
+        setCorrecting(false);
+      }
+    }, 100);
+    return () => clearInterval(timer);
+  }, [correcting, page, source]);
   const lens =
     activeFacing === 'user'
       ? tx('Front camera', 'Camera trước')
@@ -428,7 +534,18 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
           </strong>
         )}
         <span>{lens}</span>
-        {trialAtTap && page === 'test' && <span>{tx('Trial', 'Thử nghiệm')}</span>}
+        <span className="stage-mode">
+          <span aria-hidden="true">{tx('Relative trial', 'Đo thử tương đối')}</span>
+          {page === 'test' && (
+            <span>
+              {!check?.valid || relative
+                ? tx('Relative trial', 'Đo thử tương đối')
+                : trialAtTap
+                  ? tx('Trial', 'Thử nghiệm')
+                  : null}
+            </span>
+          )}
+        </span>
         <span>{side}</span>
       </div>
     </>
@@ -444,7 +561,11 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
     setStatus({ ...source.status(), source });
   };
   return (
-    <div className={'camera-visit' + (preview ? ' focusing' : '')} ref={board}>
+    <div
+      className={parked ? 'sensor-frame-only' : 'camera-visit' + (preview ? ' focusing' : '')}
+      ref={board}
+      aria-hidden={parked}
+    >
       {preview && (
         <header className="capture-head">
           {patient ? (
@@ -488,21 +609,15 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
               className={mirror ? 'mirror' : ''}
               aria-label={tx('Live camera with eye positions', 'Camera và vị trí mắt')}
             />
-            {preview &&
-              size &&
-              status?.eyes.map((eye) => {
-                const pos = marker(eye, size.width, size.height, mirror);
-                if (!pos) return null;
-                return (
-                  <span
-                    key={eye.eyeSide}
-                    className={'eye-mark ' + eye.eyeSide}
-                    style={{ left: pos.x * 100 + '%', top: pos.y * 100 + '%' }}
-                  >
-                    <b>{eye.eyeSide === 'left' ? tx('Left', 'Trái') : tx('Right', 'Phải')}</b>
-                  </span>
-                );
-              })}
+            {preview && size && source && (
+              <EyeMarkers
+                source={source}
+                width={size.width}
+                height={size.height}
+                mirror={mirror}
+                lang={lang}
+              />
+            )}
           </div>
           {preview && (
             <div className="capture-readout">
@@ -527,7 +642,9 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                   onClick={closePanel}
                 >
                   <ArrowLeft aria-hidden="true" />
-                  {tx('Back to alignment', 'Về căn mắt')}
+                  {page === 'confirm'
+                    ? tx('Back to confirmation', 'Về xác nhận')
+                    : tx('Back to alignment', 'Về căn mắt')}
                 </button>
                 <div className="capture-purpose">
                   <h1>
@@ -544,7 +661,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                       status={status}
                       size={size}
                       facing={activeFacing}
-                      toggle={toggleProbe}
+                      toggle={page === 'confirm' ? undefined : toggleProbe}
                     />
                   )
                 ) : (
@@ -569,6 +686,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                         <input
                           type="checkbox"
                           data-testid="full-check"
+                          disabled={!canMap}
                           checked={full}
                           onChange={(e) => setFull(e.currentTarget.checked)}
                         />
@@ -595,11 +713,19 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                   </h1>
                 </div>
                 <Rate lang={lang} status={status} wrongLens={wrongLens} />
+                {drift && (
+                  <p role="status" className="notice" data-testid="drift">
+                    {tx(
+                      'The view or eye position changed. Align again.',
+                      'Khung hình hoặc vị trí mắt đã thay đổi. Hãy hiệu chỉnh lại.',
+                    )}
+                  </p>
+                )}
                 {retryStart && (
                   <p role="alert" data-testid="retry-start">
                     {tx(
-                      'Not started. Check the camera and try again.',
-                      'Chưa bắt đầu. Hãy kiểm tra lại camera.',
+                      'No recording started. Hold still, then press start again.',
+                      'Chưa ghi hình. Giữ yên, chờ bắt lại mắt rồi nhấn bắt đầu.',
                     )}
                   </p>
                 )}
@@ -641,6 +767,14 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                           <option value="right">{tx('Right only', 'Chỉ mắt phải')}</option>
                         </select>
                       </label>
+                    )}
+                    {source && !canMap && mode === 'both' && (
+                      <small>
+                        {tx(
+                          'Camera mode unavailable. Nine dots for a relative trial only.',
+                          'Camera thiếu thông tin tốc độ. Chỉ có thể căn 9 chấm để đo thử tương đối.',
+                        )}
+                      </small>
                     )}
                     <label className="check">
                       <input
@@ -716,9 +850,23 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                   check && (
                     <>
                       <p data-testid="check-summary" role="status">
-                        {checkCopy(lang, check)}
+                        {quick && check.valid
+                          ? tx(
+                              'Quick check passed. Using this session’s calibration.',
+                              'Kiểm tra nhanh đạt. Tiếp tục dùng hiệu chỉnh của phiên này.',
+                            )
+                          : checkCopy(lang, check)}
+                        {correcting && (
+                          <span>
+                            {' '}
+                            {tx(
+                              'Hold still. Checking the signal again…',
+                              'Giữ yên để kiểm tra lại tín hiệu…',
+                            )}
+                          </span>
+                        )}
                       </p>
-                      {!check.failedPoints && (
+                      {!check.failedPoints && check.reason !== 'context' && (
                         <>
                           <p>{testInfo(lang, test).look}</p>
                           {check.result && !check.valid && (
@@ -726,12 +874,13 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                               <input
                                 type="checkbox"
                                 data-testid="allow-relative"
+                                disabled={correcting || !status?.stable}
                                 checked={relative}
                                 onChange={(e) => setRelative(e.currentTarget.checked)}
                               />
                               {tx(
-                                'Use relative movement only. No screen scores.',
-                                'Chỉ dùng chuyển động tương đối. Không chấm theo màn hình.',
+                                'Relative trial. Eye movements only, no screen scores.',
+                                'Đo thử tương đối. Chỉ ghi chuyển động mắt, không chấm theo màn hình.',
                               )}
                             </label>
                           )}
@@ -751,7 +900,7 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                           )}
                         </>
                       )}
-                      {!check.failedPoints && (
+                      {!check.failedPoints && check.reason !== 'context' && (
                         <button
                           data-testid="begin-live"
                           aria-describedby={waitingForPace ? 'analysis-busy' : 'camera-verdict'}
@@ -770,6 +919,8 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                         onClick={() => {
                           setRetryStart(false);
                           setCheck(null);
+                          setCorrecting(false);
+                          setQuick(false);
                           setReplay(false);
                           confirm(false);
                           acceptOne(false);
@@ -778,6 +929,16 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
                       >
                         <RotateCcw />
                         {tx('Repeat alignment', 'Căn lại mắt')}
+                      </button>
+                      <button
+                        type="button"
+                        className="plain"
+                        data-testid="preview-timing"
+                        disabled={!status || !size}
+                        onClick={() => setPanel('timing')}
+                      >
+                        <Info aria-hidden="true" />
+                        {tx('Camera details', 'Thông tin camera')}
                       </button>
                     </>
                   )
@@ -796,9 +957,22 @@ export function CameraVisit({ test, attemptId, patient, batteryId, back, done, f
             mode={mode}
             full={full}
             lang={lang}
+            previous={quick && check ? check : undefined}
+            recalibrate={() => {
+              setCheck(null);
+              setQuick(false);
+              setDrift(true);
+              setCorrecting(false);
+              confirm(false);
+              setPage('align');
+            }}
             abort={leave}
             cancel={() => leave('interrupted')}
             finish={(outcome) => {
+              if (outcome.result && !outcome.valid && outcome.reason !== 'context') {
+                source.select(selection);
+                setCorrecting(true);
+              }
               setCheck(outcome);
               setPage('confirm');
             }}

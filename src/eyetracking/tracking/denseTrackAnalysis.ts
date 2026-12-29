@@ -4,6 +4,7 @@
 // temporal track → targeted overlay batch for representative audit frames
 // only. No camera, no gaze, no clinical logic. Shared by the manual P4
 // validation screen and headless harnesses.
+import { checkRecordedFaces } from '../../camera/recordingPreparation';
 import { analyzeVideoFile } from '../../camera/framePipeline';
 import type { PupilDetectionResult, PupilDetectorId } from '../pupil/pupilTypes';
 import { runDensePupilBatch, runHintedPupilBatch } from '../../camera/pupilDetector';
@@ -267,6 +268,8 @@ export async function analyzeFileForTracking(args: {
     saveDebugFrames: false,
     faceRotationDegrees: args.faceRotationDegrees,
   });
+  if (args.requireEyeContour && args.faceRotationDegrees !== undefined)
+    checkRecordedFaces(analysis.faceSamples);
   const decodeFailure = trackingDecodeFailure(analysis);
   if (decodeFailure)
     throw new PipelineDecodeError(decodeFailure, 'frame-decode', {

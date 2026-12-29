@@ -1,3 +1,4 @@
+import { permitsSessionTake } from '../../eyetracking/calibration/session';
 import type { EyeDiagnostics, EyeMinimum } from '../../eyetracking/livePupils';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -77,6 +78,8 @@ export default function StimulusScreen({
   diagnostics = false,
   clinicMode = false,
   discardRecording = false,
+  alignmentContext,
+  alignmentStart,
   testCalibration,
   trialMode,
   keepReview = false,
@@ -102,6 +105,8 @@ export default function StimulusScreen({
   diagnostics?: boolean;
   clinicMode?: boolean;
   discardRecording?: boolean;
+  alignmentContext?: CalibrationContext;
+  alignmentStart?: number;
   trialMode?: FixedMode;
   testCalibration?: CalibrationResult | null;
   keepReview?: boolean;
@@ -109,7 +114,9 @@ export default function StimulusScreen({
 } = {}) {
   const camera = usePreviewCapture(clinicMode, diagnostics && clinicMode);
   const [testId, setTestId] = useState<MvpTestId>(fixedTestId ?? 'smooth-pursuit');
-  const [modes, setModes] = useState<FixedMode[]>([]);
+  const [modes, setModes] = useState<FixedMode[]>(() =>
+    camera.hosted && trialMode && camera.isActive(trialMode) ? [trialMode] : [],
+  );
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [scrollLocked, setScrollLocked] = useState(false);
@@ -249,6 +256,17 @@ export default function StimulusScreen({
         coordinateVersion: CALIBRATION_COORDINATE_VERSION,
       };
       const calibration = clinicMode ? (testCalibration ?? null) : await loadCalibration();
+      const ensureAlignment = async (now: number) => {
+        if (
+          clinicMode &&
+          (!camera.isActive(mode) ||
+            !permitsSessionTake(alignmentContext, context, alignmentStart, calibration, now))
+        ) {
+          await camera.close();
+          throw new CaptureCancelled();
+        }
+      };
+      await ensureAlignment(Date.now());
       if (
         !diagnostic &&
         !clinicMode &&
@@ -283,6 +301,7 @@ export default function StimulusScreen({
           bridge = await sampleStimulusClock();
           if (isCancelled() || cancelled.current) throw new CaptureCancelled('Đã hủy test.');
           recordedAtMs = Date.now();
+          await ensureAlignment(recordedAtMs);
           if (
             !diagnostic &&
             !clinicMode &&
@@ -297,7 +316,7 @@ export default function StimulusScreen({
       recordedPath = captureReport.filePath ?? null;
       stop(captureReport.manualStop);
       layoutLocked.current = false;
-      await camera.close();
+      if (!camera.hosted) await camera.close();
       if (mounted.current) {
         setScrollLocked(false);
         requestAnimationFrame(() => {
@@ -326,6 +345,7 @@ export default function StimulusScreen({
         context,
         recordedAtMs,
         keepArtifacts: !clinicMode,
+        selectedEyes: clinicMode ? (camera.alignment.selection ?? undefined) : undefined,
       });
       const clip =
         keepReview && mounted.current && !cancelled.current
@@ -349,6 +369,7 @@ export default function StimulusScreen({
       }
     } catch (e) {
       if (discardRecording) await deleteRecordingFile(recordedPath);
+      if (mounted.current && !cancelled.current && camera.rejectUnsafeRecording?.(e)) return;
       if (mounted.current) onFailure?.(validationFailureCode(e));
       stop();
       if (
@@ -403,7 +424,8 @@ export default function StimulusScreen({
     cancelled.current = true;
     stop(true);
     setScrollLocked(false);
-    void camera.pause();
+    if (clinicMode && !pause) void camera.close();
+    else void camera.pause();
   }
   return (
     <>
@@ -416,7 +438,7 @@ export default function StimulusScreen({
         size={size}
         message={
           clinicMode
-            ? trialStatus(lang, camera)
+            ? trialStatus(lang, camera, !testCalibration)
             : camera.stage === 'countdown'
               ? String(camera.countdown)
               : 'Giữ đầu yên, nhìn theo chấm vàng.'
@@ -512,7 +534,8 @@ export default function StimulusScreen({
             startTitle={clinicMode ? t(lang, 'startRecording') : undefined}
             stopTitle={clinicMode ? t(lang, 'cancelTest') : undefined}
             paused={paused}
-            confirmSingleEye={clinicMode}
+            confirmSingleEye={clinicMode && !testCalibration}
+            requireBothEyes={clinicMode && !!testCalibration}
             diagnostics={diagnostics}
             onPause={clinicMode ? () => cancel(true) : undefined}
           />

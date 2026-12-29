@@ -23,10 +23,17 @@ const tracking = {
 export function trialStatus(
   lang: Lang,
   camera: Pick<PreviewCaptureController, 'stage' | 'countdown' | 'elapsed' | 'eyeStatus'>,
+  relative = false,
 ) {
   return [
     camera.stage === 'countdown' ? String(camera.countdown) : null,
-    lang === 'vi' ? 'Đo thử' : 'Trial',
+    relative
+      ? lang === 'vi'
+        ? 'Đo thử tương đối'
+        : 'Relative trial'
+      : lang === 'vi'
+        ? 'Đo thử'
+        : 'Trial',
     tracking[lang][camera.eyeStatus],
     camera.stage === 'recording' ? Math.floor(camera.elapsed) + ' s' : null,
   ]

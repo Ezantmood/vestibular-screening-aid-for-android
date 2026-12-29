@@ -240,7 +240,7 @@ function ResultDetails({ entry }: { entry: Result }) {
         <span>
           {entry.mapping === 'checked'
             ? tx('Checked screen mapping', 'Đã kiểm tra ánh xạ màn hình')
-            : tx('Relative positions only', 'Chỉ vị trí tương đối')}
+            : tx('Relative trial', 'Đo thử tương đối')}
         </span>
         {units.length > 0 && (
           <span>
@@ -528,7 +528,12 @@ export function TechnicalResult({
             <Eye aria-hidden="true" />
             {title}
           </h1>
-          {available && <small>{eyeName(lang, entry.mode)}</small>}
+          {available && (
+            <small>
+              {eyeName(lang, entry.mode)}
+              {entry.mapping === 'relative' && ' | ' + tx('Relative trial', 'Đo thử tương đối')}
+            </small>
+          )}
         </div>
         <button
           className="plain"

@@ -39,8 +39,8 @@ export function errorCopy(lang: Lang, reason: LiveFailure) {
       'Đã dừng vì không còn đủ bằng chứng 120 FPS và thời gian khung hình. Lượt này không được lưu. Hãy căn lại mắt.',
     ),
     alignment: tx(
-      'Tracking did not stabilise at the alignment point. Check lighting, close other apps and repeat alignment.',
-      'Tín hiệu mắt chưa ổn định tại điểm căn. Kiểm tra ánh sáng, đóng bớt ứng dụng và căn lại mắt.',
+      'The 15-minute alignment window has ended or has too little time left. Align again.',
+      'Thời hạn hiệu chỉnh 15 phút đã hết hoặc không còn đủ thời gian cho bài đo. Vui lòng căn lại mắt.',
     ),
     permission: tx(
       'Camera access is blocked. Allow camera access for this site in browser settings and try again.',

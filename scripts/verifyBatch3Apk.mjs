@@ -66,7 +66,7 @@ assert.ok(
   'Current diagnostic build missing',
 );
 assert.ok(
-  measurementBundle.includes(Buffer.from('target-cv-ridge-v1')),
+  measurementBundle.includes(Buffer.from('target-cv-ridge-v2')),
   'Current calibration model contract missing',
 );
 const dexEntries = entries.split('\n').filter((entry) => /^classes\d*\.dex$/.test(entry));

@@ -2,6 +2,17 @@ package com.vestibular.screeningaid.framepipeline
 
 /** Rect edges are half-open; point coordinates index pixel centers. Never mix them. */
 internal object FrameGeometry {
+  // Both passes inspect the same upright frame. Reject disjoint selections
+  // even if each detector returned exactly one candidate.
+  fun agreeOnFace(a: IntArray, b: IntArray): Boolean {
+    fun containsCenter(box: IntArray, other: IntArray): Boolean {
+      val x = (other[0] + other[2]) shr 1
+      val y = (other[1] + other[3]) shr 1
+      return x in box[0] until box[2] && y in box[1] until box[3]
+    }
+    return containsCenter(a, b) && containsCenter(b, a)
+  }
+
   fun detectionRotations(expected: Int?): IntArray {
     require(expected == null || expected in setOf(0, 90, 180, 270)) { "Invalid sensor rotation" }
     return if (expected == null) intArrayOf(0, 90, 270) else intArrayOf(expected)

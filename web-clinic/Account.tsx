@@ -82,7 +82,7 @@ export function AccessFrame({
       {photo && (
         <div className="android-download">
           <a
-            href="https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.1-beta.1"
+            href="https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.6.0-beta.1"
             target="_blank"
             rel="noopener noreferrer"
           >

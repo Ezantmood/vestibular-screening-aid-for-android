@@ -51,9 +51,13 @@ function Entry({
   const verified = eligibleNativeResult(session);
   const trial = nativeTrial(session);
   const label = trial
-    ? vi
-      ? 'Đo thử | Không chấm điểm'
-      : 'Trial | Unscored'
+    ? session.nativeSource?.coordinates === 'relative'
+      ? vi
+        ? 'Đo thử tương đối | Không chấm điểm'
+        : 'Relative trial | Unscored'
+      : vi
+        ? 'Đo thử | Không chấm điểm'
+        : 'Trial | Unscored'
     : verified
       ? resultQuality(lang, session.quality)
       : vi

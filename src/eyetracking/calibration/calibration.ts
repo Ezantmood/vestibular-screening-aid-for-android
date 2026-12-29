@@ -71,7 +71,7 @@ function roiScaleCompatible(roi: EyeObservation['roi'], ref: EyeObservation['roi
     Math.abs(roi.height / ref.height - 1) <= 0.2
   );
 }
-function roiCompatible(roi: EyeObservation['roi'], ref: EyeObservation['roi']): boolean {
+export function roiCompatible(roi: EyeObservation['roi'], ref: EyeObservation['roi']): boolean {
   return (
     roiScaleCompatible(roi, ref) &&
     Math.hypot(
@@ -188,6 +188,113 @@ function holdReasons(take: CalibrationTake, policy: CalibrationPolicy): string[]
     return ['TARGET_NOT_HELD'];
   return [];
 }
+export function validHold(take: CalibrationTake) {
+  return holdReasons(take, CALIBRATION_POLICY).length === 0;
+}
+/** Inspect one stationary acquisition without comparing its centre to the
+ * requested point. Target error is evaluated only after fitting. */
+export function inspectHold(
+  take: CalibrationTake,
+  side: 'left' | 'right',
+  rotations = new Set<number>(),
+) {
+  const policy = CALIBRATION_POLICY;
+  const samples = take.samples.filter((s) => s.eyeSide === side);
+  const reasons: string[] = [];
+  const blocks = emptyBlocks();
+  let previousPts = -Infinity;
+  let previousIndex = -1;
+  const usable = samples.flatMap((s) => {
+    const timeValid =
+      s.decodedPtsUs !== null &&
+      Number.isFinite(s.decodedPtsUs) &&
+      s.decodedPtsUs >= 0 &&
+      s.decodedPtsUs > previousPts &&
+      Number.isInteger(s.frameIndex) &&
+      s.frameIndex >= 0 &&
+      s.frameIndex > previousIndex;
+    if (s.decodedPtsUs !== null && Number.isFinite(s.decodedPtsUs))
+      previousPts = Math.max(previousPts, s.decodedPtsUs);
+    previousIndex = Math.max(previousIndex, s.frameIndex);
+    if (!timeValid) {
+      reasons.push('INVALID_PTS');
+      blocks.badTime += 1;
+      return [];
+    }
+    if (s.estimated) {
+      blocks.estimated += 1;
+      return [];
+    }
+    if (s.faceRotation !== undefined && s.faceRotation !== null) rotations.add(s.faceRotation);
+    const feature = gazeFeature(s);
+    if (!feature) {
+      blocks[featureMiss(s)] += 1;
+      return [];
+    }
+    if (!Number.isFinite(s.confidence) || s.confidence < policy.minConfidence || s.confidence > 1) {
+      blocks.lowConfidence += 1;
+      return [];
+    }
+    return [{ sample: s, feature }];
+  });
+  const mx = median(usable.map((row) => row.feature.x));
+  const my = median(usable.map((row) => row.feature.y));
+  const distances = usable.map((row) => Math.hypot(row.feature.x - mx, row.feature.y - my));
+  const mad = median(distances);
+  // Robustly trim isolated measurement errors; do not repair insufficient coverage.
+  const accepted = usable.filter(
+    (row) => Math.hypot(row.feature.x - mx, row.feature.y - my) <= Math.max(0.015, 3 * mad),
+  );
+  blocks.trimmed = usable.length - accepted.length;
+  // Aggregate exactly the feature that the mapper will consume. Rescaling
+  // around 0.5 with a per-take size introduces target-dependent bias.
+  const x = accepted.length ? median(accepted.map((row) => row.feature.x)) : null;
+  const y = accepted.length ? median(accepted.map((row) => row.feature.y)) : null;
+  const spread =
+    x === null || y === null
+      ? null
+      : Math.sqrt(
+          accepted.reduce(
+            (sum, row) => sum + (row.feature.x - x) ** 2 + (row.feature.y - y) ** 2,
+            0,
+          ) / accepted.length,
+        );
+  const coverage = samples.length ? accepted.length / samples.length : 0;
+  const spanUs =
+    accepted.length > 1
+      ? accepted[accepted.length - 1].sample.decodedPtsUs! - accepted[0].sample.decodedPtsUs!
+      : 0;
+  if (
+    accepted.length < policy.minSamples ||
+    coverage < policy.minCoverage ||
+    spanUs < policy.minSpanUs
+  )
+    reasons.push('INSUFFICIENT_COVERAGE');
+  if (spanUs > take.recordEndNativeUs - take.recordStartNativeUs + 100_000)
+    reasons.push('INVALID_PTS_SPAN');
+  if (spread === null) reasons.push('NO_VALID_SAMPLES');
+  else if (spread > policy.maxSpread) reasons.push('UNSTABLE_FIXATION');
+  // Compare the head anchor, never the eye crop which follows gaze.
+  const ref = accepted.length ? medianBox(accepted.map((row) => row.feature.box)) : null;
+  if (ref && accepted.some((row) => !roiCompatible(row.feature.box, ref)))
+    reasons.push('HEAD_OR_ROI_MOVED');
+  const quality: TargetQuality = {
+    targetId: take.target.id,
+    eyeSide: side,
+    total: samples.length,
+    accepted: accepted.length,
+    rejected: samples.length - accepted.length,
+    coverage,
+    spanUs,
+    spread,
+    x,
+    y,
+    reasons: [...new Set(reasons)],
+    blocks,
+  };
+
+  return { quality, accepted };
+}
 export function fitCalibration(args: {
   id: string;
   createdAtMs: number;
@@ -235,132 +342,48 @@ export function fitCalibration(args: {
       result.reasons.push(`${reason}:${expected.id}`);
   }
   for (const side of ['left', 'right'] as const) {
-    const acceptedBoxes: Box[] = [];
-    const acceptedCrops: Box[] = [];
-    const acceptedEyeWidths: number[] = [];
+    type Observations = ReturnType<typeof inspectHold>['accepted'];
+    const fitting: Observations = [],
+      validation: Observations = [];
     const acceptedFeatures = new Map<string, { x: number; y: number }[]>();
-    const rotations = new Set<number>();
+    const fitRotations = new Set<number>(),
+      validationRotations = new Set<number>();
     for (const take of args.takes) {
-      const samples = take.samples.filter((s) => s.eyeSide === side);
-      const reasons: string[] = [];
-      const blocks = emptyBlocks();
-      let previousPts = -Infinity;
-      let previousIndex = -1;
-      const usable = samples.flatMap((s) => {
-        const timeValid =
-          s.decodedPtsUs !== null &&
-          Number.isFinite(s.decodedPtsUs) &&
-          s.decodedPtsUs >= 0 &&
-          s.decodedPtsUs > previousPts &&
-          Number.isInteger(s.frameIndex) &&
-          s.frameIndex >= 0 &&
-          s.frameIndex > previousIndex;
-        if (s.decodedPtsUs !== null && Number.isFinite(s.decodedPtsUs))
-          previousPts = Math.max(previousPts, s.decodedPtsUs);
-        previousIndex = Math.max(previousIndex, s.frameIndex);
-        if (!timeValid) {
-          reasons.push('INVALID_PTS');
-          blocks.badTime += 1;
-          return [];
-        }
-        if (s.estimated) {
-          blocks.estimated += 1;
-          return [];
-        }
-        if (s.faceRotation !== undefined && s.faceRotation !== null) rotations.add(s.faceRotation);
-        const feature = gazeFeature(s);
-        if (!feature) {
-          blocks[featureMiss(s)] += 1;
-          return [];
-        }
-        if (
-          !Number.isFinite(s.confidence) ||
-          s.confidence < policy.minConfidence ||
-          s.confidence > 1
-        ) {
-          blocks.lowConfidence += 1;
-          return [];
-        }
-        return [{ sample: s, feature }];
-      });
-      const mx = median(usable.map((row) => row.feature.x));
-      const my = median(usable.map((row) => row.feature.y));
-      const distances = usable.map((row) => Math.hypot(row.feature.x - mx, row.feature.y - my));
-      const mad = median(distances);
-      // Robustly trim isolated measurement errors; do not repair insufficient coverage.
-      const accepted = usable.filter(
-        (row) => Math.hypot(row.feature.x - mx, row.feature.y - my) <= Math.max(0.015, 3 * mad),
+      const fit = take.target.role === 'fit';
+      const { quality, accepted } = inspectHold(
+        take,
+        side,
+        fit ? fitRotations : validationRotations,
       );
-      blocks.trimmed = usable.length - accepted.length;
+      (fit ? fitting : validation).push(...accepted);
       acceptedFeatures.set(
         take.target.id,
         accepted.map((row) => ({ x: row.feature.x, y: row.feature.y })),
       );
-      // Aggregate exactly the feature that the mapper will consume. Rescaling
-      // around 0.5 with a per-take size introduces target-dependent bias.
-      const x = accepted.length ? median(accepted.map((row) => row.feature.x)) : null;
-      const y = accepted.length ? median(accepted.map((row) => row.feature.y)) : null;
-      const spread =
-        x === null || y === null
-          ? null
-          : Math.sqrt(
-              accepted.reduce(
-                (sum, row) => sum + (row.feature.x - x) ** 2 + (row.feature.y - y) ** 2,
-                0,
-              ) / accepted.length,
-            );
-      const coverage = samples.length ? accepted.length / samples.length : 0;
-      const spanUs =
-        accepted.length > 1
-          ? accepted[accepted.length - 1].sample.decodedPtsUs! - accepted[0].sample.decodedPtsUs!
-          : 0;
-      if (
-        accepted.length < policy.minSamples ||
-        coverage < policy.minCoverage ||
-        spanUs < policy.minSpanUs
-      )
-        reasons.push('INSUFFICIENT_COVERAGE');
-      if (spanUs > take.recordEndNativeUs - take.recordStartNativeUs + 100_000)
-        reasons.push('INVALID_PTS_SPAN');
-      if (spread === null) reasons.push('NO_VALID_SAMPLES');
-      else if (spread > policy.maxSpread) reasons.push('UNSTABLE_FIXATION');
-      // Compare the head anchor, never the eye crop which follows gaze.
-      const ref = accepted.length ? medianBox(accepted.map((row) => row.feature.box)) : null;
-      if (ref && accepted.some((row) => !roiCompatible(row.feature.box, ref)))
-        reasons.push('HEAD_OR_ROI_MOVED');
-      const quality: TargetQuality = {
-        targetId: take.target.id,
-        eyeSide: side,
-        total: samples.length,
-        accepted: accepted.length,
-        rejected: samples.length - accepted.length,
-        coverage,
-        spanUs,
-        spread,
-        x,
-        y,
-        reasons: [...new Set(reasons)],
-        blocks,
-      };
       result.targetQuality.push(quality);
       for (const reason of quality.reasons)
         result.reasons.push(`${reason}:${side}:${take.target.id}`);
-      acceptedBoxes.push(...accepted.map((row) => row.feature.box));
-      acceptedCrops.push(...accepted.map((row) => row.sample.roi));
-      acceptedEyeWidths.push(...accepted.map((row) => row.feature.unitPx));
     }
-    const referenceRoi = medianBox(acceptedBoxes);
+    // Freeze the mapping reference on fitting observations. Retain the
+    // original whole-sequence guards as additional vetoes, never as inputs.
+    const all = fitting.concat(validation);
+    const acceptedBoxes = all.map((row) => row.feature.box);
+    const referenceRoi = medianBox(fitting.map((row) => row.feature.box));
+    const overallRoi = medianBox(acceptedBoxes);
     if (
-      rotations.size > 1 ||
+      fitRotations.size > 1 ||
+      [...validationRotations].some((rotation) => !fitRotations.has(rotation)) ||
       (args.context.faceRotationDegrees !== undefined &&
-        (rotations.size !== 1 || !rotations.has(args.context.faceRotationDegrees)))
+        (fitRotations.size !== 1 || !fitRotations.has(args.context.faceRotationDegrees)))
     )
       result.reasons.push(`ORIENTATION_CHANGED:${side}`);
     // Reuse the same existing 20% scale / 0.3 center-displacement guards in
     // fitting and mapping. Face normalization does not establish pose invariance.
     if (
       acceptedBoxes.length > 0 &&
-      (!finiteRoi(referenceRoi) || acceptedBoxes.some((box) => !roiCompatible(box, referenceRoi)))
+      [referenceRoi, overallRoi].some(
+        (ref) => !finiteRoi(ref) || acceptedBoxes.some((box) => !roiCompatible(box, ref)),
+      )
     )
       result.reasons.push(`HEAD_OR_ROI_MOVED:${side}`);
     const qualities = result.targetQuality.filter(
@@ -392,12 +415,20 @@ export function fitCalibration(args: {
     const sx = Math.sqrt(varX / fits.length);
     const sy = Math.sqrt(varY / fits.length);
     const epsilon = Number.EPSILON * Math.max(1, Math.abs(meanX), Math.abs(meanY));
-    const referenceCrop = medianBox(acceptedCrops);
-    const cropVarianceX = varX * (median(acceptedEyeWidths) / referenceCrop.width) ** 2;
-    const cropVarianceY = varY * (median(acceptedEyeWidths) / referenceCrop.height) ** 2;
+    const sufficientSpread = (rows: Observations) => {
+      const crop = medianBox(rows.map((row) => row.sample.roi));
+      const unit = median(rows.map((row) => row.feature.unitPx));
+      return (
+        finiteRoi(crop) &&
+        Number.isFinite(unit) &&
+        unit > 0 &&
+        varX * (unit / crop.width) ** 2 >= 1e-4 &&
+        varY * (unit / crop.height) ** 2 >= 1e-4
+      );
+    };
     if (
-      cropVarianceX < 1e-4 ||
-      cropVarianceY < 1e-4 ||
+      !sufficientSpread(fitting) ||
+      !sufficientSpread(all) ||
       sx <= epsilon ||
       sy <= epsilon ||
       1 - cov ** 2 / (varX * varY) < 0.02
@@ -468,7 +499,7 @@ export function fitCalibration(args: {
       ...regression,
       eyeSide: side,
       referenceRoi,
-      referenceRotation: rotations.size === 1 ? [...rotations][0] : undefined,
+      referenceRotation: fitRotations.size === 1 ? [...fitRotations][0] : undefined,
       featureBounds: {
         minX: Math.min(...featureX),
         maxX: Math.max(...featureX),

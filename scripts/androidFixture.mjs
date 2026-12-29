@@ -135,7 +135,8 @@ const stubs = new Map([
   ],
   [
     '../../clinic/vault',
-    `export const audit=()=>{},deleteRecordingFile=()=>{};
+    `import {deleteTemporaryFile} from './src/camera/temporaryRecording';
+    export const audit=()=>{},deleteRecordingFile=async path=>{try{deleteTemporaryFile(path)}catch{}};
   export async function wipeClinicalData(uid){
     if(!window.allowMockWipe||uid!==window.auth.uid)throw Error('wipe');
     await updateVault(draft=>{

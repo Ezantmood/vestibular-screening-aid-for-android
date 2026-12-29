@@ -1,6 +1,14 @@
 import { t } from '../../clinic/copy';
+import { deleteTemporaryFile } from '../../camera/temporaryRecording';
+import { clinicalSequence } from '../../eyetracking/calibration/clinicalSequence';
+import {
+  CHECK_TARGETS,
+  canReuse,
+  validateQuickCheck,
+  withinSession,
+} from '../../eyetracking/calibration/session';
+import type { LiveAlignmentHint } from '../../eyetracking/calibration/liveAlignment';
 import type { Lang, CalibrationObservation } from '../../clinic/types';
-import { deleteRecordingFile } from '../../clinic/vault';
 import { shareCalibrationEvidence } from '../../storage/calibrationEvidence';
 import {
   savedCalibrationReplay,
@@ -44,13 +52,17 @@ import {
   type CalibrationTarget,
   type CalibrationResult,
 } from '../../eyetracking/calibration/types';
-import { sameCalibrationContext } from '../../eyetracking/calibration/calibration';
+import { sameCalibrationContext, fitCalibration } from '../../eyetracking/calibration/calibration';
 import {
   validationFailureCode,
   type ValidationFailureCode,
   type ValidationFailure,
 } from '../../tests/validation/failures';
-import { analyzeCalibrationTakes, type CapturedCalibrationTake } from '../../tests/eyeAnalysis';
+import {
+  readClinicalDot,
+  analyzeCalibrationTakes,
+  type CapturedCalibrationTake,
+} from '../../tests/eyeAnalysis';
 import { sampleStimulusClock } from '../../tests/stimulus/sessionAnalysis';
 import CameraCapturePanel from '../components/CameraCapturePanel';
 import CameraImageGallery from '../components/CameraImageGallery';
@@ -69,6 +81,26 @@ import {
 import TargetStage from '../components/TargetStage';
 import { useEyeAnalysisAwake } from '../hooks/useEyeAnalysisAwake';
 
+function alignmentHint(hint: LiveAlignmentHint, vi: boolean) {
+  switch (hint) {
+    case 'TOO_FAR':
+      return vi ? 'Đưa mặt gần hơn' : 'Move closer';
+    case 'TOO_CLOSE':
+    case 'FACE_PARTIAL':
+      return vi ? 'Lùi ra một chút' : 'Move back slightly';
+    case 'OFF_CENTER':
+    case 'NO_FACE':
+      return vi ? 'Đưa mặt vào giữa' : 'Centre your face';
+    case 'DARK':
+      return vi ? 'Tăng ánh sáng' : 'Increase lighting';
+    case 'SIDE':
+      return vi ? 'Mở đúng mắt đã chọn' : 'Show the selected eye';
+    case 'POSITION':
+      return vi ? 'Về vị trí ban đầu' : 'Return to the starting position';
+    default:
+      return vi ? 'Nhìn chấm, sẽ tự tiếp tục' : 'Hold still to resume';
+  }
+}
 const nowUs = () => performance.now() * 1000;
 const primaryImages: Record<string, string> = {
   'fit-0-0': 'Ảnh mắt tại điểm trên trái',
@@ -85,7 +117,10 @@ export default function CalibrationScreen({
   onComplete,
   onFailure,
   onClinicalComplete,
+  quick,
+  onCheckFailed,
   fullClinical = false,
+  requirePair = false,
   diagnostics = false,
   lang,
 }: {
@@ -95,14 +130,26 @@ export default function CalibrationScreen({
     observation: CalibrationObservation,
     mode: FixedMode,
     result?: CalibrationResult,
+    context?: CalibrationContext,
   ) => Promise<void>;
+  quick?: { model: CalibrationResult; observation: CalibrationObservation };
+  onCheckFailed?: () => void;
   fullClinical?: boolean;
+  requirePair?: boolean;
   diagnostics?: boolean;
   lang?: Lang;
 } = {}) {
   const clinical = onClinicalComplete !== undefined;
   const camera = usePreviewCapture(clinical);
-  const [modes, setModes] = useState<FixedMode[]>([]);
+  const [modes, setModes] = useState<FixedMode[]>(() =>
+    camera.hosted && camera.mode ? [camera.mode] : [],
+  );
+  const [offer, setOffer] = useState<{
+    observation: CalibrationObservation;
+    mode: FixedMode;
+    context: CalibrationContext;
+  } | null>(null);
+  const startedQuick = useRef(false);
   const [index, setIndex] = useState(0);
   const [busy, setBusy] = useState(false);
   const [phase, setPhase] = useState<CalibrationScreenPhase>('ready');
@@ -117,7 +164,7 @@ export default function CalibrationScreen({
   const cancelled = useRef(false);
   const mounted = useRef(true);
   const lock = useRef(false);
-  const committed = useRef<{ id: string; jsUs: number } | null>(null);
+  const committed = useRef<{ target: CalibrationTarget; jsUs: number } | null>(null);
   const viewport = useRef(size);
   const scroll = useRef<ScrollView>(null);
   const board = useRef<View>(null);
@@ -127,7 +174,7 @@ export default function CalibrationScreen({
   const previousSaved = useRef<SavedCalibrationView | null>(null);
   const replayAvailable = useRef(false);
   useLayoutEffect(() => {
-    committed.current = target ? { id: target.id, jsUs: nowUs() } : null;
+    committed.current = target ? { target, jsUs: nowUs() } : null;
   }, [target]);
   function revealResult() {
     requestAnimationFrame(() => {
@@ -257,9 +304,7 @@ export default function CalibrationScreen({
     setAuditImages([]);
     setMessage('');
     const takes: CapturedCalibrationTake[] = [];
-    const targets =
-      clinical && !fullClinical ? CALIBRATION_TARGETS.slice(0, 9) : CALIBRATION_TARGETS;
-    let frames = 0;
+    const targets = CALIBRATION_TARGETS;
     const createdAtMs = Date.now();
     try {
       // Preserve the previous evidence for display, but revoke its active pointer
@@ -288,6 +333,174 @@ export default function CalibrationScreen({
         detectorId: 'percentile-dark',
         coordinateVersion: CALIBRATION_COORDINATE_VERSION,
       };
+      if (onClinicalComplete) {
+        const previous = quick?.model;
+        const active = () => !viewportOptions.cancelled() && camera.isActive(mode);
+        const vi = lang !== 'en';
+        const start = previous?.createdAtMs ?? createdAtMs;
+        const reacquire = () => {
+          setTarget(null);
+          camera.clearEyes();
+          camera.alignment.releaseSelection();
+          onCheckFailed?.();
+          setPhase('ready');
+          setMessage(
+            vi
+              ? 'Vị trí đã thay đổi. Căn lại mặt rồi hiệu chỉnh đầy đủ.'
+              : 'Position changed. Realign your face and repeat full calibration.',
+          );
+          revealResult();
+        };
+        if (previous && !canReuse(previous, context, Date.now())) return reacquire();
+        const dots = previous
+          ? CHECK_TARGETS
+          : fullClinical
+            ? CALIBRATION_TARGETS
+            : CALIBRATION_TARGETS.slice(0, 9);
+        const sequence = await clinicalSequence({
+          targets: dots,
+          alignment: camera.alignment,
+          started: start,
+          active,
+          show: async (point) => {
+            // Compare object identity: a retry at the same target needs a new
+            // React commit and must never inherit the prior presentation time.
+            setTarget(point);
+            for (;;) {
+              if (!active()) throw new CaptureCancelled();
+              const current = committed.current;
+              if (current?.target === point) return current.jsUs;
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+          },
+          progress: (state, i) => {
+            const prompt =
+              state === 'checking'
+                ? vi
+                  ? 'Đang kiểm tra'
+                  : 'Checking'
+                : state === 'retry'
+                  ? vi
+                    ? 'Giữ yên, tự ghi lại'
+                    : 'Hold still. Retrying'
+                  : state === 'waiting'
+                    ? alignmentHint(camera.alignment.hint(performance.now()), vi)
+                    : previous
+                      ? vi
+                        ? 'Kiểm tra nhanh'
+                        : 'Quick check'
+                      : vi
+                        ? 'Nhìn vào chấm'
+                        : 'Look at the dot';
+            setMessage(i + 1 + '/' + dots.length + ' | ' + prompt);
+          },
+          capture: async (point, presentedJsUs, countdown) => {
+            let bridge: CapturedCalibrationTake['bridge'] | undefined;
+            const report = await camera.capture(
+              mode,
+              CALIBRATION_TAKE_SECONDS,
+              async (isCancelled) => {
+                const current = await measureTargetViewport(
+                  board,
+                  { cancelled: () => !active() || isCancelled() },
+                  bounds,
+                );
+                if (
+                  !sameCalibrationContext(context, {
+                    ...context,
+                    viewportWidth: current.width,
+                    viewportHeight: current.height,
+                    viewportLeft: current.left,
+                    viewportTop: current.top,
+                  }) ||
+                  !withinSession(start, Date.now()) ||
+                  committed.current?.target !== point
+                )
+                  throw Error('Alignment context changed');
+                bridge = await sampleStimulusClock();
+              },
+              { eyes: eyes ?? 'both', countdownSeconds: countdown && !previous ? 3 : 0 },
+            );
+            if (!bridge) {
+              deleteTemporaryFile(report.filePath);
+              throw Error('No clock bridge');
+            }
+            const take: CapturedCalibrationTake = {
+              target: point,
+              presentedJsUs,
+              releasedJsUs: nowUs(),
+              bridge,
+              recordStartNativeUs: report.testStartNs / 1000,
+              recordEndNativeUs: report.testEndNs / 1000,
+              completed: !report.manualStop,
+              filePath: report.filePath!,
+            };
+            return {
+              frames: report.extractorSampleCount ?? 0,
+              read: async () => {
+                if (!take.completed || committed.current?.target !== point)
+                  throw new CaptureCancelled();
+                return readClinicalDot(take, context);
+              },
+              discard: () => deleteTemporaryFile(take.filePath),
+            };
+          },
+        });
+        setTarget(null);
+        lockLayout.current = false;
+        if (!active()) throw new CaptureCancelled();
+        const observation = {
+          recordedAt: new Date(createdAtMs).toISOString(),
+          points: dots.length,
+          frames: sequence.frames,
+        };
+        if (previous && !validateQuickCheck(previous, context, sequence.takes, Date.now()))
+          return reacquire();
+        const result =
+          previous ??
+          (fullClinical
+            ? fitCalibration({
+                id: 'clinic-' + createdAtMs,
+                createdAtMs,
+                context,
+                takes: sequence.takes,
+              })
+            : undefined);
+        if (result && !canReuse(result, context, Date.now())) {
+          if (
+            result.reasons.some((reason) =>
+              /CONTEXT|ORIENTATION|CLOCK|PTS|INVALID_|INCOMPLETE|NOT_HELD/.test(reason),
+            )
+          )
+            return reacquire();
+          // Do not refit using held-out errors. Check the live signal again
+          // before offering an explicit, unscored relative trial.
+          camera.clearEyes();
+          camera.alignment.requireNew(performance.now());
+          setOffer({ observation, mode, context });
+          setPhase('ready');
+          setMessage(
+            vi
+              ? 'Chưa xác định được vị trí nhìn. Giữ yên để kiểm tra lại tín hiệu.'
+              : 'Screen mapping failed. Hold still while tracking is checked again.',
+          );
+          revealResult();
+          return;
+        }
+        await onClinicalComplete(quick?.observation ?? observation, mode, result, context);
+        if (mounted.current) {
+          setPhase('result');
+          setMessage(
+            previous
+              ? vi
+                ? 'Kiểm tra nhanh đạt.'
+                : 'Quick check passed.'
+              : t(lang ?? 'vi', 'calibrationRecorded'),
+          );
+          revealResult();
+        }
+        return;
+      }
       for (let i = 0; i < targets.length; i++) {
         if (cancelled.current || !mounted.current) break;
         const next = targets[i];
@@ -298,7 +511,7 @@ export default function CalibrationScreen({
             : `Nhìn vào chấm. ${i + 1}/${targets.length}`,
         );
         // Wait for the actual React commit, then allow fixation to settle.
-        while (committed.current?.id !== next.id) {
+        while (committed.current?.target !== next) {
           if (cancelled.current || !mounted.current) throw new CaptureCancelled();
           await new Promise((resolve) => setTimeout(resolve, 20));
         }
@@ -334,7 +547,7 @@ export default function CalibrationScreen({
             eyes,
           },
         );
-        frames += capture.extractorSampleCount ?? 0;
+
         const releasedJsUs = nowUs();
         takes.push({
           target: { ...next },
@@ -372,38 +585,6 @@ export default function CalibrationScreen({
         setPhase('analysis');
         revealResult();
       }
-      if (onClinicalComplete) {
-        const result = fullClinical
-          ? (
-              await analyzeCalibrationTakes({
-                id: `clinic-${createdAtMs}`,
-                createdAtMs,
-                context,
-                takes,
-                keepArtifact: false,
-                cancelled: () => cancelled.current || !mounted.current,
-              })
-            ).result
-          : undefined;
-        if (cancelled.current || !mounted.current) throw new CaptureCancelled();
-        await Promise.all(takes.map((take) => deleteRecordingFile(take.filePath)));
-        if (frames <= 0 || takes.length !== targets.length || !takes.every((t) => t.completed))
-          throw Error('Incomplete alignment');
-        await onClinicalComplete(
-          {
-            recordedAt: new Date(createdAtMs).toISOString(),
-            points: takes.filter((take) => take.completed).length,
-            frames,
-          },
-          mode,
-          result,
-        );
-        if (mounted.current) {
-          setPhase('result');
-          setMessage(t(lang ?? 'vi', 'calibrationRecorded'));
-        }
-        return;
-      }
       setMessage('Đang giữ 14 video hiệu chỉnh trong bộ nhớ ứng dụng…');
       const retained = await retainReplayCapture(
         savedCalibrationReplay({
@@ -440,6 +621,7 @@ export default function CalibrationScreen({
         onComplete?.(out.result, out.evidence);
       }
     } catch (e) {
+      if (mounted.current && !cancelled.current && camera.rejectUnsafeRecording?.(e)) return;
       if (mounted.current)
         onFailure?.(
           validationFailureCode(e),
@@ -459,12 +641,33 @@ export default function CalibrationScreen({
             : `${e instanceof PipelineDecodeError ? e.describe() : String(e)}. ${calibrationCaptureFailureHint(validationFailureCode(e))}`,
         );
     } finally {
-      if (clinical) await Promise.all(takes.map((take) => deleteRecordingFile(take.filePath)));
       lockLayout.current = false;
       lock.current = false;
       if (mounted.current) setBusy(false);
     }
   }
+  useEffect(() => {
+    if (
+      !quick ||
+      startedQuick.current ||
+      busy ||
+      !modes.length ||
+      camera.stage !== 'preview' ||
+      camera.eyeReady !== 'both'
+    )
+      return;
+    const frame = requestAnimationFrame(() => {
+      if (
+        !mounted.current ||
+        startedQuick.current ||
+        !camera.alignment.choose('both', performance.now())
+      )
+        return;
+      startedQuick.current = true;
+      void calibrate('both');
+    });
+    return () => cancelAnimationFrame(frame);
+  });
   async function replaySavedVideos() {
     if (lock.current) return;
     lock.current = true;
@@ -634,7 +837,61 @@ export default function CalibrationScreen({
             onPress={cancel}
           />
         )}
-        {clinical && phase === 'result' ? null : modes.length === 0 ? (
+        {quick && !busy && phase !== 'result' && (
+          <CameraButton
+            testID="restart-alignment"
+            title={lang === 'en' ? 'Repeat calibration' : 'Hiệu chỉnh lại'}
+            tone="secondary"
+            onPress={() => {
+              startedQuick.current = true;
+              camera.clearEyes();
+              camera.alignment.releaseSelection();
+              onCheckFailed?.();
+              setMessage(
+                lang === 'en'
+                  ? 'Realign your face before starting.'
+                  : 'Căn lại mặt trước khi bắt đầu.',
+              );
+            }}
+          />
+        )}
+        {offer && onClinicalComplete ? (
+          <>
+            <CameraButton
+              title={lang === 'en' ? 'Repeat calibration' : 'Hiệu chỉnh lại'}
+              testID="retry-alignment"
+              onPress={() => {
+                camera.clearEyes();
+                camera.alignment.releaseSelection();
+                setOffer(null);
+                setMessage('');
+              }}
+            />
+            {camera.eyeReady === 'both' && (
+              <CameraButton
+                tone="secondary"
+                testID="relative-trial"
+                title={
+                  lang === 'en'
+                    ? 'Relative trial, no screen scores'
+                    : 'Đo thử tương đối, không chấm điểm'
+                }
+                onPress={async () => {
+                  if (
+                    !camera.isActive(offer.mode) ||
+                    !camera.alignment.ready(performance.now()) ||
+                    !withinSession(Date.parse(offer.observation.recordedAt), Date.now())
+                  )
+                    return;
+                  setOffer(null);
+                  setPhase('result');
+                  setMessage(lang === 'en' ? 'Relative trial' : 'Đo thử tương đối');
+                  await onClinicalComplete(offer.observation, offer.mode, undefined, offer.context);
+                }}
+              />
+            )}
+          </>
+        ) : clinical && (phase === 'result' || quick) ? null : modes.length === 0 ? (
           <CameraButton
             title={lang ? t(lang, 'openCamera') : 'Chuẩn bị camera trước'}
             disabled={busy}
@@ -668,7 +925,8 @@ export default function CalibrationScreen({
               READY: calibrationFramingHint('READY'),
             }}
             previewAspect={CALIBRATION_PREVIEW_ASPECT}
-            confirmSingleEye={clinical}
+            confirmSingleEye={clinical && !fullClinical && !requirePair}
+            requireBothEyes={clinical && (fullClinical || requirePair)}
             onCapture={(eyes) => void calibrate(eyes)}
           />
         )}

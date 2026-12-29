@@ -1,4 +1,5 @@
 import type { ExamSession, Lang, NativeTrialSource } from './types';
+import { metricFitsMapping } from './rules';
 import { hasPairedEyes } from './trace';
 import { fileRateText } from '../camera/fileRate';
 
@@ -105,6 +106,10 @@ export function nativeTrial(session: ExamSession): boolean {
     session.calibration.frames <= 0 ||
     !Number.isSafeInteger(session.calibration.points) ||
     session.calibration.points < 9 ||
+    (source.coordinates === 'screen' &&
+      (session.calibration.points !== 14 ||
+        (session.rows.length > 0 && session.trace.length !== 2))) ||
+    !session.rows.every((row) => metricFitsMapping(row, source.coordinates === 'screen')) ||
     new Set(session.trace.map((e) => e.eyeSide)).size !== session.trace.length ||
     !session.trace.every(
       (e) =>
@@ -140,7 +145,11 @@ export function canReviewNative(session: ExamSession) {
   return session.trial === undefined ? eligibleNativeResult(session) : nativeTrial(session);
 }
 
-export function trialLegend(lang: Lang) {
+export function trialLegend(lang: Lang, session?: ExamSession) {
+  if (session?.nativeSource?.coordinates === 'relative')
+    return lang === 'vi'
+      ? 'Đo thử tương đối | Không chấm điểm | Chưa xác minh 240 FPS | Không dùng để chẩn đoán'
+      : 'Relative trial | Unscored | 240 FPS unverified | Not for diagnosis';
   return lang === 'vi'
     ? 'Thử nghiệm | Không chấm điểm | Chưa xác minh 240 FPS | Không dùng để chẩn đoán'
     : 'Experimental | Unscored | 240 FPS unverified | Not for diagnosis';

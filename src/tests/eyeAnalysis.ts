@@ -20,6 +20,28 @@ import { saveEyeAnalysis, invalidateCalibration } from '../camera/eyeAnalysisSto
 
 export { processTrackingSignals } from '../signals/trackingSignals';
 export type CapturedCalibrationTake = Omit<CalibrationTake, 'samples'>;
+/** Decode a stationary dot once. No overlay, replay, extra signal processing
+ * or saved file is needed for the in-memory clinician session. */
+export async function readClinicalDot(
+  take: CapturedCalibrationTake,
+  context: CalibrationContext,
+): Promise<CalibrationTake> {
+  const replay = await analyzeFileForTracking({
+    filePath: take.filePath,
+    condition: take.target.id,
+    faceSampleCount: 24,
+    detectorId: 'percentile-dark',
+    expectedFps: context.fps,
+    saveAuditOverlays: false,
+    faceRotationDegrees: context.faceRotationDegrees,
+    requireEyeContour: true,
+  });
+  return {
+    ...take,
+    filePath: '',
+    samples: trackingObservations(replay.rawResults, replay.tracked, replay.faceAnchors),
+  };
+}
 export async function analyzeCalibrationTakes(args: {
   id: string;
   createdAtMs?: number;

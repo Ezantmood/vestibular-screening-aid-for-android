@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FrameGeometryTest {
+  @Test fun singleFacePassesMustAgree() {
+    val first = intArrayOf(20, 30, 120, 140)
+    assertTrue(FrameGeometry.agreeOnFace(first, intArrayOf(27, 40, 130, 135)))
+    assertFalse(FrameGeometry.agreeOnFace(first, intArrayOf(140, 40, 230, 135)))
+    assertFalse(FrameGeometry.agreeOnFace(first, intArrayOf(72, 30, 120, 140)))
+    assertFalse(FrameGeometry.agreeOnFace(intArrayOf(20, 30, 120, 41), first))
+  }
+
   @Test fun rotatedNonSquareBoxesRoundTripAtAllEdges() {
     val w = 1920; val h = 1080
     for (box in listOf(intArrayOf(200, 100, 1000, 700), intArrayOf(0, 0, w, h), intArrayOf(w - 1, h - 1, w, h))) {

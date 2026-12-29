@@ -578,7 +578,9 @@ export function HistoryList({
                 {available && eyeName(lang, r.mode) + ' | '}
                 {available
                   ? r.trial
-                    ? tx('Trial', 'Đo thử')
+                    ? r.mapping === 'relative'
+                      ? tx('Relative trial', 'Đo thử tương đối')
+                      : tx('Trial', 'Đo thử')
                     : qualityName(lang, r)
                   : tx('Unverified | Notes only', 'Chưa xác minh | Chỉ xem ghi chú')}
               </small>

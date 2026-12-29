@@ -9,7 +9,7 @@ type Props = {
   status: Status;
   size: { width: number; height: number };
   facing?: string;
-  toggle: () => void;
+  toggle?: () => void;
 };
 
 // Explicit fields only. Do not pass a track, device name, ID, face, account
@@ -21,7 +21,7 @@ export function Timing({ status, size, lang, facing, toggle }: Props) {
     e.elapsedMs > 0 ? (Math.max(0, status.analysed - 1) * 1000) / e.elapsedMs : null;
   const check = status.diagnostic;
   const active = !!check && check.phase !== 'complete';
-  const ready = e.elapsedMs >= 10000 && !active;
+  const ready = e.elapsedMs >= 10000 && !active && !!status.previewStats;
   const fresh = e.elapsedMs > 0 ? (Math.max(0, status.freshCount - 1) * 1000) / e.elapsedMs : null;
   const save = () => {
     if (!ready) return;
@@ -31,6 +31,7 @@ export function Timing({ status, size, lang, facing, toggle }: Props) {
       format: 'vestibular-browser-timing-1',
       scope: 'technical preview only',
       sensorFps: null,
+      previewTiming: status.previewStats,
       freshAnalyses: status.freshCount,
       freshAnalysesPerSecond: fresh,
       comparison: check?.phase === 'complete' ? check.windows : undefined,
@@ -55,7 +56,7 @@ export function Timing({ status, size, lang, facing, toggle }: Props) {
       longestIntervalMs: e.longestGapMs,
       targetStatus: e.result === 'below-target' ? 'below-target' : 'unconfirmed',
       limitations:
-        'Preview totals include any requested input-only intervals. The separate windows use their own elapsed times. Observations include preview frames. Only analysed frames can be checked for visually repeated content. Display callbacks cannot verify sensor speed. No certification of exposure timing or encoded video rate.',
+        'Preview totals include any requested input-only intervals. Marker delays cover up to 600 recent distinct frames submitted to the display. Recovery starts at the first clear frame of a stable sequence. Dot durations include retries. The separate windows use their own elapsed times. Observations include preview frames. Only analysed frames can be checked for visually repeated content. Display callbacks cannot verify sensor speed. No certification of exposure timing or encoded video rate.',
     };
     const uri = URL.createObjectURL(
       new Blob([JSON.stringify(record, null, 2)], { type: 'application/json' }),
@@ -109,6 +110,44 @@ export function Timing({ status, size, lang, facing, toggle }: Props) {
             </div>
           ))}
         </dl>
+        {status.previewStats?.marker.p95Ms != null && (
+          <small>
+            {tx(
+              'Frame to marker (median / P95)',
+              'Từ lúc nhận ảnh đến khi vẽ tâm (trung vị / P95)',
+            )}{' '}
+            {Math.round(status.previewStats.marker.medianMs ?? 0)} /{' '}
+            {Math.round(status.previewStats.marker.p95Ms)} ms
+            <br />
+            {tx('Marker updates', 'Số lần cập nhật dấu tâm')} {status.previewStats.markerUpdates}
+            <br />
+            {tx('Frames with usable eye signal', 'Khung có tín hiệu mắt dùng được')}{' '}
+            {status.previewStats.usableSamples}
+            {status.previewStats.recovery.p95Ms !== null && (
+              <>
+                <br />
+                {tx(
+                  'From first clear frame to stable tracking (P95)',
+                  'Từ ảnh rõ đầu tiên đến mắt ổn định (P95)',
+                )}{' '}
+                {Math.round(status.previewStats.recovery.p95Ms)} ms
+              </>
+            )}
+            {status.previewStats.completedDots.count > 0 && (
+              <>
+                <br />
+                {tx('Positions completed / repeated holds', 'Số chấm đã xong / lần ghi lại')}{' '}
+                {status.previewStats.completedDots.count} / {status.previewStats.repeatedHolds}
+                <br />
+                {tx(
+                  'Time per position including retries (median)',
+                  'Thời gian mỗi chấm kể cả ghi lại (trung vị)',
+                )}{' '}
+                {Math.round(status.previewStats.completedDots.medianMs!)} ms
+              </>
+            )}
+          </small>
+        )}
         <small>
           {tx(
             'The 120 FPS target requires source verification. Timing files contain no video, names or device IDs.',
@@ -142,18 +181,24 @@ export function Timing({ status, size, lang, facing, toggle }: Props) {
             )}
           </div>
         ) : (
-          <small>
-            {tx(
-              'Compare 10 s of input alone with 10 s of eye tracking on this camera.',
-              'So sánh 10 giây chỉ nhận hình với 10 giây có phân tích mắt trên cùng camera.',
-            )}
-          </small>
+          toggle && (
+            <small>
+              {tx(
+                'Compare 10 s of input alone with 10 s of eye tracking on this camera.',
+                'So sánh 10 giây chỉ nhận hình với 10 giây có phân tích mắt trên cùng camera.',
+              )}
+            </small>
+          )
         )}
         <div className="timing-actions">
-          <button type="button" data-testid="run-probe" className="secondary" onClick={toggle}>
-            {active ? <Square /> : <Activity />}
-            {active ? tx('Stop check', 'Dừng kiểm tra') : tx('Check for 20 s', 'Kiểm tra 20 giây')}
-          </button>
+          {toggle && (
+            <button type="button" data-testid="run-probe" className="secondary" onClick={toggle}>
+              {active ? <Square /> : <Activity />}
+              {active
+                ? tx('Stop check', 'Dừng kiểm tra')
+                : tx('Check for 20 s', 'Kiểm tra 20 giây')}
+            </button>
+          )}
           {!active && (
             <button
               className="secondary"

@@ -22,6 +22,7 @@ import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
@@ -100,6 +101,10 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
   private var framingIntervalMs: Int = 0
   private var faceDetector: FaceDetector? = null
   private var contourDetector: FaceDetector? = null
+  private var faceCounter: FaceDetector? = null
+  // A single idle raster may be reused. A pending ML Kit task owns its
+  // snapshot exclusively, including when the preview is being torn down.
+  private val spareBitmap = AtomicReference<Bitmap?>(null)
   @Volatile private var clinicianFraming = false
   private val framingGeneration = AtomicInteger()
   // Accessed only from the UI thread; the detector receives the captured ID.
@@ -114,7 +119,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
         return
       }
       sampleFramingOnce()
-      val interval = framingIntervalMs.coerceIn(250, 5000)
+      val interval = framingIntervalMs.coerceIn(if (clinicianFraming) 80 else 250, 5000)
       mainHandler.postDelayed(this, interval.toLong())
     }
   }
@@ -232,7 +237,7 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
   }
 
   fun startFraming(intervalMs: Int, clinician: Boolean) {
-    framingIntervalMs = intervalMs.coerceIn(250, 5000)
+    framingIntervalMs = intervalMs.coerceIn(if (clinician) 80 else 250, 5000)
     if (!framingActive.compareAndSet(false, true)) {
       return
     }
@@ -246,10 +251,20 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     framingActive.set(false)
     framingGeneration.incrementAndGet()
     mainHandler.removeCallbacks(framingRunnable)
+    spareBitmap.getAndSet(null)?.let { recycleQuietly(it) }
   }
 
   private fun ensureDetector(clinician: Boolean) {
     if (clinician) {
+      // A contour-only detector can return just the most prominent face.
+      // Count faces independently on the same snapshot before measuring eyes.
+      if (faceCounter == null) {
+        faceCounter = FaceDetection.getClient(FaceDetectorOptions.Builder()
+          .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+          .setContourMode(FaceDetectorOptions.CONTOUR_MODE_NONE)
+          .setMinFaceSize(0.1f)
+          .build())
+      }
       if (contourDetector == null) {
         // Contours supply both eye apertures. Extra landmark and eye-open classifications
         // are redundant in this path and can slow or veto a usable contour.
@@ -294,13 +309,20 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     // Keep more eye pixels on the portrait clinician preview. No recordings are rescaled.
     val bitmapW = if (clinician) 560 else 480
     val bitmapH = (vh.toDouble() * bitmapW / vw).toInt().coerceAtLeast(1)
+    val cached = spareBitmap.getAndSet(null)
+    val reusable = cached?.takeIf { it.width == bitmapW && it.height == bitmapH && it.isMutable }
+    if (cached != null && reusable == null) recycleQuietly(cached)
     val snapshot: Bitmap = try {
-      textureView.getBitmap(bitmapW, bitmapH) ?: run {
+      val image = if (reusable == null) textureView.getBitmap(bitmapW, bitmapH)
+        else textureView.getBitmap(reusable)
+      image ?: run {
+        reusable?.let { recycleQuietly(it) }
         framingInFlight.set(false)
         emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "no-image")
         return
       }
     } catch (_: Exception) {
+      reusable?.let { recycleQuietly(it) }
       framingInFlight.set(false)
       emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "no-image")
       return
@@ -321,7 +343,8 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
       detectorExecutor.execute {
         // ML Kit reads asynchronously; its terminal callback owns the bitmap.
         try {
-          detectFaces(snapshot, clinician, generation, started, sequence)
+          if (clinician) checkSingleFace(snapshot, generation, started, sequence)
+          else detectFaces(snapshot, false, generation, started, sequence)
         } catch (_: Exception) {
           try {
             emitFramingSample(null, bitmapW, bitmapH, false, generation, started, "detector-error", sequence)
@@ -335,12 +358,42 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     }
   }
 
+  private fun checkSingleFace(bitmap: Bitmap, generation: Int, started: Long, sequence: Int?) {
+    val counter = faceCounter ?: run { finishFramingSample(bitmap); return }
+    counter.process(InputImage.fromBitmap(bitmap, 0))
+      .addOnCompleteListener(detectorExecutor) { task ->
+        var handedOff = false
+        try {
+          if (destroyed.get() || framingGeneration.get() != generation) return@addOnCompleteListener
+          val faces = if (task.isSuccessful) task.result else null
+          if (faces != null && faces.size == 1) {
+            detectFaces(bitmap, true, generation, started, sequence, Rect(faces.single().boundingBox))
+            handedOff = true
+          } else {
+            val status = when {
+              faces == null -> "detector-error"
+              faces.isEmpty() -> "no-face"
+              else -> "multiple-faces"
+            }
+            emitFramingSample(null, bitmap.width, bitmap.height, darkFrame(bitmap), generation,
+              started, status, sequence)
+          }
+        } catch (_: Exception) {
+          emitFramingSample(null, bitmap.width, bitmap.height, false, generation, started,
+            "detector-error", sequence)
+        } finally {
+          if (!handedOff) finishFramingSample(bitmap)
+        }
+      }
+  }
+
   /**
    * Runs one ML Kit pass on a DISPLAY snapshot. Each terminal path releases
    * the bitmap exactly once; its normalized box aligns directly with RN.
    */
   private fun detectFaces(
     bitmap: Bitmap, clinician: Boolean, generation: Int, started: Long, sequence: Int?,
+    counted: Rect? = null,
   ) {
     val detector = (if (clinician) contourDetector else faceDetector) ?: run {
       finishFramingSample(bitmap)
@@ -350,8 +403,13 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     detector.process(image)
       .addOnSuccessListener(detectorExecutor) { faces ->
         try {
-          val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
-          if (face == null) {
+          val face = faces.singleOrNull()
+          if (faces.size > 1 || (face != null && counted != null &&
+              (!counted.contains(face.boundingBox.centerX(), face.boundingBox.centerY()) ||
+              !face.boundingBox.contains(counted.centerX(), counted.centerY())))) {
+            emitFramingSample(null, bitmap.width, bitmap.height, false, generation, started,
+              "multiple-faces", sequence)
+          } else if (face == null) {
             emitFramingSample(null, bitmap.width, bitmap.height, darkFrame(bitmap), generation, started, "no-face", sequence)
           } else {
             val left = face.getContour(FaceContour.LEFT_EYE)
@@ -387,7 +445,12 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
   }
 
   private fun finishFramingSample(bitmap: Bitmap) {
-    recycleQuietly(bitmap)
+    if (!destroyed.get() && framingActive.get() && clinicianFraming && bitmap.isMutable) {
+      spareBitmap.getAndSet(bitmap)?.let { recycleQuietly(it) }
+      if (!framingActive.get() || destroyed.get()) {
+        spareBitmap.getAndSet(null)?.let { recycleQuietly(it) }
+      }
+    } else recycleQuietly(bitmap)
     framingInFlight.set(false)
   }
 
@@ -572,10 +635,12 @@ class ExpoHighSpeedPreviewView(context: Context, appContext: AppContext) :
     try {
       faceDetector?.close()
       contourDetector?.close()
+      faceCounter?.close()
     } catch (_: Exception) {
     }
     faceDetector = null
     contourDetector = null
+    faceCounter = null
     try {
       // Let an already queued sample finish its ownership path and recycle
       // its bitmap; shutdownNow would discard that runnable and leak it.

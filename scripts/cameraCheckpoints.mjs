@@ -258,5 +258,6 @@ export async function expectTrial(t, record = false, replay = false) {
     await get('start').waitFor();
     assert.equal(await get('save-live').count(), 0);
   }
+  if (record && (await get('session-camera').count())) await t.click('end-camera');
   assert.ok(await stopped(t));
 }

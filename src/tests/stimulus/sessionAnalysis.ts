@@ -104,6 +104,7 @@ export async function completeEyeTestRecording(args: {
   context: CalibrationContext;
   calibration: CalibrationResult | null;
   recordedAtMs: number;
+  selectedEyes?: 'both' | 'left' | 'right';
   keepArtifacts?: boolean;
 }) {
   if (!args.capture.filePath) throw new Error('Missing recording file.');
@@ -117,6 +118,10 @@ export async function completeEyeTestRecording(args: {
     args.context,
     args.recordedAtMs,
     args.keepArtifacts !== false,
+  );
+  const selected = args.selectedEyes;
+  const signals = eye.signals.filter(
+    (s) => !selected || selected === 'both' || s.eyeSide === selected,
   );
   const firstPts = eye.replay.decodedPtsUs.find((p) => p !== null);
   const anchor =
@@ -134,7 +139,7 @@ export async function completeEyeTestRecording(args: {
     anchor,
     calibration: args.calibration,
     calibrationValid,
-    signals: eye.signals,
+    signals: signals,
   });
   const timeline =
     args.keepArtifacts === false
@@ -151,7 +156,7 @@ export async function completeEyeTestRecording(args: {
         ) as unknown);
   if (args.keepArtifacts !== false) console.log('EYE_TEST_RESULT ' + JSON.stringify(result));
   const trace = tracesFromProcessed(
-    eye.signals.map((signal) => ({
+    signals.map((signal) => ({
       eyeSide: signal.eyeSide,
       samples: (signal.calibrated ?? signal.pupil).samples,
     })),
@@ -165,7 +170,7 @@ export async function completeEyeTestRecording(args: {
     | undefined;
   if (args.keepArtifacts === false) {
     const mediaStart = firstPts ?? undefined;
-    const relative = eye.signals.map((signal) => ({
+    const relative = signals.map((signal) => ({
       eyeSide: signal.eyeSide,
       samples: signal.relative?.samples ?? [],
     }));
@@ -191,7 +196,7 @@ export async function completeEyeTestRecording(args: {
       ),
       signal: summarizeEyeSignal(
         tracesFromProcessed(
-          eye.signals.map((signal) => ({ eyeSide: signal.eyeSide, samples: signal.pupil.samples })),
+          signals.map((signal) => ({ eyeSide: signal.eyeSide, samples: signal.pupil.samples })),
           Number.POSITIVE_INFINITY,
           mediaStart,
         ),
@@ -204,7 +209,9 @@ export async function completeEyeTestRecording(args: {
     timeline,
     signal: eye.summary,
     trace,
-    tracked: eye.replay.tracked,
+    tracked: eye.replay.tracked.filter(
+      (s) => !selected || selected === 'both' || s.eyeSide === selected,
+    ),
     clinician,
     timestamps: eye.replay.decodedPtsUs,
     reliableTiming: args.session.outcome === 'completed' && args.bridge.roundTripUs <= 100_000,

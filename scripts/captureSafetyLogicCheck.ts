@@ -1,12 +1,29 @@
 import assert from './assert';
+import { LiveAlignment, visibleSide } from '../src/eyetracking/calibration/liveAlignment';
 import {
   CaptureCancelled,
   EyeTrackingNotReady,
   prepareRecording,
+  checkRecordedFaces,
+  RecordingFaceError,
 } from '../src/camera/recordingPreparation';
 import { LivePupils, permitsEyeCapture, type LivePupilSample } from '../src/eyetracking/livePupils';
 
 async function check() {
+  checkRecordedFaces([{ faceDetected: false }, { faceDetected: true, independentFaceCount: 1 }]);
+  assert.throws(() =>
+    checkRecordedFaces([
+      { faceDetected: false, independentFaceCount: 1, error: 'face-disagreement' },
+    ]),
+  );
+  for (const independentFaceCount of [undefined, null, 0, 2, 3]) {
+    try {
+      checkRecordedFaces([{ faceDetected: !independentFaceCount, independentFaceCount }]);
+      throw Error('Expected single-face veto');
+    } catch (e) {
+      assert.ok(e instanceof RecordingFaceError && e.multiple === !!independentFaceCount);
+    }
+  }
   let cancelled = false;
   let recorderStarts = 0;
   let release!: () => void;
@@ -97,6 +114,58 @@ async function check() {
     bitmapWidth: 560,
     bitmapHeight: 996,
   });
+  const guide = new LiveAlignment();
+  const live = (seq: number, left = true, right = true) => ({
+    ...sample(seq, left, right),
+    faceLeft: 0.1,
+    faceRight: 0.9,
+    faceTop: 0.15,
+    faceBottom: 0.85,
+    leftEyeLandmark: left,
+    rightEyeLandmark: right,
+    leftEyeOpenProb: null,
+    rightEyeOpenProb: null,
+  });
+  assert.equal(visibleSide(live(1, true, false), true), 'right');
+  assert.equal(visibleSide(live(1, true, false), false), 'left');
+  assert.equal(visibleSide(live(1, false, true), true), 'left');
+  guide.open(true);
+  for (let i = 1; i <= 4; i++) guide.observe(live(i, true, false), i * 100);
+  assert.equal(guide.available(400), 'right');
+  assert.equal(guide.choose('left', 400), false);
+  assert.ok(guide.choose('right', 400));
+  guide.observe(live(5, false, true), 500);
+  assert.equal(guide.hint(500), 'SIDE');
+  assert.equal(guide.available(500), null);
+  guide.requireNew(550);
+  for (let i = 6; i <= 9; i++) guide.observe(live(i), i * 100);
+  assert.equal(guide.ready(900), false);
+  guide.observe(live(10), 1000);
+  assert.equal(guide.available(1000), 'right');
+  guide.observe(live(10), 1390);
+  assert.equal(guide.ready(1401), false);
+  guide.observe({ ...live(11), sampleAgeMs: 600 }, 1600);
+  assert.equal(guide.available(1600), null);
+  guide.observe({ ...live(12), dark: true }, 1700);
+  assert.equal(guide.hint(1700), 'DARK');
+  guide.observe({ ...live(13), faceFound: false, sampleStatus: 'no-face' }, 1800);
+  assert.equal(guide.hint(1800), 'NO_FACE');
+  guide.observe({ ...live(14), sampleStatus: 'detector-error' }, 1900);
+  assert.equal(guide.lastImageTime, 1850);
+  assert.equal(guide.available(1900), null);
+  guide.observe({ ...live(15), sampleStatus: 'repeated-frame' }, 2000);
+  assert.equal(guide.lastImageTime, 1850);
+  guide.observe({ ...live(16), sampleStatus: 'multiple-faces' }, 2100);
+  guide.releaseSelection();
+  for (let i = 15; i < 20; i++) guide.observe(live(i), i * 100 + 500);
+  assert.ok(guide.unsafe);
+  assert.equal(guide.available(2400), null);
+  guide.open(false);
+  for (let i = 1; i <= 4; i++) guide.observe(live(i), i * 100);
+  assert.ok(guide.choose('both', 400));
+  guide.observe(live(5, false, true), 500);
+  assert.equal(guide.available(500), null);
+  assert.equal(guide.hint(500), 'SIDE');
   let now = 100;
   eyes.beginPhase('preview', now);
   assert.ok(eyes.observe(sample(1), now));

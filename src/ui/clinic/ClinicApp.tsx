@@ -125,7 +125,9 @@ import {
   updateVault,
   wipeClinicalData,
 } from '../../clinic/vault';
-import type { CalibrationResult } from '../../eyetracking/calibration/types';
+import { VisitCamera, type VisitEnd } from './VisitCamera';
+import { canReuse } from '../../eyetracking/calibration/session';
+import type { CalibrationContext, CalibrationResult } from '../../eyetracking/calibration/types';
 import type { EyeTestResult } from '../../tests/metrics/types';
 import type { MvpTestId } from '../../tests/types';
 import { CameraButton, cameraColors } from '../components/CameraUI';
@@ -173,6 +175,7 @@ type Draft = {
   retaking?: boolean;
 };
 type Pending = {
+  alignmentAtCapture?: CalibrationObservation;
   testId: ClinicTestId;
   quality: ExamSession['quality'];
   rows: MetricRow[];
@@ -253,6 +256,10 @@ export default function ClinicApp() {
   const [note, setNote] = useState('');
   const [banner, setBanner] = useState<string | null>(null);
   const [calibration, setCalibration] = useState<CalibrationObservation>();
+  const [sessionId, setSessionId] = useState('');
+  const [quick, setQuick] = useState(false);
+  const [alignmentContext, setAlignmentContext] = useState<CalibrationContext>();
+  const liveAttempt = useRef('');
   const [technicalCalibration, setTechnicalCalibration] = useState(false);
   const [attemptId, setAttemptId] = useState('');
   const [trialMode, setTrialMode] = useState<FixedMode>();
@@ -303,6 +310,7 @@ export default function ClinicApp() {
     })();
     return () => {
       live = false;
+      liveAttempt.current = '';
       signedIn.current = false;
     };
   }, [uid, auth.email, bootAttempt, startedAt, resetScreen]);
@@ -591,6 +599,9 @@ export default function ClinicApp() {
   function openSetup(patientId: string | null, anonymous: boolean) {
     if (!canMeasure) return openSource();
     setPicked([]);
+    liveAttempt.current = '';
+    setAlignmentContext(undefined);
+    setQuick(false);
     setDraft(null);
     setOutcomes({});
     setPending(null);
@@ -612,6 +623,15 @@ export default function ClinicApp() {
       setBanner(t(lang, 'pickTest'));
       return;
     }
+    // A return from instructions to setup ends the visit, even if all
+    // selections are unchanged. Never attach a detached camera's map.
+    liveAttempt.current = '';
+    setAdvanceAfterCalibration(false);
+    setTrialMode(undefined);
+    setAlignmentContext(undefined);
+    setCalibration(undefined);
+    setTestCalibration(null);
+    setQuick(false);
     setDraft({
       patientId: screen.patientId,
       anonymous: screen.anonymous,
@@ -625,15 +645,55 @@ export default function ClinicApp() {
     setScreen({ id: 'instructions' });
   }
 
-  function beginCalibration(technical = false) {
-    if (!canMeasure || !draft?.tests[draft.index]) return;
-    setBanner(null);
-    setCalibration(undefined);
+  const reusable = !!(testCalibration && trialMode && calibration && alignmentContext);
+  function endCamera(reason: VisitEnd) {
+    if (screen.id === 'calibrate' && !advanceAfterCalibration && !quick && reason === 'stop')
+      return;
+    liveAttempt.current = '';
     setTestCalibration(null);
-    setTrialMode(undefined);
-    setAttemptId(newId());
-    setTechnicalCalibration(technical);
+    setAlignmentContext(undefined);
+    setQuick(false);
     setAdvanceAfterCalibration(false);
+    if (fullScreen) {
+      setScreen({ id: 'instructions' });
+    }
+    if (reason !== 'stop')
+      setBanner(
+        reason === 'multiple'
+          ? vi
+            ? 'Có nhiều người trong khung. Chỉ để một người trước camera.'
+            : 'Multiple faces. Keep one person in view.'
+          : reason === 'expired'
+            ? vi
+              ? 'Hiệu chỉnh đã hết hạn.'
+              : 'Alignment expired.'
+            : vi
+              ? 'Camera bị gián đoạn. Cần căn lại mắt.'
+              : 'Camera interrupted. Align again.',
+      );
+  }
+  function beginCalibration(technical = false, short = false) {
+    if (!canMeasure || !draft?.tests[draft.index]) return;
+    const id = newId();
+    liveAttempt.current = id;
+    setAttemptId(id);
+    setBanner(null);
+    setAdvanceAfterCalibration(false);
+    const reuse =
+      !technical &&
+      !short &&
+      reusable &&
+      !!alignmentContext &&
+      canReuse(testCalibration, alignmentContext, Date.now());
+    setQuick(reuse);
+    if (!reuse) {
+      setSessionId(id);
+      setCalibration(undefined);
+      setTestCalibration(null);
+      setAlignmentContext(undefined);
+      setTrialMode(undefined);
+    }
+    setTechnicalCalibration(!short && (reuse || technical || !!draft.batteryId));
     setScreen({ id: 'calibrate' });
   }
 
@@ -654,6 +714,8 @@ export default function ClinicApp() {
     if (
       !canMeasure ||
       !signedIn.current ||
+      !attemptId ||
+      liveAttempt.current !== attemptId ||
       !trialMode ||
       !calibration ||
       !draft ||
@@ -689,7 +751,13 @@ export default function ClinicApp() {
     setNpcInput(next.npcCm === null ? '' : String(next.npcCm));
     setNote('');
     setShowClip(false);
-    const attempt = { ...next, attemptId, capturedAt: new Date().toISOString() };
+    liveAttempt.current = '';
+    const attempt = {
+      ...next,
+      alignmentAtCapture: calibration,
+      attemptId,
+      capturedAt: new Date().toISOString(),
+    };
     setPending(attempt);
     if (!settings.demoMode && uid) {
       void commit((data) =>
@@ -735,16 +803,21 @@ export default function ClinicApp() {
       return;
     }
     const calibrated = rowsFromEyeTest(result, settings.normGroup);
-    const hasCalibrated = calibrated.some(hasMetricValue);
+    const hasCalibrated = !!testCalibration && calibrated.some(hasMetricValue);
+    const relativeAllowed = !testCalibration;
     const observed = capture.relative?.signal;
     acceptResult({
       testId,
-      quality: hasCalibrated ? result.status : observed?.observedFrames ? 'RECORDED' : 'INVALID',
-      rows: hasCalibrated ? calibrated : (capture.relative?.rows ?? []),
-      trace: hasCalibrated ? trace : (capture.relative?.trace ?? []),
+      quality: hasCalibrated
+        ? result.status
+        : relativeAllowed && observed?.observedFrames
+          ? 'RECORDED'
+          : 'INVALID',
+      rows: hasCalibrated ? calibrated : relativeAllowed ? (capture.relative?.rows ?? []) : [],
+      trace: hasCalibrated ? trace : relativeAllowed ? (capture.relative?.trace ?? []) : [],
       signal: observed,
       nativeSource: capture.nativeSource
-        ? { ...capture.nativeSource, coordinates: hasCalibrated ? 'screen' : 'relative' }
+        ? { ...capture.nativeSource, coordinates: testCalibration ? 'screen' : 'relative' }
         : undefined,
       fps: capture.fps,
       durationMs: capture.durationMs,
@@ -830,6 +903,8 @@ export default function ClinicApp() {
         return;
       }
       setPending({ ...measured, savedId: id });
+      setTestCalibration(null);
+      setAlignmentContext(undefined);
       setBanner(t(lang, 'saved'));
       confirmSave();
       if (print && signedIn.current) await exportPdf('print', saved);
@@ -901,7 +976,7 @@ export default function ClinicApp() {
       fps: attempt.fps,
       npcCm: attempt.npcCm,
       batteryId: plan.batteryId,
-      calibration,
+      calibration: attempt.alignmentAtCapture,
       signal: attempt.signal,
       issue: attempt.issue,
     };
@@ -991,9 +1066,11 @@ export default function ClinicApp() {
       if (attempt) rememberAttempt(attempt);
     }
     setPending(null);
-    setCalibration(undefined);
-    setTestCalibration(null);
-    setTrialMode(undefined);
+    if (!reusable) {
+      setTestCalibration(null);
+      setAlignmentContext(undefined);
+      setTrialMode(undefined);
+    }
     setNote('');
     setBanner(null);
     setScreen({ id: 'instructions' });
@@ -1008,9 +1085,11 @@ export default function ClinicApp() {
       ]);
       return;
     }
-    setCalibration(undefined);
-    setTestCalibration(null);
-    setTrialMode(undefined);
+    if (!reusable) {
+      setTestCalibration(null);
+      setAlignmentContext(undefined);
+      setTrialMode(undefined);
+    }
     const next = draft.index + 1;
     if (draft.batteryId) {
       const attempt = buildPreview();
@@ -1083,6 +1162,8 @@ export default function ClinicApp() {
         setBanner(t(lang, 'failed'));
         return;
       }
+      setTestCalibration(null);
+      setAlignmentContext(undefined);
       setBanner(t(lang, 'saved'));
       confirmSave();
       if (print && signedIn.current) await exportPdf('print', saved);
@@ -1537,15 +1618,43 @@ export default function ClinicApp() {
             ? 'Chỉ dùng hồ sơ giả. Tiếp tục là đồng ý ghi hình trên máy, không thu âm. Video tự xóa khi rời kết quả, chuyển ứng dụng hoặc sau 2 phút. Dừng nếu khó chịu.'
             : 'Fictional records only. Continuing allows silent local recording. The clip is deleted when you leave review, switch apps or after 2 minutes. Stop if uncomfortable.'}
         </Text>
+        <Text style={styles.body}>
+          {reusable
+            ? vi
+              ? 'Giữ nguyên tư thế. Kiểm tra 3 chấm trước khi đo.'
+              : 'Stay in position for a three-dot check.'
+            : draft?.batteryId
+              ? vi
+                ? 'Hiệu chỉnh 14 chấm một lần. Camera vẫn mở giữa các bài cho đến khi bạn đóng, lưu hoặc kết thúc phiên.'
+                : 'Align at 14 dots once. The camera stays on between tests until you close it, save or end this session.'
+              : vi
+                ? 'Căn 9 chấm để đo thử tương đối hoặc chọn hiệu chỉnh đầy đủ. Nếu hiệu chỉnh đầy đủ đạt, camera vẫn mở để đo lại cho đến khi bạn đóng hoặc lưu.'
+                : 'Align at nine dots for a relative trial or choose full calibration. After a successful full calibration the camera stays on for retakes until you close it or save.'}
+        </Text>
         <CameraButton
-          title={lang === 'vi' ? 'Đồng ý và căn mắt' : 'Agree and align eyes'}
+          title={
+            reusable
+              ? vi
+                ? 'Đồng ý và kiểm tra nhanh'
+                : 'Agree and check alignment'
+              : lang === 'vi'
+                ? 'Đồng ý và căn mắt'
+                : 'Agree and align eyes'
+          }
           onPress={() => beginCalibration()}
         />
-        {!settings.demoMode && (
+        {!settings.demoMode && (!draft?.batteryId || reusable) && (
           <CameraButton
             title={lang === 'vi' ? 'Hiệu chỉnh đầy đủ' : 'Full calibration'}
             tone="secondary"
             onPress={() => beginCalibration(true)}
+          />
+        )}
+        {draft?.batteryId && !reusable && currentTest !== 'npc' && (
+          <CameraButton
+            title={vi ? 'Đo thử tương đối với 9 chấm' : 'Relative trial with 9 dots'}
+            tone="secondary"
+            onPress={() => beginCalibration(false, true)}
           />
         )}
         {draft?.batteryId && !draft.retaking && (
@@ -1609,9 +1718,24 @@ export default function ClinicApp() {
         <CalibrationScreen
           lang={lang}
           fullClinical={technicalCalibration}
+          requirePair={currentTest === 'npc'}
+          quick={
+            quick && testCalibration && calibration
+              ? { model: testCalibration, observation: calibration }
+              : undefined
+          }
+          onCheckFailed={() => {
+            setQuick(false);
+            setTestCalibration(null);
+            setAlignmentContext(undefined);
+            setCalibration(undefined);
+          }}
           diagnostics={role === 'admin'}
-          onClinicalComplete={async (observation, mode, result) => {
-            if (!canMeasure || !signedIn.current) return;
+          onClinicalComplete={async (observation, mode, result, context) => {
+            if (!canMeasure || !signedIn.current || !attemptId || liveAttempt.current !== attemptId)
+              return;
+            setAlignmentContext(context);
+            setQuick(false);
             setTrialMode(mode);
             setCalibration(observation);
             setTestCalibration(result?.verdict === 'VALID' ? result : null);
@@ -1633,6 +1757,8 @@ export default function ClinicApp() {
           clinicMode
           discardRecording
           keepReview={!settings.demoMode}
+          alignmentContext={alignmentContext}
+          alignmentStart={calibration ? Date.parse(calibration.recordedAt) : undefined}
           testCalibration={testCalibration}
           trialMode={trialMode}
           lang={lang}
@@ -1648,6 +1774,8 @@ export default function ClinicApp() {
         testId={currentTest}
         lang={lang}
         group={settings.normGroup}
+        alignmentContext={alignmentContext}
+        alignmentStart={calibration ? Date.parse(calibration.recordedAt) : undefined}
         testCalibration={testCalibration}
         trialMode={trialMode}
         keepReview={!settings.demoMode}
@@ -2103,6 +2231,57 @@ export default function ClinicApp() {
   const isForm =
     screen.id === 'form' && !settings.demoMode && (screen.patientId === null || !!selected);
   const longHeader = !pinnedRecord && compact && title.length > 12;
+  const visit =
+    canMeasure &&
+    !!draft &&
+    (fullScreen ||
+      (!!testCalibration &&
+        ['instructions', 'report', 'battery-summary', 'battery-item'].includes(screen.id)));
+  const content = fullScreen ? (
+    <View style={styles.flex}>{body}</View>
+  ) : isForm ? (
+    <RecordEditor
+      key={selected?.id ?? 'new'}
+      lang={lang}
+      patient={selected ?? null}
+      records={patients}
+      guard={guard}
+      navigation={navigation}
+      discard={popScreen}
+      save={saveForm}
+      busy={writingForm}
+    />
+  ) : (
+    <PageScroll key={screen.id} navigation={navigation} contentStyle={styles.content}>
+      {longHeader && childPage && (
+        <Text style={styles.title} accessibilityRole="header">
+          {title}
+        </Text>
+      )}
+      {banner &&
+        (banner === t(lang, 'saved') ? (
+          <Note kind="success" testID="saved-notice">
+            {banner}
+          </Note>
+        ) : (
+          <Note kind="error" testID="action-error">
+            {banner}
+          </Note>
+        ))}
+      {changed && (
+        <RecordNotice
+          lang={lang}
+          patient={changed}
+          owner={patientOwner(changed)}
+          busy={writingForm}
+          onChange={changeDeletion}
+          open={() => go({ id: 'patient', patientId: changed.id }, 'patient-restored-open')}
+        />
+      )}
+      {body}
+      {screen.id === 'home' && <QuickSignInOffer lang={lang} />}
+    </PageScroll>
+  );
   return (
     <ReducedMotion.Provider value={systemReduced || settings.reduceMotion === true}>
       <View
@@ -2165,50 +2344,26 @@ export default function ClinicApp() {
             </HeaderBar>
           )
         )}
-        {fullScreen ? (
-          <View style={styles.flex}>{body}</View>
-        ) : isForm ? (
-          <RecordEditor
-            key={selected?.id ?? 'new'}
+        {visit && draft ? (
+          <VisitCamera
+            key={JSON.stringify([
+              uid,
+              draft.patientId,
+              draft.anonymous,
+              draft.startedAt,
+              draft.batteryId,
+              sessionId,
+            ])}
             lang={lang}
-            patient={selected ?? null}
-            records={patients}
-            guard={guard}
-            navigation={navigation}
-            discard={popScreen}
-            save={saveForm}
-            busy={writingForm}
-          />
+            diagnostics={role === 'admin'}
+            showPreview={fullScreen && !(screen.id === 'calibrate' && advanceAfterCalibration)}
+            expiresFrom={calibration ? Date.parse(calibration.recordedAt) : undefined}
+            onEnd={endCamera}
+          >
+            {content}
+          </VisitCamera>
         ) : (
-          <PageScroll key={screen.id} navigation={navigation} contentStyle={styles.content}>
-            {longHeader && childPage && (
-              <Text style={styles.title} accessibilityRole="header">
-                {title}
-              </Text>
-            )}
-            {banner &&
-              (banner === t(lang, 'saved') ? (
-                <Note kind="success" testID="saved-notice">
-                  {banner}
-                </Note>
-              ) : (
-                <Note kind="error" testID="action-error">
-                  {banner}
-                </Note>
-              ))}
-            {changed && (
-              <RecordNotice
-                lang={lang}
-                patient={changed}
-                owner={patientOwner(changed)}
-                busy={writingForm}
-                onChange={changeDeletion}
-                open={() => go({ id: 'patient', patientId: changed.id }, 'patient-restored-open')}
-              />
-            )}
-            {body}
-            {screen.id === 'home' && <QuickSignInOffer lang={lang} />}
-          </PageScroll>
+          content
         )}
         {canMeasure && screen.id === 'setup' && (
           <View style={styles.bottomActions}>
@@ -2316,7 +2471,7 @@ function ResultDetails({
   const skipped = session.issue === 'skipped';
   return (
     <View style={styles.stack}>
-      {session.trial && <Text style={styles.trial}>{trialLegend(lang)}</Text>}
+      {session.trial && <Text style={styles.trial}>{trialLegend(lang, session)}</Text>}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>
           {[

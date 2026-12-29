@@ -38,6 +38,15 @@ function trial(id: ExamSession['testId'], hz = 30, relative = true): Result {
   const result = analyseTrial(request);
   if (!result) throw Error('Trial rejected ' + id + ' ' + hz + ' hz relative ' + relative);
   assert.ok(webTrial(result));
+  assert.ok(!webTrial({ ...result, mapping: 'checked', mode: 'left' }));
+  if (result.calibration)
+    assert.ok(
+      !webTrial({
+        ...result,
+        mapping: 'checked',
+        calibration: { ...result.calibration, points: 9 },
+      }),
+    );
   assert.ok(!measured(result));
   assert.equal(result.quality, 'RECORDED');
   assert.ok(!result.proof && result.rows.every((row) => row.flag === 'unscored'));
@@ -80,6 +89,16 @@ for (const fps of [29.97, 30, 60, 90, 119.999, 120, 239.999, 240]) {
     nativeSource: src,
   };
   assert.ok(nativeTrial(native) && !eligibleNativeResult(native));
+  const mapped = {
+    ...native,
+    rows: [{ ...native.rows[0], id: 'gain-left', label: 'Pursuit gain (left)', source: undefined }],
+    nativeSource: { ...src, coordinates: 'screen' as const },
+  };
+  assert.ok(!nativeTrial({ ...native, rows: mapped.rows }));
+  assert.ok(!nativeTrial({ ...mapped, calibration: original, rows: native.rows }));
+  assert.ok(!nativeTrial({ ...mapped, calibration: original, trace: mapped.trace.slice(0, 1) }));
+  assert.ok(!nativeTrial({ ...mapped, calibration: { ...original, points: 9 } }));
+  assert.ok(nativeTrial({ ...mapped, calibration: original }));
   assert.ok(!nativeTrial({ ...native, trial: undefined }));
   assert.ok(!nativeTrial({ ...native, quality: 'GOOD_DATA' }));
   assert.ok(!nativeTrial({ ...native, nativeSource: undefined }));
@@ -173,6 +192,19 @@ for (const mismatch of [
 ])
   assert.equal(alignedTrialModes(modeProbe, { ...selected, ...mismatch }).length, 0);
 const entries = BATTERY.map((testId) => ({ ...trial(testId), batteryId: 'first-set' }));
+for (const [testId, dependent] of [
+  ['vertical-saccades', 'acc-v'],
+  ['okn', 'okn-gain'],
+] as const) {
+  const item = entries.find((r) => r.testId === testId)!;
+  assert.ok(item.rows.some((row) => row.id === dependent && row.value === '—'));
+  assert.ok(
+    !webTrial({
+      ...item,
+      rows: item.rows.map((row) => (row.id === dependent ? { ...row, value: '0.8' } : row)),
+    }),
+  );
+}
 const draft = { id: 'first-set', patientId: null, plan: BATTERY, skipped: [], entries };
 applyChange(chart, who, { type: 'checkpoint', value: draft });
 assert.equal(decodeChart(JSON.stringify(chart)).drafts.length, 1);

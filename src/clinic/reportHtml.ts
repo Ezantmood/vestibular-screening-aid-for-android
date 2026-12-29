@@ -113,7 +113,7 @@ export function reportHtml(args: {
       <h2>${escapeHtml(testInfo(lang, entry.testId).title)}</h2>
       ${
         trial
-          ? `<p><strong>${escapeHtml(trialLegend(lang))}</strong></p>
+          ? `<p><strong>${escapeHtml(trialLegend(lang, entry))}</strong></p>
         <p>${escapeHtml((patient?.externalId || patient?.name || t(lang, 'anonymousPatient')) + (lang === 'vi' ? ' | Mã lượt ' : ' | Trial ID ') + entry.id.slice(-8))}</p>
         <p>${escapeHtml([trialEvidence(entry, lang), trialReason(entry, lang)].filter(Boolean).join(' | '))}</p>`
           : ''

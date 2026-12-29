@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 import type { FixedMode } from '../../camera/fixedModes';
 import { pupilStatusLabel, t } from '../../clinic/copy';
@@ -118,7 +118,7 @@ export default function CameraCapturePanel({
   }, [visible, resetPreview]);
 
   function receiveSample(next: NativeFramingSample) {
-    if (!visible || (lang && !camera.observeEyes(next))) return;
+    if (!visible || (lang && !camera.hosted && !camera.observeEyes(next))) return;
     clearTimeout(expiry.current);
     const expiresIn = lang ? LIVE_PUPIL_EXPIRY_MS - (next.sampleAgeMs ?? 0) : 2000;
     expiry.current = setTimeout(resetPreview, expiresIn);
@@ -126,18 +126,41 @@ export default function CameraCapturePanel({
     setFraming(readiness.current.push(next, framingGates, !needsPupils));
   }
 
+  useLayoutEffect(() => {
+    if (!camera.hosted) return;
+    return camera.listen(receiveSample);
+  });
+
   function beginCapture() {
     if (!needsPupils || !lang) {
       onCapture();
       return;
     }
     const eyes = camera.eyeReadiness();
-    if (eyes === 'both') onCapture('both');
+    if (sourceCheck) {
+      if (eyes === 'both') onCapture('both');
+      return;
+    }
+    const selected = camera.alignment.available(performance.now());
+    if (!selected || !eyes) return;
+    const accept = () => {
+      if (mode && camera.isActive(mode) && camera.alignment.choose(selected, performance.now()))
+        onCapture(selected === 'both' ? 'both' : 'one');
+    };
+    if (eyes === 'both' || (!requireBothEyes && camera.alignment.selection === selected)) accept();
     else if (!requireBothEyes && eyes === 'one') {
-      Alert.alert(t(lang, 'trackingPartial'), t(lang, 'trackingOneEyePrompt'), [
-        { text: t(lang, 'trackingReframe'), style: 'cancel' },
-        { text: t(lang, 'trackingContinue'), onPress: () => onCapture('one') },
-      ]);
+      const side =
+        selected === 'left' ? (vi ? 'mắt trái' : 'left eye') : vi ? 'mắt phải' : 'right eye';
+      Alert.alert(
+        t(lang, 'trackingPartial'),
+        vi
+          ? 'Xác nhận đúng ' + side + ' của bạn. Chỉ đo thử tương đối bằng bên mắt này.'
+          : 'Confirm your ' + side + '. This relative trial will use only that eye.',
+        [
+          { text: t(lang, 'trackingReframe'), style: 'cancel' },
+          { text: t(lang, 'trackingContinue'), onPress: accept },
+        ],
+      );
     }
   }
 
@@ -375,7 +398,7 @@ export default function CameraCapturePanel({
           {modeName(mode, lang)} | {vi ? 'Cấu hình' : 'Requested'}
         </Text>
       )}
-      {preview}
+      {!camera.hosted && preview}
       {instruction && <Text style={styles.instruction}>{instruction}</Text>}
       {camera.stage === 'preview' && (
         <View accessibilityLiveRegion="polite">
@@ -456,7 +479,9 @@ export default function CameraCapturePanel({
               style={[
                 styles.progressBar,
                 {
-                  width: size.width * Math.min(1, camera.elapsed / duration),
+                  width: camera.hosted
+                    ? ((Math.min(1, camera.elapsed / duration) * 100 + '%') as `${number}%`)
+                    : size.width * Math.min(1, camera.elapsed / duration),
                 },
               ]}
             />

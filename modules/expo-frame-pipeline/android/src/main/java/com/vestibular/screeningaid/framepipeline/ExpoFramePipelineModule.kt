@@ -67,7 +67,8 @@ class ExpoFramePipelineModule : Module() {
 
     AsyncFunction("analyzeVideoFile") { filePath: String, expectedFps: Int,
       faceSampleCount: Int, saveDebugFrames: Boolean, faceRotationDegrees: Int? ->
-      analyzeVideoFile(filePath, expectedFps, faceSampleCount, saveDebugFrames, faceRotationDegrees)
+      analyzeVideoFile(filePath, expectedFps, faceSampleCount, saveDebugFrames, faceRotationDegrees,
+        checkFaceCount = faceRotationDegrees != null && !saveDebugFrames)
     }
 
     // Interrupt on the UI queue even while the codec occupies the module queue.
@@ -1021,7 +1022,7 @@ class ExpoFramePipelineModule : Module() {
       )
     }
     // Contour mode can select just the most prominent face. Count faces
-    // with an independent, non-contour pass for technical samples only.
+    // with an independent, non-contour pass on the same upright image.
     val counter = if (!checkFaceCount) null else try {
       FaceDetection.getClient(FaceDetectorOptions.Builder()
         .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
@@ -1068,6 +1069,7 @@ class ExpoFramePipelineModule : Module() {
           // Left/right labels are positional in the analyzed frame
           // (front-camera mirroring may swap anatomy) — ROI feasibility only.
           var otherPassCount: Int? = null
+          var conflictingFaces = false
           var hitDeg = -1
           var headPose: Map<String, Float>? = null
           var hitL = 0
@@ -1104,16 +1106,25 @@ class ExpoFramePipelineModule : Module() {
               if (cancelled()) break
               if (faces != null && faces.isNotEmpty()) {
                 if (checkFaceCount) {
-                  otherPassCount = if (counter == null) null else try {
+                  val counted = if (counter == null) null else try {
                     com.google.android.gms.tasks.Tasks.await(
                       counter.process(InputImage.fromBitmap(candidate, 0)),
                       FACE_TIMEOUT_SEC, TimeUnit.SECONDS,
-                    ).size
+                    )
                   } catch (_: Exception) {
                     null
                   }
                   if (cancelled()) break
-                  if (faces.size != 1 || otherPassCount != 1) {
+                  otherPassCount = if (faces.size > 1) faces.size else counted?.size
+                  if (faces.size == 1 && counted?.size == 1) {
+                    val a = faces.single().boundingBox
+                    val b = counted.single().boundingBox
+                    conflictingFaces = !FrameGeometry.agreeOnFace(
+                      intArrayOf(a.left, a.top, a.right, a.bottom),
+                      intArrayOf(b.left, b.top, b.right, b.bottom),
+                    )
+                  }
+                  if (faces.size != 1 || otherPassCount != 1 || conflictingFaces) {
                     attemptErrors++
                     continue
                   }
@@ -1163,7 +1174,12 @@ class ExpoFramePipelineModule : Module() {
                   "frameIndex" to s.frameIndex, "ptsUs" to s.ptsUs, "faceDetected" to false,
                   "faceBox" to null, "leftEye" to null, "rightEye" to null,
                   "rotationApplied" to null,
-                  "error" to if (attemptErrors >= rotations.size) "detection-error" else null,
+                  "independentFaceCount" to otherPassCount,
+                  "error" to when {
+                    conflictingFaces -> "face-disagreement"
+                    attemptErrors >= rotations.size -> "detection-error"
+                    else -> null
+                  },
                 ),
                 null, null,
               ),

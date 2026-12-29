@@ -2043,3 +2043,46 @@ body:has(.exam.capture-intro) {
     transform: none;
   }
 }
+
+.stage-mode {
+  display: grid;
+}
+.stage-mode > span {
+  grid-area: 1/1;
+}
+.stage-mode [aria-hidden] {
+  visibility: hidden;
+}
+.clinic .dot-wait {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-height: 35%;
+  overflow-y: auto;
+  font-size: clamp(0.78rem, 2.7vh, 1rem);
+  width: min(94%, 27rem);
+  text-align: center;
+  padding: 0.55rem 0.8rem;
+  color: #fff7e0;
+  background: #263b40;
+  border-radius: 12px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.session-camera {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 6px 14px;
+  border-radius: 14px;
+  background: #dbf5eb;
+  color: #07524b;
+  font-weight: 600;
+}
+.session-info {
+  font-size: 0.94rem;
+  line-height: 1.5;
+}

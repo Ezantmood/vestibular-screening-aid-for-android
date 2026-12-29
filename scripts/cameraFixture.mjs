@@ -30,6 +30,16 @@ export async function cameraFixture(t) {
       ctx.scale(density, density);
       const stream = c.captureStream(test.limitTo30 ? 30 : 60);
       test.streams.push(stream);
+      if (test.reportMode) {
+        // Canvas tracks in WebKit omit this field. This synthetic track
+        // declares its configured mode, without claiming sensor evidence.
+        const track = stream.getVideoTracks()[0];
+        const settings = track.getSettings.bind(track);
+        Object.defineProperty(track, 'getSettings', {
+          configurable: true,
+          value: () => ({ ...settings(), frameRate: test.limitTo30 ? 30 : 60 }),
+        });
+      }
       let n = 0,
         lastDraw = -Infinity;
       const history = [];
@@ -74,7 +84,7 @@ export async function cameraFixture(t) {
           for (const cx of [262, 378]) {
             oval(cx, 218, 36, 15, '#faf8f7');
             if (test.mode === 'lost' || (test.mode === 'one' && cx === 262)) continue;
-            const dx = -(x - 0.5) * 23,
+            const dx = -(x - 0.5) * (test.drift ? -23 : 23),
               dy = (y - 0.5) * 11;
             oval(cx + dx, 218 + dy, 11, 11, '#8f9f92');
             oval(cx + dx, 218 + dy, 6, 6, '#151924');

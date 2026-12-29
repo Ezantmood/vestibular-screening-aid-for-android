@@ -134,6 +134,12 @@ try {
     );
     const data = JSON.parse(raw);
     assert.match(data.clientBuild, /^[0-9a-f]{16}$/);
+    const { markerUpdates, marker, usableSamples } = data.previewTiming;
+    assert.ok(usableSamples > 0 && usableSamples <= data.freshAnalyses);
+    assert.ok(markerUpdates > 0 && markerUpdates <= data.freshAnalyses);
+    assert.equal(marker.count, Math.min(markerUpdates, 600));
+    assert.ok(marker.medianMs >= 0 && marker.p95Ms >= marker.medianMs && marker.p95Ms <= 400);
+    console.log('Preview markers', JSON.stringify(data.previewTiming));
     return data;
   };
   if (flag('continuous')) {

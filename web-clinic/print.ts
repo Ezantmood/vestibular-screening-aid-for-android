@@ -219,7 +219,7 @@ export async function clinicalPdf(entries: Result[], view: ChartView) {
     const map =
       s.mapping === 'checked'
         ? tx('Checked mapping', 'Ánh xạ đã kiểm tra')
-        : tx('Relative signal', 'Tín hiệu tương đối');
+        : tx('Relative trial', 'Đo thử tương đối');
     paragraph([recordedAt(s.createdAt, lang), scope(s), map].join(' | '));
     if (s.capture?.invalidReason) paragraph(retryCopy(lang, s));
     if (s.trial && s.testId === 'npc' && s.npcCm !== null)

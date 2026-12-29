@@ -1,5 +1,5 @@
 import { stimulusAt, type DisplaySample } from '../../src/clinic/assessment';
-import { protocolRows } from '../../src/clinic/rules';
+import { metricFitsMapping, protocolRows } from '../../src/clinic/rules';
 import { BATTERY, type ClinicTestId } from '../../src/clinic/types';
 
 import type { EyeMode } from '../../src/camera/landmarkFrame';
@@ -203,6 +203,7 @@ function validRows({ testId, rows, normGroup, mapping }: Result) {
       row.flag !== 'unscored' ||
       typeof row.value !== 'string' ||
       typeof row.label !== 'string' ||
+      !metricFitsMapping(row, aligned) ||
       (!required.has(row.id) && !optional.has(row.id)) ||
       row.unit !== (required.get(row.id) ?? optional.get(row.id)) ||
       row.source !==
@@ -395,6 +396,7 @@ export function webTrial(r: Result) {
     !c ||
     !r.calibration ||
     ![9, 14].includes(r.calibration.points) ||
+    (r.mapping === 'checked' && (r.calibration.points !== 14 || r.mode !== 'both')) ||
     !Number.isFinite(Date.parse(r.createdAt)) ||
     r.durationMs !== RECORD_MS ||
     r.quality !== 'RECORDED' ||

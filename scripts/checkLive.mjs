@@ -22,7 +22,7 @@ import {
 for (const option of process.argv.slice(2)) {
   assert.match(
     option,
-    /^--(model|offline|full|npc|30fps|replay|failed-retake|clock-jump|wrong-frame|freeze-end|lost-countdown|load|heavy-load|sustained|preflight|webkit)$/,
+    /^--(model|offline|full|relative|npc|30fps|replay|failed-retake|clock-jump|wrong-frame|freeze-end|lost-countdown|load|heavy-load|sustained|preflight|webkit)$/,
     'This fixture only checks rejection and recovery. It cannot certify a successful live take. Use test:camera-pace to test cadence.',
   );
 }
@@ -35,7 +35,7 @@ assert.ok(
 const flag = (name) => process.argv.includes('--' + name);
 const actualModel = flag('model'),
   offline = flag('offline'),
-  full = flag('full'),
+  full = flag('full') || flag('relative'),
   npc = flag('npc');
 const workers = flag('heavy-load') ? 4 : flag('load') ? 2 : 0;
 if (offline && !actualModel) throw Error('Offline checks must use the unmodified model');
@@ -91,6 +91,7 @@ try {
     { hd: actualModel, low: flag('30fps') },
   );
   if (flag('wrong-frame')) await installReplyFault(t);
+  if (full) await page.evaluate(() => (window.fixtureCamera.reportMode = true));
   await setInput(t, 'eye');
   await click('start');
   const hint = async (text) => get('hint').filter({ hasText: text }).waitFor({ timeout: 12000 });
@@ -156,8 +157,37 @@ try {
   }
   await tapWhenReady(t, 'calibrate');
   await get('alignment').waitFor();
+  if (flag('relative')) {
+    await page.waitForFunction(
+      () => document.querySelector('.timer')?.textContent === '10/14',
+      null,
+      { timeout: 60000 },
+    );
+    await page.evaluate(() => (window.fixtureCamera.drift = true));
+    await get('check-summary').waitFor({ timeout: 40000 });
+    await setInput(t, 'lost');
+    await page.waitForTimeout(1600);
+    assert.equal(await get('allow-relative').isChecked(), false);
+    assert.ok(await get('allow-relative').isDisabled());
+    assert.ok(await get('begin-live').isDisabled());
+    await page.evaluate(() => (window.fixtureCamera.drift = false));
+    await setInput(t, 'eye');
+    await page.waitForSelector('[data-testid=allow-relative]:enabled');
+    assert.ok(await get('begin-live').isDisabled());
+    assert.equal(await get('lab-result').count(), 0);
+    console.log(
+      'Rejected a drifting fit and rechecked eyes before offering an explicit relative trial',
+    );
+  }
   if (flag('clock-jump')) await interruptClock(t, -2000);
-  else if (flag('wrong-frame') || flag('lost-countdown') || flag('freeze-end')) {
+  else if (flag('lost-countdown')) {
+    await setInput(t, 'lost');
+    await get('eye-recovery').waitFor();
+    await page.waitForTimeout(4100);
+    assert.equal(await stopped(t), false);
+    await click('cancel');
+    await get('start').waitFor();
+  } else if (flag('wrong-frame') || flag('freeze-end')) {
     if (flag('wrong-frame'))
       await page.evaluate(() => {
         window.fixtureCamera.fault = 'time';
@@ -167,7 +197,7 @@ try {
         ['8/9', '13/14'].includes(document.querySelector('.stage .timer')?.innerText),
       );
       await setInput(t, 'frozen');
-    } else await setInput(t, 'lost');
+    }
     await get('camera-error').waitFor({ timeout: 14000 });
     assert.match(
       await get('camera-error').innerText(),
@@ -236,6 +266,15 @@ try {
       (await window.fixtureCamera.cases.run(null)).sessions[0].id.slice(-8),
     );
     assert.ok(code);
+    if (flag('relative')) {
+      const entry = await page.evaluate(
+        async () => (await window.fixtureCamera.cases.run(null)).sessions[0],
+      );
+      assert.equal(entry.mapping, 'relative');
+      assert.ok(entry.trial);
+      assert.ok(entry.rows.every((r) => r.flag === 'unscored' && r.source !== 'screen'));
+      assert.match(await page.locator('button.entry').first().innerText(), /Relative trial/);
+    }
     assert.ok(!(await page.locator('body').ariaSnapshot()).includes(code));
     await get('history-filter').selectOption('anonymous');
     await t.fill('history-search', 'zzzzzzzz');
@@ -247,6 +286,7 @@ try {
     await page.locator('button.entry').first().click();
     await get('lab-result').waitFor();
     await click('result-details');
+    if (flag('relative')) assert.match(await get('result-facts').innerText(), /Relative trial/);
     assert.match(await get('rate-result').innerText(), /Trial .*FPS/);
     assert.ok(!(await page.locator('body').ariaSnapshot()).toLowerCase().includes(code));
     await page.keyboard.press('Escape');

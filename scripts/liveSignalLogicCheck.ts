@@ -1,4 +1,15 @@
 import assert from './assert';
+import { PreviewMarkers } from '../web-clinic/capture/previewMarkers';
+import {
+  CHECK_INDICES,
+  canReuse,
+  directSamples,
+  validateQuickCheck,
+  withinSession,
+  assessDot,
+  permitsSessionTake,
+} from '../src/eyetracking/calibration/session';
+import { percentileValue } from '../src/eyetracking/pupil/detectors';
 import { formatMetric } from '../src/clinic/rules';
 import { hasPursuitWindow, longestPursuitIntervalMs } from '../src/clinic/protocols';
 import { BATTERY, type ClinicTestId } from '../src/clinic/types';
@@ -62,6 +73,145 @@ const check = checkFixations(takes, context, 'both');
 assert.equal(short.failedPoints, 0);
 assert.equal(short.valid, false);
 assert.equal(check.valid, true);
+const mapEvidence = check.result!;
+const quick = CHECK_INDICES.map((index) => takes[index]);
+const instant = mapEvidence.createdAtMs + 1;
+const fingerprint = JSON.stringify(mapEvidence);
+// Shift only the held-out boxes, enough to bias an all-dot median.
+// Neither the stored reference nor the fitted predictions may move.
+for (const validationX of [90, 110]) {
+  const jittered = takes.map((take, i) => ({
+    ...take,
+    samples: take.samples.map((s) => ({
+      ...s,
+      face: { ...s.face!, x: i < 9 ? 96 + i : validationX },
+    })),
+  }));
+  const isolated = checkFixations(jittered, context, 'both');
+  assert.ok(isolated.valid);
+  for (const side of ['left', 'right'] as const) {
+    assert.equal(isolated.result!.models[side]!.referenceRoi.x, 100);
+    assert.equal(
+      JSON.stringify(isolated.result!.models[side]),
+      JSON.stringify(mapEvidence.models[side]),
+    );
+  }
+}
+assert.ok(
+  !canReuse(
+    Object.assign({}, mapEvidence, { modelVersion: 'target-cv-ridge-v1' }),
+    context,
+    instant,
+  ),
+);
+assert.ok(validateQuickCheck(mapEvidence, context, quick, instant));
+assert.ok(permitsSessionTake(context, context, mapEvidence.createdAtMs, mapEvidence, instant));
+assert.ok(!permitsSessionTake(context, context, mapEvidence.createdAtMs + 1, mapEvidence, instant));
+assert.ok(
+  !permitsSessionTake(
+    { ...context, cameraId: 'other' },
+    context,
+    mapEvidence.createdAtMs,
+    null,
+    instant,
+  ),
+);
+assert.ok(!permitsSessionTake(context, context, instant - 900_000, null, instant));
+for (const cut of [0, 34, 72]) {
+  const clipped = {
+    ...takes[0],
+    samples: takes[0].samples.map((s) =>
+      s.eyeSide === 'left' && s.frameIndex >= cut && s.frameIndex < cut + 48
+        ? { ...s, x: null }
+        : s,
+    ),
+  };
+  assert.equal(assessDot(clipped, ['left', 'right']), 'retry');
+  assert.equal(assessDot(clipped, ['right']), 'complete');
+}
+assert.equal(JSON.stringify(mapEvidence), fingerprint);
+assert.equal(withinSession(0, 890_000), true);
+for (const t of [-1, 890_001, NaN, Infinity]) assert.equal(withinSession(0, t), false);
+assert.equal(canReuse(mapEvidence, context, instant + 900_000), false);
+for (const modified of [
+  { cameraId: 'changed' },
+  { viewportWidth: 720 },
+  { fps: 25 },
+  { faceRotationDegrees: 90 },
+])
+  assert.equal(validateQuickCheck(mapEvidence, { ...context, ...modified }, quick, instant), false);
+for (const changed of [
+  quick.slice(0, 1),
+  [quick[0], quick[1], quick[1]],
+  [quick[0], { ...quick[1], recordStartNativeUs: quick[0].recordEndNativeUs }, quick[2]],
+  [quick[0], quick[1], { ...quick[2], samples: quick[1].samples }],
+  [
+    quick[0],
+    quick[1],
+    { ...quick[2], samples: quick[2].samples.filter((s) => s.eyeSide === 'left') },
+  ],
+  [
+    quick[0],
+    quick[1],
+    { ...quick[2], samples: quick[2].samples.map((s) => ({ ...s, estimated: true })) },
+  ],
+  [
+    quick[0],
+    quick[1],
+    { ...quick[2], samples: quick[2].samples.map((s) => ({ ...s, decodedPtsUs: 0 })) },
+  ],
+  [quick[0], quick[1], { ...quick[2], samples: quick[2].samples.map((s) => ({ ...s, x: 0.5 })) }],
+])
+  assert.equal(validateQuickCheck(mapEvidence, context, changed, instant), false);
+assert.equal(
+  directSamples({ ...takes[0], samples: takes[0].samples.slice().reverse() }, 'right').length,
+  0,
+);
+// Compare exact luminances, including fractional blur values sharing a bin.
+for (const n of [0, 1, 99, 2000, 3729]) {
+  const values = Float64Array.from({ length: n }, (_, i) =>
+    i % 3 ? ((i * 1237) % 2296) / 9 : 255,
+  );
+  const sorted = values.slice().sort();
+  for (const q of [-1, 0, 0.01, 0.04, 0.15, 0.855, 1, 2]) {
+    assert.equal(
+      percentileValue(values, q),
+      n ? sorted[Math.max(0, Math.min(n - 1, Math.floor(q * n)))] : 0,
+    );
+  }
+}
+const marks = new PreviewMarkers();
+const normal = takes[4].samples[0];
+const preview = (
+  t: number,
+  x: number | null,
+  confidence = 0.92,
+  eyeSide: 'left' | 'right' = 'left',
+) =>
+  marks.read(
+    { ...normal, x, y: 0.5, eyeSide, confidence, frameIndex: t, decodedPtsUs: t * 16_000 },
+    400,
+    400,
+    false,
+  );
+let jitter = 0;
+for (let i = 0; i < 20; i++) {
+  const p = preview(i, i % 2 ? 0.505 : 0.495)!;
+  jitter += Math.abs(p.x * 400 - 150);
+  assert.equal(preview(i, 0.8, 0.9, 'right')?.x, 0.45);
+}
+assert.ok(jitter / 20 < 0.25);
+assert.equal(preview(20, 0.9)?.x, 0.475);
+assert.equal(preview(21, 0.1)?.x, 0.275);
+assert.equal(preview(22, 0.9, 0.5), null);
+assert.equal(preview(23, 0.9, 0.5)?.x, 0.475);
+assert.equal(preview(24, null), null);
+assert.equal(preview(25, 0.6)?.x, 0.4);
+assert.equal(preview(26, 0.55, 0.2), null);
+assert.equal(preview(73, 0.3, 0.55)?.x, 0.325);
+assert.equal(preview(74, 0.8, 0.55, 'right')?.x, 0.45);
+assert.equal(preview(74, 0.8, 0.55, 'right'), null);
+assert.equal(JSON.stringify(mapEvidence), fingerprint);
 const mapper = mapperFor(check, context, true);
 assert.ok(mapper);
 assert.throws(() => mapperFor(short, context, true));

@@ -123,19 +123,50 @@ export function trialModes(cameras: Camera2ProbeResult[]): FixedMode[] {
   return modes.sort((a, b) => rank(a) - rank(b));
 }
 
+/** Compare the actual native report both at open and after the recorder has been reconfigured. */
+export function matchesPreview(
+  report: {
+    sessionState: string;
+    previewActive: boolean;
+    error: string | null;
+    cameraId: string;
+    lensFacing: string;
+    width: number;
+    height: number;
+    fpsMin: number;
+    fpsMax: number;
+  },
+  selected: FixedMode,
+) {
+  return (
+    report.sessionState === 'CONFIGURED' &&
+    report.previewActive &&
+    report.error === null &&
+    report.cameraId === selected.cameraId &&
+    report.lensFacing === selected.lensFacing &&
+    report.width === selected.width &&
+    report.height === selected.height &&
+    report.fpsMin === selected.fpsMin &&
+    report.fpsMax === selected.fpsMax
+  );
+}
+
 /** Match the camera used for calibration even if enumeration order or labels change. */
+export function sameMode(mode: FixedMode | undefined | null, selected: FixedMode) {
+  return (
+    !!mode &&
+    mode.cameraId === selected.cameraId &&
+    mode.lensFacing === selected.lensFacing &&
+    mode.sensorOrientation === selected.sensorOrientation &&
+    mode.width === selected.width &&
+    mode.height === selected.height &&
+    mode.fpsMin === selected.fpsMin &&
+    mode.fpsMax === selected.fpsMax
+  );
+}
 export function alignedTrialModes(probe: Camera2ProbeResult[], selected?: FixedMode): FixedMode[] {
   if (!selected) return [];
   return trialModes(probe)
-    .filter(
-      (mode) =>
-        mode.cameraId === selected.cameraId &&
-        mode.lensFacing === selected.lensFacing &&
-        mode.sensorOrientation === selected.sensorOrientation &&
-        mode.width === selected.width &&
-        mode.height === selected.height &&
-        mode.fpsMin === selected.fpsMin &&
-        mode.fpsMax === selected.fpsMax,
-    )
+    .filter((mode) => sameMode(mode, selected))
     .slice(0, 1);
 }

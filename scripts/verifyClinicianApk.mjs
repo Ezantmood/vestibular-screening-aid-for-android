@@ -62,11 +62,11 @@ assert.ok(
   'Current JS coordinate contract missing',
 );
 assert.ok(
-  measurementBundle.includes(Buffer.from('batch3-20261228-source-timing-v16')),
+  measurementBundle.includes(Buffer.from('batch3-20261229-session-alignment-v17')),
   'Current diagnostic build missing',
 );
 assert.ok(
-  measurementBundle.includes(Buffer.from('target-cv-ridge-v1')),
+  measurementBundle.includes(Buffer.from('target-cv-ridge-v2')),
   'Current calibration model contract missing',
 );
 assert.ok(

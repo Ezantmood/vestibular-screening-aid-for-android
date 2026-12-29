@@ -27,17 +27,29 @@ const tests = [
 ];
 const hint = async (text) => get('hint').filter({ hasText: text }).waitFor({ timeout: 17000 });
 async function setupCamera() {
+  await page.evaluate(() => (window.fixtureCamera.reportMode = true));
   await setInput(t, 'eye');
   await click('start');
   await hint('Tracking');
   await get('eye-confirm').check();
+  // This suite exercises fresh alignment and manual camera close on each take.
+  await click('alignment-options');
+  await get('full-check').uncheck();
+  await click('confirm-alignment');
 }
 async function interruptLastCountdown() {
   await get('check-summary').waitFor({ timeout: 65000 });
   if (await get('allow-relative').count()) await get('allow-relative').check();
   await tapWhenReady(t, 'begin-live');
   await setInput(t, 'lost');
-  await get('camera-error').filter({ hasText: 'lost during the countdown' }).waitFor();
+  await get('retry-start').waitFor();
+  assert.equal(await stopped(t), false);
+  assert.ok(await get('begin-live').isDisabled());
+  await setInput(t, 'eye');
+  await hint('Tracking');
+  assert.equal(await get('alignment').count(), 0);
+  await click('close-camera');
+  await get('start').waitFor();
   assert.ok(await stopped(t));
   assert.equal(await get('lab-result').count(), 0);
   assert.equal(await get('save-pdf').count(), 0);
@@ -129,11 +141,21 @@ try {
   await setupCamera();
   await tapWhenReady(t, 'calibrate');
   await setInput(t, 'lost');
-  await get('camera-error').filter({ hasText: 'did not stabilise' }).waitFor({ timeout: 12000 });
+  await get('eye-recovery').waitFor({ timeout: 12000 });
+  await page.waitForTimeout(4100);
+  assert.equal(await stopped(t), false);
+  assert.equal(await page.locator('.timer').innerText(), '1/9');
+  await setInput(t, 'eye');
+  await page.waitForFunction(() => document.querySelector('.timer')?.textContent === '2/9');
+  await click('cancel');
+  await get('start').waitFor();
   assert.ok(await stopped(t));
   assert.equal(await get('lab-result').count(), 0);
   assert.equal(await get('begin-live').count(), 0);
-  console.log(t.name, 'Persistent tracking loss stopped alignment without a result.');
+  console.log(
+    t.name,
+    'Alignment resumed at the same dot after persistent loss. Manual cancel discarded the take.',
+  );
   await setupCamera();
   await tapWhenReady(t, 'calibrate');
   await get('alignment').waitFor();

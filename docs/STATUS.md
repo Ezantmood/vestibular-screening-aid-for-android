@@ -2,14 +2,14 @@
 
 ## Android and browser review
 
-The 0.5.2 trial build retains a browser target of 120 received
+The 0.6.0 trial build retains a browser target of 120 received
 frames per second. Keep the original Android FR-17 target (240 fps) separate.
 Neither configured frame rates nor simulation prove camera performance.
 Use fictional records or anonymous camera trials only.
 Phases 09 and 10 remain open. See the [hospital evaluation plan](ROADMAP.md#hospital-evaluation)
 for the evidence and review needed before any patient use.
 
-Version 0.5.2 keeps independent capture checks and enables unscored, real-camera
+Version 0.6.0 keeps independent capture checks and enables unscored, real-camera
 trials on Web and Android when FPS is low or the source is unverified. Both use
 teal controls and Be Vietnam Pro. Web places record lookup and anonymous trials
 first. Live and replay eye markers share a light teal outline. Trial results
@@ -18,6 +18,21 @@ cannot be promoted by relabelling its rate. Simulation is for development only.
 A locked chart can still be retried without deleting the vault.
 Missing encryption keys and invalid collections block updates. The manifest
 excludes overlay, external storage and microphone permissions.
+
+**Session alignment.** A two-eye battery uses nine fitting and five held-out
+targets when the source is identifiable. The shorter nine-dot path cannot
+provide screen coordinates. A missed stationary dot waits for fresh, stable
+observations of the same eye(s), then repeats that hold. Completed dots
+stay in memory. Never splice interrupted clips or pause a moving stimulus
+to fill a gap. Allow an explicit relative trial only with a live, stable
+signal. Withhold scores and screen metrics in that mode.
+
+Keep the camera open between tests without recording. Check three positions
+before a new test or retake. They may reject a map but cannot refit it or
+extend its 15 minutes from the first alignment. Require enough time for the
+entire recording, the same source, session, orientation, eye selection, model
+and target area. Stop on background, cancellation, unsafe timing or multiple
+faces. Closing the camera discards the active mapping. Saved trials are separate.
 
 UI phases 1–3 are approved. The independent simulation keeps the
 sample profile visible at setup and review. Select a full, interrupted or
@@ -166,8 +181,9 @@ park inference. Only an actual matched eye response counts as an analysis.
 The vision worker accepts only the three packaged asset URLs during loading
 and rejects fetches once ready, including the runtime's periodic log request.
 
-Before each alignment hold the tracker can wait up to three extra seconds for
-stability. The hold itself stays continuous. Only the verified path needs 60 fresh
+Before each alignment hold the tracker waits for at least four fresh samples
+over 350 ms. A missed hold can restart at the same dot until the session
+expires. Each accepted hold stays continuous. Only the verified path needs 60 fresh
 analyses in the preceding two seconds at the tap and again after the countdown.
 A trial may start below that rate with stable eyes. Keep each recording at ten
 seconds. A display gap over 100 ms or clock drift over 100 ms invalidates
@@ -182,7 +198,7 @@ A missing position or gap over 45 ms splits the trace. The verified path
 checks continuity before starting. Both paths check the actual recording
 independently and withhold metrics on fragmented signals.
 
-**WebKit remains below the acceptance criteria.** On the M1 with competing
+**Earlier WebKit runs missed the acceptance criteria.** On the M1 with competing
 work, an input-only interval was followed by a 1,122 ms detector round trip
 even though inference itself never exceeded 78 ms in that window. After
 checking the channel while idle, three runs resumed in 227, 88 and 59 ms,
@@ -260,6 +276,12 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 - `npm run test:live -- --model --offline` checks the real model on a drawn
   source. Run separately with `--full`, `--npc`, or `--failed-retake`.
   The drawing may complete an experimental run and never establishes hardware performance.
+- `npm run test:session -- --stress --desktop` checks losses before and during
+  holds, one full battery and a retake. Repeat with `--mobile`, `--webkit`,
+  `--drift` and separately `--skip-loss --stall`. `npm run test:android-alignment`
+  runs the Android screens with a synthetic recorder. Use `-- --stress`,
+  `-- --record` and `-- --conflict` separately for loss, motion and a second
+  face seen only after capture.
 - `npm run test:live-set` covers all six camera trials, clock changes, eye
   choice, multiple faces, wake locks, history, trial and verified fixture PDFs,
   and a separate 125 Hz mathematical draft. Add `-- --recover` to lose tracking
@@ -273,7 +295,7 @@ Use Playwright Chromium and WebKit with synthetic inputs only:
 
 ## Android clinician build
 
-**0.5.2, code 27.** Android 13+ ARM64 only. The clinician build uses the
+**0.6.0, code 28.** Android 13+ ARM64 only. The clinician build uses the
 0.4.2 signing lineage with a proof of rotation from 0.4.1. A physical, data-preserving
 upgrade still needs owner confirmation. Use only fictional records. From Settings open
 **Camera check**. The front camera may align eyes. To test a Redmi Note 13 Pro
@@ -309,18 +331,18 @@ with readable notes and dates, excluded from metrics, comparisons and PDFs.
 - A saved attempt has an independent ID. A retake cannot overwrite its note.
   Automatic measurements require adequate signal and timestamps. NPC requires
   simultaneous tracking of both eyes and a manual 0–40 cm reading.
-- Before each test, the normal flow records nine points and saves an observation
-  summary. The optional full calibration runs the unchanged fit and independent
-  checks. Only a valid mapping for the same camera and viewport can be used.
-  Missing values are shown as unavailable. The technical replay tools remain
-  separate from routine recordings.
+- For a single trial, nine dots record an observation summary. Full alignment
+  is optional for a single test and the default for a two-eye battery. A native
+  preview survives screen changes and requires at least three fresh samples
+  spanning 250 ms after interruptions. Each dot is decoded and discarded
+  before advancing. Explicitly stop the camera to end the session.
 - All six tests use the same 9:16 framing as calibration. Face alignment and
   pupil tracking have separate indicators. One-eye recording requires explicit
   confirmation in the six-test set. Before recording, the app checks that the
   accepted eye signal is still current. Admins can review counts and gaps for
   framing, countdown and recording within the current attempt.
-- When calibrated metrics are unavailable, recorded eye signals can produce
-  labeled relative metrics and timing estimates. The six-test summary opens
+- A chosen relative trial can produce labeled relative metrics and timing
+  estimates. A failed calibrated recording never switches modes on its own. The six-test summary opens
   after the last test and supports retaking a test and exporting the set.
 - Clinical recordings use the front camera and report measured encoded FPS. The
   Redmi front mode is nominally 120 fps. Earlier hardware probing found a
@@ -339,6 +361,14 @@ with readable notes and dates, excluded from metrics, comparisons and PDFs.
 
 ## Evidence and next acceptance
 
+Run `npm run eyes:lab` for a standalone, offline comparison of manually
+marked eye crops. Use only separately consented samples. Keep originals
+outside Git. `node scripts/compareEyes.mjs` also checks 600 synthetic crops.
+For comparison with [LPW](https://doi.org/10.18419/DARUS-3237), pass paired
+video and label files locally under the dataset's noncommercial terms.
+Headset images and simulations do not establish webcam accuracy. The
+experimental detectors remain outside both apps pending independent labels.
+
 The technical calibration history remains in [Batch 3 validation](BATCH3_VALIDATION.md)
 and the [previous release](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.2.14-beta.1).
 No new physical calibration or eye accuracy measurement is implied by computer
@@ -348,7 +378,7 @@ full protocol and normative data. NPC distance uses a ruler reading, with
 automatic candidate timing for break and recovery.
 
 On the Redmi, the owner must first verify a data-preserving upgrade of the
-[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.2-beta.1).
+[clinician APK](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.6.0-beta.1).
 Do not uninstall to resolve a signature or vault error. Stop on any evidence
 of record loss. Confirm the technical camera behavior, local cleanup after
 backgrounding, large text and TalkBack. The independent source, Web reception,

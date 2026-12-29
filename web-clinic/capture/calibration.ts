@@ -1,3 +1,8 @@
+import {
+  directSamples,
+  enoughSpan,
+  withinSession,
+} from '../../src/eyetracking/calibration/session';
 import { CALIBRATION_TARGETS } from '../../src/eyetracking/calibration/protocol';
 import {
   fitCalibration,
@@ -115,6 +120,7 @@ export function checkFixations(
   takes: CalibrationTake[],
   context: CalibrationContext,
   mode: EyeMode,
+  createdAtMs = Date.now(),
 ): Check {
   const now = Date.now();
   const full = takes.length === CALIBRATION_TARGETS.length;
@@ -129,25 +135,12 @@ export function checkFixations(
         take.recordStartNativeUs - take.presentedJsUs < CALIBRATION_POLICY.settleUs ||
         take.recordEndNativeUs > take.releasedJsUs ||
         sides.some((side) => {
-          const good = take.samples.filter(
-            (s) =>
-              s.eyeSide === side &&
-              s.x !== null &&
-              s.y !== null &&
-              !s.estimated &&
-              s.confidence >= CALIBRATION_POLICY.minConfidence &&
-              s.decodedPtsUs !== null,
-          );
-          return (
-            good.length < 3 ||
-            good[good.length - 1].decodedPtsUs! - good[0].decodedPtsUs! <
-              CALIBRATION_POLICY.minSpanUs
-          );
+          return !enoughSpan(directSamples(take, side), 3);
         }),
     ).length + Math.max(0, 9 - takes.length);
   const result =
     full && mode === 'both'
-      ? fitCalibration({ id: crypto.randomUUID(), createdAtMs: now, context, takes })
+      ? fitCalibration({ id: crypto.randomUUID(), createdAtMs, context, takes })
       : undefined;
   const valid = !!result && calibrationUsable(result, context, now);
   const issues = result?.reasons.join(' ') ?? '';
@@ -169,7 +162,7 @@ export function checkFixations(
     reason,
     failedPoints,
     observation: {
-      recordedAt: new Date(now).toISOString(),
+      recordedAt: new Date(createdAtMs).toISOString(),
       points: takes.length,
       frames: takes.reduce((sum, t) => sum + t.samples.length / sides.length, 0),
     },
@@ -187,7 +180,7 @@ export function mapperFor(
     !sameCalibrationContext(context, check.context) ||
     !Number.isFinite(age) ||
     age < 0 ||
-    age > CALIBRATION_POLICY.maxAgeMs
+    !withinSession(Date.parse(check.observation.recordedAt), time)
   )
     throw Error('Calibration context changed');
   if (!checked) return null;

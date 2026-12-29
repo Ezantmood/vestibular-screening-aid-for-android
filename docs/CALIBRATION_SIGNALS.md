@@ -94,9 +94,14 @@ P4 tracking and stores artifacts through the camera/storage seams.
   V1–v10 models cannot activate; replay must re-decode pixels and fit a new v11
   model. Existing model family selection and every mapping/frame-error gate stay
   unchanged. Neither detector SUCCESS nor an ellipse overlay is ground truth.
-- Model contract `target-cv-ridge-v1` selects affine, affine-ridge or quadratic-ridge
-  using leave-one-target-out CV on the nine fit medians only. Each fold recomputes
-  its own centering/scaling; λ is one of 0.001/0.01/0.1/1 for ridge candidates.
+- Model contract `target-cv-ridge-v2` selects affine, affine-ridge or quadratic-ridge
+  using leave-one-target-out CV on the nine fit medians only. Only fitting
+  observations can set the face reference and orientation. Check both the
+  fitting subset and the full collection for movement and sufficient spread.
+  The five validation positions can veto the map. They cannot move its
+  reference. Keep earlier results, but do not activate a v1 map in a new session.
+  Each fold recomputes its own centering and scaling. Ridge candidates use
+  λ values of 0.001, 0.01, 0.1 and 1.
   Prefer affine unless a more complex model improves CV by at least 10%. Five
   held-out targets never tune/select a model; a failed check cannot trigger
   shopping for another candidate. Fits use Householder QR with augmented ridge

@@ -174,6 +174,7 @@ export type Status = {
   pursuitReady: boolean;
   paceProgress: number;
   sameImages: number;
+  previewStats?: ReturnType<LiveStream['previewStats']>;
 };
 export type Selection = { mode: EyeMode; inputMirrored: boolean };
 type Position = { x: number; y: number; time: number };
@@ -225,11 +226,126 @@ export class LiveStream {
   private initialOffset = 0;
   private index = 0;
   private stableSince = 0;
+  private lastReady = -Infinity;
+  gapSinceReady(now: number) {
+    return now - this.lastReady;
+  }
   private stableCount = 0;
   private previous: Position | null = null;
   private lastTime = -1;
   private repeatedImages = 0;
   private collecting = false;
+  private sessionLocked = false;
+  private alignmentActive = false;
+  private lastPaintedIndex = -1;
+  private usableSamples = 0;
+  private readonly markerDelay: number[] = [];
+  private lostAt: number | null = null;
+  private readonly recoveryDelay: number[] = [];
+  private repeatedHolds = 0;
+  private markerUpdates = 0;
+  private readonly dotDurations: number[] = [];
+  // Includes settling, interruptions and all retries of this position.
+  noteCompletedDot(started: number, now: number) {
+    if (!this.alignmentActive || !Number.isFinite(now - started) || now < started) return;
+    if (this.dotDurations.length >= 120) this.dotDurations.shift();
+    this.dotDurations.push(now - started);
+  }
+
+  // Bounded, anonymous preview statistics. Paint means the marker was
+  // submitted to the DOM, not a camera exposure or a display timestamp.
+  noteMarker(frameIndex: number, now: number) {
+    const item = this.recent;
+    if (
+      !item ||
+      frameIndex !== item.frameIndex ||
+      this.lastPaintedIndex >= frameIndex ||
+      now < item.receivedMs ||
+      now - item.receivedMs > STALE_ANALYSIS_MS
+    )
+      return;
+    this.lastPaintedIndex = frameIndex;
+    this.markerUpdates++;
+    if (this.markerDelay.length >= 600) this.markerDelay.shift();
+    this.markerDelay.push(now - item.receivedMs);
+  }
+  private markerListener?: (item: Visit | null) => void;
+  watchMarkers(listener: (item: Visit | null) => void) {
+    this.markerListener = listener;
+    listener(this.markerFrame(performance.now()));
+    return () => {
+      if (this.markerListener === listener) this.markerListener = undefined;
+    };
+  }
+  private markerFrame(now: number) {
+    const current = this.recent;
+    return current && now - current.receivedMs <= STALE_ANALYSIS_MS ? current : null;
+  }
+  alignmentStarted() {
+    this.sessionLocked = true;
+    this.alignmentActive = true;
+    this.collecting = true;
+  }
+  alignmentEnded() {
+    this.alignmentActive = false;
+    this.collecting = false;
+    this.lostAt = null;
+  }
+  retryDot() {
+    this.repeatedHolds++;
+    this.forgetCue();
+  }
+  private forgetCue() {
+    this.releaseLatest();
+    this.resetIndex = this.index;
+    this.stableCount = 0;
+    this.lastReady = -Infinity;
+    this.previous = null;
+    this.recent = null;
+    this.markerListener?.(null);
+  }
+  nextAttempt(pursuit: boolean) {
+    if (this.signal.aborted || this.window || !this.feed?.connected() || !this.clockOK())
+      throw timeout();
+    this.ending = false;
+    this.alignmentEnded();
+    this.pursuit = pursuit ? new PursuitReadiness() : undefined;
+    this.select(this.selection);
+    this.lastAnalysis = this.lastSeen = performance.now();
+  }
+  // Detach the tape at the fixed end. Later frames cannot be appended.
+  // Await only the two possible in-flight jobs in this interval, never a skipped frame.
+  async finishDot(stoppedAt: number) {
+    if (!this.window || this.window.measuring) throw timeout();
+    const tape = this.end(stoppedAt);
+    const limit = stoppedAt + Math.min(STALE_ANALYSIS_MS, 120);
+    const inFlight = () =>
+      [this.pending, this.admitted?.item].some((v) => v && tape.frames.includes(v));
+    while (!this.signal.aborted && inFlight() && performance.now() < limit)
+      await new Promise((resolve) => setTimeout(resolve, 4));
+    if (this.signal.aborted || !this.clockOK()) throw timeout();
+    // Do not admit a late reply as fresh evidence for the next dot.
+    this.forgetCue();
+    return tape;
+  }
+  previewStats() {
+    const summary = (times: number[]) => {
+      const sorted = [...times].sort((a, b) => a - b);
+      return {
+        count: times.length,
+        medianMs: sorted[Math.ceil(times.length * 0.5) - 1] ?? null,
+        p95Ms: sorted[Math.ceil(times.length * 0.95) - 1] ?? null,
+      };
+    };
+    return {
+      usableSamples: this.usableSamples,
+      markerUpdates: this.markerUpdates,
+      marker: summary(this.markerDelay),
+      completedDots: summary(this.dotDurations),
+      recovery: summary(this.recoveryDelay),
+      repeatedHolds: this.repeatedHolds,
+    };
+  }
   private readonly preflight = new Preflight();
   private rateWatch?: ReturnType<typeof setInterval>;
   private readonly previewMeter = new FrameRateMeter();
@@ -291,6 +407,7 @@ export class LiveStream {
     this.feed = null;
     this.worker = null;
     this.recent = null;
+    this.markerListener?.(null);
     this.pending = null;
     this.admitted = null;
     this.window = null;
@@ -300,7 +417,7 @@ export class LiveStream {
     this.close();
     this.failed(reason);
   }
-  private clockOK() {
+  clockOK() {
     if (!clocksAgree(this.initialOffset, clockOffset())) this.fail('clock');
     return !this.signal.aborted;
   }
@@ -469,7 +586,9 @@ export class LiveStream {
     this.preflight.reset();
     if (this.pursuit) this.pursuit = new PursuitReadiness();
     this.stableCount = 0;
+    this.lastReady = -Infinity;
     this.recent = null;
+    this.markerListener?.(null);
     this.previous = null;
   }
   private receive(frame: BrowserFrame) {
@@ -728,7 +847,11 @@ export class LiveStream {
     }
   }
   private accept(item: Visit, raw: FrameResult, repeated: boolean, cost?: StageTime) {
-    if (item.frameIndex < this.resetIndex) return;
+    if (item.frameIndex < this.resetIndex) {
+      if (raw.hint === 'ORDER' && this.sessionLocked) this.fail('identity');
+      if (raw.hint === 'MULTIPLE' && (this.collecting || this.sessionLocked)) this.fail('multiple');
+      return;
+    }
     const { mode, inputMirrored } = this.selection;
     const frame = selectEyes(raw, mode, inputMirrored);
     const time = item.receivedMs;
@@ -740,7 +863,11 @@ export class LiveStream {
       if (previous && time - previous.time < 200 && dx > 0.045) frame.hint = 'MOVING';
       this.previous = { ...frame.centre, time };
     }
-    if (frame.hint === 'MULTIPLE' && this.collecting) {
+    if (frame.hint === 'ORDER' && this.sessionLocked) {
+      this.fail('identity');
+      return;
+    }
+    if (frame.hint === 'MULTIPLE' && (this.collecting || this.sessionLocked)) {
       this.fail('multiple');
       return;
     }
@@ -776,8 +903,19 @@ export class LiveStream {
     if (frame.hint === 'READY') {
       if (this.stableCount === 0) this.stableSince = time;
       this.stableCount++;
+      this.lastReady = time;
     }
     this.recent = item;
+    this.markerListener?.(item);
+    if (frame.hint === 'READY' && fresh) this.usableSamples++;
+    if (this.alignmentActive) {
+      if (frame.hint !== 'READY') this.lostAt ??= time;
+      else if (this.lostAt !== null && this.stableCount >= 4 && time - this.stableSince >= 350) {
+        if (this.recoveryDelay.length >= 60) this.recoveryDelay.shift();
+        this.recoveryDelay.push(this.lastAnalysis - this.stableSince);
+        this.lostAt = null;
+      }
+    }
   }
   tracking(
     now = performance.now(),
@@ -792,7 +930,7 @@ export class LiveStream {
       pursuitReady: this.pursuit?.ready(now) ?? true,
     };
   }
-  status(): Status {
+  status(includeTiming = false): Status {
     const now = performance.now();
     const measured = this.previewMeter.report(this.path, this.configured, now, this.repeatedImages);
     return {
@@ -806,6 +944,7 @@ export class LiveStream {
       paceProgress: this.pace.progress(now),
       analysed: this.analysed,
       sameImages: this.repeatedImages,
+      previewStats: includeTiming ? this.previewStats() : undefined,
       measured,
     };
   }
@@ -823,13 +962,19 @@ export class LiveStream {
     const trial = phase === 'trial';
     const measuring = phase !== 'alignment';
     if (measuring) {
-      const status = this.status();
-      if (
-        !status.stable ||
-        (!trial &&
-          (!status.analysisReady || status.readiness !== 'verified' || !this.recent?.sensor))
-      )
-        throw timeout();
+      // An eye sample can expire while layout or the mapping is being checked.
+      // Nothing has been drawn or recorded yet. Keep the session for another tap.
+      if (!this.tracking().stable) return false;
+      if (!trial) {
+        const status = this.status();
+        if (
+          !status.stable ||
+          !status.analysisReady ||
+          status.readiness !== 'verified' ||
+          !this.recent?.sensor
+        )
+          return false;
+      }
       this.continuous = undefined;
       this.pursuit = undefined;
       if (!trial)
@@ -857,6 +1002,7 @@ export class LiveStream {
       origin: this.recent?.sensor?.source,
       predecessor: measuring ? this.preflight.latest : undefined,
     };
+    return true;
   }
   async finishTake(stoppedAt: number): Promise<Tape> {
     const take = this.window;

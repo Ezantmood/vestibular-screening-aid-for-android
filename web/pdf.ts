@@ -398,7 +398,7 @@ export async function createReport({ rows, lang, name, source, details, clinic, 
       width,
     );
     word(disclaimer, edge, 779, 9.2, green, bold, width);
-    word('Vestibular Screening Aid   |   0.5.1', edge, 804, 8.5, muted);
+    word('Vestibular Screening Aid   |   0.6.0', edge, 804, 8.5, muted);
     word(index + 1 + ' / ' + rows.length, W - edge - 32, 804, 8.5, muted, bold);
   }
   const binary = await doc.save();

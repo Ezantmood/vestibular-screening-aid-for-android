@@ -105,6 +105,21 @@ function row(id: string, label: string, value: string, unit: string, flag: Flag)
   return { id, label, value, unit, flag };
 }
 
+// Relative observations do not locate gaze on the display. Some older
+// reports retain a blank placeholder for accuracy or gain.
+export function metricFitsMapping(row: MetricRow, mapped: boolean) {
+  if (!row || typeof row.id !== 'string') return false;
+  if (row.value === '—') return true;
+  if (mapped)
+    return !row.id.startsWith('relative-') && !['eye-width/s', 'eye-region/s'].includes(row.unit);
+  return (
+    row.unit !== 'viewport/s' &&
+    row.id !== 'acc-v' &&
+    row.id !== 'okn-gain' &&
+    !/^(gain|catch|lat|acc|vel)-(left|right)$/.test(row.id)
+  );
+}
+
 export function rowsFromEyeTest(result: EyeTestResult, group: NormGroup): MetricRow[] {
   const band = BANDS[group];
   const rows: MetricRow[] = [];

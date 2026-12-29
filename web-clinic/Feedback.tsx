@@ -27,7 +27,7 @@ export function Feedback({ open, close }: { open: boolean; close: () => void }) 
       ticket.current = newTicket(fingerprint);
     try {
       const { id, createdAtMs } = ticket.current;
-      await sendFeedback(who.uid, { id, createdAtMs, content }, 'web-0.5.1');
+      await sendFeedback(who.uid, { id, createdAtMs, content }, 'web-0.6.0');
       notify(tx('Feedback received.', 'Đã nhận phản hồi.'));
       setDraft(blank);
       ticket.current = undefined;

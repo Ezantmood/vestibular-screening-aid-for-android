@@ -18,6 +18,17 @@ quyết định điều trị. Xem [kế hoạch đánh giá trước khi dùng 
 4. Đọc kết quả hoặc lý do thiếu dữ liệu. Chọn **Xem chi tiết** để xem biểu đồ và thông số.
 5. Chọn **Lưu kết quả** hoặc lưu kèm PDF. Trên Android, chọn **Lưu và xuất PDF** để mở hộp thoại in. Sau khi lưu, có thể xuất lại hoặc chia sẻ PDF. Trên Web, chọn **Lưu và tải PDF** và **Thử tải lại** nếu cần.
 
+**Hiệu chỉnh cho cả bộ bài.** Khi camera đủ thông tin và thấy cả hai mắt, làm
+14 chấm một lần. Mất mắt giữa chừng thì giữ nguyên tư thế hoặc căn lại theo gợi ý.
+Ứng dụng chờ tín hiệu ổn định và tự ghi lại chấm đang dở. Các chấm đã xong được giữ
+trong cùng phiên. Camera vẫn mở giữa các bài, có nút dừng. Mỗi bài tiếp theo hoặc
+lần đo lại kiểm tra nhanh 3 chấm. Hiệu chỉnh có hạn tối đa 15 phút tính từ lúc bắt đầu.
+Đổi nguồn, đổi vùng hiển thị, chuyển nền hoặc kiểm tra không đạt có thể cần căn lại.
+
+Chế độ 9 chấm chỉ dùng cho đo thử. Nếu hiệu chỉnh đầy đủ không đạt, có thể chọn
+**Đo thử tương đối** khi mắt đã ổn định. Chế độ này không cung cấp tọa độ nhìn trên
+màn hình hay điểm số. Khoảng mất dấu trong bài có mục tiêu di chuyển được để trống.
+
 Trong **Lịch sử**, tìm theo bài, ngày giờ hoặc hồ sơ. Dán đủ tám ký tự từ PDF
 vào ô tìm để đối chiếu. Mã lượt đo chỉ in trong PDF. Nếu nhiều lượt trùng mã,
 hãy đối chiếu thêm bài, thời điểm, bên mắt và hồ sơ trước khi mở.
@@ -34,7 +45,7 @@ và độ chính xác vẫn cần kiểm chứng.
 
 ## Tải và cập nhật
 
-**[Bản kiểm thử 0.5.2 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.5.2-beta.1)**
+**[Bản kiểm thử 0.6.0 beta](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases/tag/v0.6.0-beta.1)**
 
 [Toàn bộ Releases](https://github.com/Ezantmood/vestibular-screening-aid-for-android/releases)
 
@@ -67,20 +78,23 @@ npm run format
 JAVA_HOME=/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home npm run build:clinic
 ```
 
-| Lệnh                                       | Công việc                                                    |
-| ------------------------------------------ | ------------------------------------------------------------ |
-| `npm start`                                | Metro LAN + QR cho Development Build do chủ máy mở           |
-| `npm run build:clinic`                     | Tạo APK ứng dụng chính                                       |
-| `npm run web`                              | Mở bản mô phỏng cục bộ                                       |
-| `npm run web:clinic`                       | Mở bản kỹ thuật cục bộ, tải mô hình đã ghim khi dựng lần đầu |
-| `npm run test:android-source`              | Kiểm tra giao diện Android bằng nguồn giả lập                |
-| `npm run test:access`                      | Kiểm tra quyền truy cập mô phỏng                             |
-| `npm run test:results`                     | Kiểm tra kết quả Web, đối chiếu lịch sử và lưu kèm PDF       |
-| `npm run test:preview -- --stale`          | Thử đăng nhập, hết phiên và tệp ngoại tuyến sai bản          |
-| `npm run check`                            | TypeScript + ESLint                                          |
-| `npm test`                                 | Kiểm thử logic và mô phỏng                                   |
-| `npm run format`                           | Kiểm tra Prettier                                            |
-| `npm run release:prepare -- v0.5.2-beta.1` | Chuẩn bị APK/checksum/manifest từ source commit sạch         |
+| Lệnh                                         | Công việc                                                         |
+| -------------------------------------------- | ----------------------------------------------------------------- |
+| `npm start`                                  | Metro LAN + QR cho Development Build do chủ máy mở                |
+| `npm run build:clinic`                       | Tạo APK ứng dụng chính                                            |
+| `npm run web`                                | Mở bản mô phỏng cục bộ                                            |
+| `npm run web:clinic`                         | Mở bản kỹ thuật cục bộ, tải mô hình đã ghim khi dựng lần đầu      |
+| `npm run test:session -- --stress`           | Thử khôi phục 30 lần và chuyển bài trên Web                       |
+| `npm run test:android-alignment -- --record` | Thử các màn hình Android bằng bộ ghi mô phỏng                     |
+| `npm run eyes:lab`                           | Dựng trang đối chiếu tâm trên ảnh mắt tự nguyện, chỉ xử lý cục bộ |
+| `npm run test:android-source`                | Kiểm tra giao diện Android bằng nguồn giả lập                     |
+| `npm run test:access`                        | Kiểm tra quyền truy cập mô phỏng                                  |
+| `npm run test:results`                       | Kiểm tra kết quả Web, đối chiếu lịch sử và lưu kèm PDF            |
+| `npm run test:preview -- --stale`            | Thử đăng nhập, hết phiên và tệp ngoại tuyến sai bản               |
+| `npm run check`                              | TypeScript + ESLint                                               |
+| `npm test`                                   | Kiểm thử logic và mô phỏng                                        |
+| `npm run format`                             | Kiểm tra Prettier                                                 |
+| `npm run release:prepare -- v0.6.0-beta.1`   | Chuẩn bị APK/checksum/manifest từ source commit sạch              |
 
 [Development Build và Metro](docs/DEVELOPMENT_BUILD.md) ·
 [Kiểm chứng calibration và hai bài mắt](docs/BATCH3_VALIDATION.md) ·
