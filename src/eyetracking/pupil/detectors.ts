@@ -1,8 +1,6 @@
-// P3 pupil detectors — two lightweight image-processing candidates behind one
-// Unmasked engineering reference only. Anatomical production detection and its
-// boundary-supported ellipse centers live in native BoundaryPupilEstimator.kt,
-// routed through PupilImageDetector.kt.
-// interface. Both operate on a grayscale (luminance 0–255) eye ROI and assume
+// The Web caller masks the eyelid before using the dark-component detector.
+// Android uses BoundaryPupilEstimator.kt for anatomical measurements.
+// Both JS detectors operate on a grayscale (luminance 0–255) eye ROI and assume
 // a dark pupil inside the ROI. No ML model, no OpenCV: plain thresholding +
 // connected components + evidence scoring.
 //
@@ -125,12 +123,24 @@ export function boxBlur(
 
 /** Value at quantile q (0–1) over a luminance buffer. */
 export function percentileValue(values: ArrayLike<number>, q: number): number {
-  const sorted = Float64Array.from(values).sort();
-  if (sorted.length === 0) {
-    return 0;
+  if (!values.length) return 0;
+  const k = Math.min(values.length - 1, Math.floor(Math.min(1, Math.max(0, q)) * values.length));
+  // Select one exact order statistic. Binning alone would round subpixel
+  // box means and change membership in a connected dark component.
+  const bins = new Uint32Array(256);
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (!(v >= 0 && v <= 255)) return Float64Array.from(values).sort()[k];
+    bins[Math.floor(v)]++;
   }
-  const clampedQ = Math.min(1, Math.max(0, q));
-  return sorted[Math.min(sorted.length - 1, Math.floor(clampedQ * sorted.length))];
+  let rank = k,
+    bin = 0;
+  while (bin < 255 && rank >= bins[bin]) rank -= bins[bin++];
+  const items = new Float64Array(bins[bin]);
+  let offset = 0;
+  for (let i = 0; i < values.length; i++)
+    if (Math.floor(values[i]) === bin) items[offset++] = values[i];
+  return items.sort()[rank];
 }
 
 /** 4-connectivity connected components over a binary mask (union-find). */
@@ -501,19 +511,33 @@ export const percentileDarkDetector: PupilDetector = {
       return invalidGeometry();
     }
     const smoothed = boxBlur(gray.data, gray.width, gray.height, 1);
-    const rawThreshold = percentileValue(smoothed, 0.04);
-    const threshold = Math.min(110, Math.max(25, rawThreshold));
-    const { comps, maskFraction } = prepareComponents(gray, smoothed, threshold);
-    const scored = scoreAll(gray, smoothed, comps, {
-      darkness: 2,
-      area: 2,
-      shape: 2,
-      center: ACCEPTANCE_CENTER_WEIGHT,
-      contrast: 1,
-    });
-    return selectBest(scored, gray, MIN_PUPIL_CONFIDENCE, maskFraction);
+    return detectDark(gray, smoothed, percentileValue(smoothed, 0.04));
   },
 };
+
+/** Isolate threshold choice for offline comparisons without duplicating candidate scoring. */
+export function detectDark(
+  gray: GrayImage,
+  smoothed: Float64Array,
+  rawThreshold: number,
+): DetectorOutcome {
+  if (
+    !checkGeometry(gray) ||
+    smoothed.length !== gray.data.length ||
+    !Number.isFinite(rawThreshold)
+  )
+    return invalidGeometry();
+  const threshold = Math.min(110, Math.max(25, rawThreshold));
+  const { comps, maskFraction } = prepareComponents(gray, smoothed, threshold);
+  const scored = scoreAll(gray, smoothed, comps, {
+    darkness: 2,
+    area: 2,
+    shape: 2,
+    center: ACCEPTANCE_CENTER_WEIGHT,
+    contrast: 1,
+  });
+  return selectBest(scored, gray, MIN_PUPIL_CONFIDENCE, maskFraction);
+}
 
 /** 3×3 binary morphological opening (erode then dilate) on a mask. */
 export function binaryOpen(mask: Uint8Array, width: number, height: number): Uint8Array {

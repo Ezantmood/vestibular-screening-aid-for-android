@@ -27,7 +27,7 @@ const terms = (family: GazeModelFamily, x: number, y: number) =>
 
 /** Householder QR on augmented ridge rows. Avoid squaring the condition number
  * through normal equations. Intercept is never penalized. */
-function leastSquares(rows: number[][], values: number[], lambda: number): number[] | null {
+export function leastSquares(rows: number[][], values: number[], lambda: number): number[] | null {
   const n = rows[0].length;
   const a = rows.map((r, i) => [...r, values[i]]);
   if (lambda > 0)
